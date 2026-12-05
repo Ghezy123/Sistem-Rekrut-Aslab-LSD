@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 470" fill="none">
+  <defs>
+    <filter id="drop" x="-8%" y="-8%" width="116%" height="120%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0F172A" flood-opacity="0.16" />
+    </filter>
+    <linearGradient id="gTopFlap" x1="95" y1="25" x2="195" y2="115" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0479F7" />
+      <stop offset="100%" stop-color="#005AD6" />
+    </linearGradient>
+    <linearGradient id="gLeftUpper" x1="185" y1="95" x2="18" y2="216" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#003DA8" />
+      <stop offset="35%" stop-color="#0066E5" />
+      <stop offset="100%" stop-color="#0682FF" />
+    </linearGradient>
+    <linearGradient id="gLeftLower" x1="20" y1="216" x2="245" y2="450" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0052CC" />
+      <stop offset="55%" stop-color="#0373F2" />
+      <stop offset="100%" stop-color="#0065E0" />
+    </linearGradient>
+    <linearGradient id="gCenter" x1="240" y1="50" x2="298" y2="445" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00165C" />
+      <stop offset="28%" stop-color="#00359E" />
+      <stop offset="72%" stop-color="#005BD9" />
+      <stop offset="100%" stop-color="#0478F7" />
+    </linearGradient>
+    <linearGradient id="gRightUpper" x1="250" y1="35" x2="530" y2="216" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#067DFB" />
+      <stop offset="60%" stop-color="#0065E2" />
+      <stop offset="100%" stop-color="#0052CC" />
+    </linearGradient>
+    <linearGradient id="gRightLower" x1="520" y1="216" x2="375" y2="352" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#002A85" />
+      <stop offset="45%" stop-color="#0060DB" />
+      <stop offset="100%" stop-color="#0680FD" />
+    </linearGradient>
+    <linearGradient id="gBotFlap" x1="368" y1="320" x2="465" y2="417" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#004BC2" />
+      <stop offset="100%" stop-color="#047AF8" />
+    </linearGradient>
+  </defs>
+
+  <g filter="url(#drop)">
+    <!-- Top-left arrow flap -->
+    <polygon points="95,25 198,25 190,118" fill="url(#gTopFlap)" />
+
+    <!-- Upper-left diagonal ribbon -->
+    <polygon points="145,74 190,118 92,216 9,216" fill="url(#gLeftUpper)" />
+
+    <!-- Vertical center ribbon -->
+    <polygon points="240,50 317,126 312,396 254,454 240,454" fill="url(#gCenter)" />
+
+    <!-- Lower-left diagonal ribbon -->
+    <polygon points="9,216 92,216 254,394 254,454 240,454" fill="url(#gLeftLower)" />
+
+    <!-- Upper-right diagonal ribbon -->
+    <polygon points="240,50 309,10 542,216 447,216" fill="url(#gRightUpper)" />
+
+    <!-- Bottom-right arrow flap -->
+    <polygon points="373,315 465,417 364,417" fill="url(#gBotFlap)" />
+
+    <!-- Lower-right diagonal ribbon -->
+    <polygon points="447,216 542,216 416,358 373,315" fill="url(#gRightLower)" />
+  </g>
+</svg>
