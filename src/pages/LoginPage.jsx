@@ -15,6 +15,7 @@ export default function LoginPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     if (!identifier.trim() || !password) {
       setError('NIM/Email dan kata sandi wajib diisi.');
       return;
@@ -27,34 +28,35 @@ export default function LoginPage() {
       setError(res.error);
       return;
     }
-    navigate(ROLE_META[res.user.role].defaultRoute, { replace: true });
+    const target = ROLE_META[res.user?.role]?.defaultRoute || '/';
+    navigate(target, { replace: true });
   };
 
   return (
     <PublicLayout>
-      <div className="flex min-h-[calc(100vh-140px)] items-center justify-center px-4 py-10">
-        <div className="card w-full max-w-[420px] p-6 sm:p-8">
+      <div className="flex min-h-[calc(100vh-124px)] items-center justify-center px-4 py-8 sm:py-10">
+        <div className="card w-full max-w-[400px] p-6 sm:p-7">
           <div className="flex items-center gap-3">
             <BrandMark size="lg" />
-            <div>
-              <h1 className="font-display text-xl font-extrabold text-[var(--ink-primary)]">
-                Masuk Akun
-              </h1>
-              <p className="text-xs text-[var(--ink-secondary)]">Lab System Development</p>
+            <div className="min-w-0 leading-tight">
+              <h1 className="text-lg font-extrabold text-[var(--ink-primary)]">Masuk Akun</h1>
+              <p className="mt-0.5 text-xs font-medium text-[var(--ink-secondary)]">
+                Lab System Development
+              </p>
             </div>
           </div>
 
           {error && (
             <div
               role="alert"
-              className="mt-5 flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--status-danger-fg)]"
+              className="mt-5 flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
             >
               <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{error}</span>
+              <span className="min-w-0 break-words">{error}</span>
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
+          <form onSubmit={handleSubmit} className="mt-5 space-y-4" noValidate>
             <div>
               <label
                 htmlFor="login-identifier"
@@ -66,8 +68,12 @@ export default function LoginPage() {
                 id="login-identifier"
                 type="text"
                 autoComplete="username"
+                maxLength={100}
                 value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
+                onChange={(e) => {
+                  setIdentifier(e.target.value);
+                  if (error) setError('');
+                }}
                 placeholder="Masukkan NIM atau email"
                 className="input-field"
                 required
@@ -86,28 +92,33 @@ export default function LoginPage() {
                   id="login-password"
                   type={showPass ? 'text' : 'password'}
                   autoComplete="current-password"
+                  maxLength={128}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="input-field pr-20"
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (error) setError('');
+                  }}
+                  placeholder="Masukkan kata sandi"
+                  className="input-field pr-16"
                   required
                 />
                 <button
                   type="button"
                   onClick={() => setShowPass((s) => !s)}
-                  className="focus-ring absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[var(--accent-primary)] hover:bg-[var(--accent-soft)]"
+                  className="focus-ring absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[var(--accent-primary)] hover:bg-[var(--accent-soft)]"
+                  aria-label={showPass ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
                 >
                   {showPass ? 'Tutup' : 'Lihat'}
                 </button>
               </div>
             </div>
 
-            <button type="submit" disabled={submitting} className="btn-primary mt-2 w-full">
+            <button type="submit" disabled={submitting} className="btn-primary mt-1 w-full">
               {submitting ? 'Memverifikasi…' : 'Masuk'}
             </button>
           </form>
 
-          <p className="mt-5 text-center text-xs text-[var(--ink-secondary)]">
+          <p className="mt-5 text-center text-[11px] font-medium text-[var(--ink-muted)]">
             Peran diarahkan otomatis sesuai akun dari Admin.
           </p>
         </div>

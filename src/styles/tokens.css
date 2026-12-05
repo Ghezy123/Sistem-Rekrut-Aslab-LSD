@@ -1,8 +1,9 @@
 /* W3C DTCG 3-Tier Design Tokens — RekrutAslab Clean Light Edition */
 :root {
-  --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  /* Single unified font family for crisp, harmonious x-height & proportions */
+  --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 
   /* Clean Light Surfaces */
   --bg-canvas: #F6F8FB;
@@ -11,10 +12,10 @@
   --bg-nav: #FFFFFF;
   --bg-nav-panel: #F8FAFC;
 
-  /* High-Contrast Slate Ink (WCAG AA/AAA) */
+  /* High-Contrast Slate Ink (WCAG 2.2 AA/AAA on #FFFFFF & #F6F8FB) */
   --ink-primary: #0F172A;
-  --ink-secondary: #5B6B82;
-  --ink-muted: #7C8BA1;
+  --ink-secondary: #475569;
+  --ink-muted: #5F6E84;
 
   /* Crisp Royal Blue Brand Accent */
   --accent-primary: #1D63ED;
@@ -42,8 +43,8 @@
   --status-danger-border: #FECACA;
 
   /* Subtle Depth */
-  --shadow-surface: 0 1px 2px rgba(15, 23, 42, 0.03);
-  --shadow-elevated: 0 16px 36px -10px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.04);
+  --shadow-surface: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-elevated: 0 16px 36px -10px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.05);
 }
 
 @media (prefers-reduced-motion: reduce) {

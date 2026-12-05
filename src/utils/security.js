@@ -1,13 +1,48 @@
 /**
- * Frontend Security & Validation Utilities (OWASP Top 10 / NIST CSF 2.0)
- * - Web Crypto SHA-256 salted password hashing (no plaintext passwords in state)
- * - PDF magic-byte inspection (%PDF-) + filename path-traversal sanitization
- * - CSV formula injection neutralization (=, +, -, @, tab, CR)
- * - Strict input sanitization, length bounding, and RBAC permission matrix
+ * Frontend Security & Validation Utilities (OWASP Top 10 / NIST CSF 2.0 / BugHunter patterns)
+ * - Web Crypto SHA-256 salted password hashing + CSPRNG salt & ID generation
+ * - Strict PDF magic-byte inspection (%PDF-1.x / %PDF-2.x) + path-traversal/reserved-name sanitization
+ * - CSV formula injection neutralization (=, +, -, @, |, tab, CR incl. leading whitespace)
+ * - Safe URL path checks, input sanitization, length bounding, and RBAC permission matrix
  */
 
-const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
-const MAX_PDF_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_PDF_BYTES = 2 * 1024 * 1024; // 2 MB
+export const VALID_ROLES = ['mahasiswa', 'koordinator', 'kepala', 'admin'];
+export const VALID_DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+export const VALID_DOC_TYPES = ['cv', 'transkrip'];
+
+const WINDOWS_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+
+/**
+ * Cryptographically strong ID generator (avoids Date.now() collision bugs)
+ */
+export function generateId(prefix = 'id') {
+  if (typeof window !== 'undefined' && window.crypto?.randomUUID) {
+    return `${prefix}-${window.crypto.randomUUID()}`;
+  }
+  const bytes = new Uint8Array(8);
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${prefix}-${Date.now()}-${hex}`;
+}
+
+/**
+ * Cryptographically strong per-user salt (rotated on every password change/reset)
+ */
+export function generateSalt() {
+  const bytes = new Uint8Array(16);
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return generateId('salt');
+}
 
 // Pure JS fallback if crypto.subtle is unavailable on non-HTTPS LAN preview
 function fallbackHash(input) {
@@ -36,7 +71,9 @@ export async function hashPassword(password, salt = 'rekrutaslab-v1') {
 }
 
 export async function verifyPassword(password, expectedHash, salt) {
-  if (!password || !expectedHash) return false;
+  if (typeof password !== 'string' || !password || typeof expectedHash !== 'string' || !expectedHash) {
+    return false;
+  }
   const computed = await hashPassword(password, salt);
   if (computed.length !== expectedHash.length) return false;
   // Constant-time string comparison
@@ -48,8 +85,11 @@ export async function verifyPassword(password, expectedHash, salt) {
 }
 
 export function validatePasswordStrength(password) {
-  if (!password || password.length < 8) {
+  if (typeof password !== 'string' || password.length < 8) {
     return 'Password minimal 8 karakter.';
+  }
+  if (password.length > 128) {
+    return 'Password maksimal 128 karakter.';
   }
   if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
     return 'Password wajib mengandung huruf dan angka.';
@@ -60,73 +100,162 @@ export function validatePasswordStrength(password) {
 export function sanitizeText(value, maxLength = 120) {
   if (typeof value !== 'string') return '';
   return value
-    .replace(/[\u0000-\u001F\u007F<>]/g, '')
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E<>]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLength);
 }
 
+/**
+ * Strip path traversal, null bytes, BiDi overrides, leading dots, double dots, and OS reserved names
+ */
 export function sanitizeFilename(name) {
-  if (typeof name !== 'string') return 'dokumen.pdf';
-  const base = name.split(/[\\/]/).pop() || 'dokumen.pdf';
-  return base.replace(/[^\w.\-\s()]/g, '_').slice(0, 80);
+  if (typeof name !== 'string' || !name.trim()) return 'dokumen.pdf';
+  const stripped = name
+    .replace(/[\u0000-\u001F\u007F\u202A-\u202E]/g, '')
+    .split(/[\\/]/)
+    .pop();
+  let safe = (stripped || 'dokumen.pdf')
+    .replace(/[^\w.\-\s()]/g, '_')
+    .replace(/\.{2,}/g, '.')
+    .replace(/^[.\s]+/, '')
+    .trim();
+  if (!safe || safe === '.pdf') safe = 'dokumen.pdf';
+  if (WINDOWS_RESERVED_RE.test(safe)) safe = `file_${safe}`;
+  if (safe.length > 80) {
+    const ext = safe.toLowerCase().endsWith('.pdf') ? '.pdf' : '';
+    safe = `${safe.slice(0, 80 - ext.length)}${ext}`;
+  }
+  return safe;
+}
+
+export function formatFileSize(bytes) {
+  const num = Number(bytes) || 0;
+  if (num <= 0) return '0 B';
+  if (num < 1024) return `${num} B`;
+  if (num < 1024 * 1024) return `${Math.max(1, Math.round(num / 1024))} KB`;
+  return `${(num / (1024 * 1024)).toFixed(2).replace('.', ',')} MB`;
 }
 
 export function isValidEmail(email) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
+  if (typeof email !== 'string') return false;
+  const clean = email.trim();
+  if (clean.length > 100) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean);
 }
 
 export function isValidNimNip(code) {
+  if (typeof code !== 'string') return false;
   return /^[A-Za-z0-9]{4,24}$/.test(code.trim());
 }
 
+export function isValidRole(role) {
+  return VALID_ROLES.includes(role);
+}
+
+export function isValidTime24(value) {
+  return typeof value === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(value);
+}
+
+export function isValidIsoDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 /**
- * Inspect uploaded File using actual PDF magic bytes (%PDF-) + size bounds
+ * Ensure remote API relative path cannot escape host (prevents SSRF / token leakage)
+ */
+export function isSafeApiPath(path) {
+  if (typeof path !== 'string') return false;
+  if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) return false;
+  if (/(^|\/)\.\.(\/|$)/.test(path)) return false;
+  if (/[\u0000-\u001F\u007F]/.test(path)) return false;
+  return true;
+}
+
+/**
+ * Inspect bytes of a File/Blob to confirm authentic %PDF-1.x / %PDF-2.x signature
+ */
+export async function hasValidPdfSignature(blobOrFile) {
+  if (!blobOrFile || typeof blobOrFile.slice !== 'function' || blobOrFile.size < 8) {
+    return false;
+  }
+  const headerBuf = await blobOrFile.slice(0, 8).arrayBuffer();
+  const headerText = new TextDecoder('ascii', { fatal: false }).decode(new Uint8Array(headerBuf));
+  return /^%PDF-[12]\.\d/.test(headerText);
+}
+
+/**
+ * Validate uploaded PDF File (extension, double-extension danger check, MIME, bounds, magic bytes)
  */
 export async function validatePdfFile(file) {
   if (!file) return { valid: false, error: 'Berkas wajib diunggah.' };
   const safeName = sanitizeFilename(file.name);
-  const sizeMB = +(file.size / (1024 * 1024)).toFixed(2);
-  const sizeLabel = `${sizeMB.toString().replace('.', ',')} MB`;
+  const sizeLabel = formatFileSize(file.size);
 
   if (file.size === 0) {
-    return { name: safeName, size: '0 MB', valid: false, error: 'File kosong.' };
+    return { name: safeName, size: '0 B', valid: false, error: 'File kosong.' };
   }
   if (file.size > MAX_PDF_BYTES) {
     return { name: safeName, size: sizeLabel, valid: false, error: 'Ukuran melebihi 2 MB.' };
   }
-  const hasPdfExt = safeName.toLowerCase().endsWith('.pdf');
+
+  const lower = safeName.toLowerCase();
+  const hasPdfExt = lower.endsWith('.pdf');
+  const hasDangerousDoubleExt = /\.(php|phtml|html?|svg|js|mjs|exe|bat|cmd|sh|ps1|jsp|asp|aspx)\.pdf$/i.test(lower);
   const hasPdfMime = !file.type || file.type === 'application/pdf';
+
   if (!hasPdfExt || !hasPdfMime) {
     return { name: safeName, size: sizeLabel, valid: false, error: 'Format harus PDF.' };
   }
+  if (hasDangerousDoubleExt) {
+    return { name: safeName, size: sizeLabel, valid: false, error: 'Nama file mengandung ekstensi ganda berbahaya.' };
+  }
 
   try {
-    const headerBuf = await file.slice(0, 5).arrayBuffer();
-    const bytes = new Uint8Array(headerBuf);
-    const matchesMagic = PDF_MAGIC.every((b, idx) => bytes[idx] === b);
-    if (!matchesMagic) {
+    const validSig = await hasValidPdfSignature(file);
+    if (!validSig) {
       return {
         name: safeName,
         size: sizeLabel,
         valid: false,
-        error: 'Header file bukan PDF valid (%PDF-).',
+        error: 'Header file bukan PDF valid (%PDF-1.x / 2.x).',
       };
     }
   } catch {
-    return { name: safeName, size: sizeLabel, valid: false, error: 'Gagal memverifikasi file.' };
+    return { name: safeName, size: sizeLabel, valid: false, error: 'Gagal memverifikasi isi file.' };
   }
 
   return { name: safeName, size: sizeLabel, valid: true, error: '' };
 }
 
 /**
- * Neutralize OWASP CSV / Spreadsheet Formula Injection (=, +, -, @, tab, CR)
+ * Neutralize OWASP CSV / Spreadsheet Formula Injection (=, +, -, @, |, tab, CR incl. leading whitespace)
  */
 export function escapeCsvCell(raw) {
   const str = String(raw ?? '').replace(/\r?\n/g, ' ');
-  const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  const safe = /^[\s]*[=+\-@\t\r|]/.test(str) ? `'${str}` : str;
   return `"${safe.replace(/"/g, '""')}"`;
+}
+
+/**
+ * Download text/CSV file with UTF-8 BOM and deferred blob revocation (safe across Safari/Firefox/mobile)
+ */
+export function downloadCsvFile(filename, csvLines) {
+  const safeName = sanitizeFilename(filename.endsWith('.csv') ? filename : `${filename}.csv`);
+  const content = `\uFEFF${csvLines.join('\r\n')}`;
+  const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = safeName;
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 /**
@@ -140,6 +269,6 @@ export const ROLE_PERMISSIONS = {
 };
 
 export function hasPermission(user, permission) {
-  if (!user || !user.role) return false;
+  if (!user || !isValidRole(user.role)) return false;
   return Boolean(ROLE_PERMISSIONS[user.role]?.includes(permission));
 }

@@ -1,18 +1,22 @@
 import React, { useState } from 'react';
-import { Search, Check, X as XIcon, Calendar, Eye } from 'lucide-react';
+import { Search, Check, X as XIcon, Calendar, Eye, AlertCircle } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import { StatusBadge, Modal, Avatar, EmptyState } from '../../components/UI';
 import PdfViewerModal from '../../components/PdfViewerModal';
 import { useApp } from '../../context/AppContext';
 
 export default function VerifikasiBerkasPage() {
-  const { applicants, verifyBerkas, setInterviewSchedule, setUpgradingSchedule } = useApp();
+  const { applicants, classes, pengesahan, verifyBerkas, setInterviewSchedule, setUpgradingSchedule } =
+    useApp();
   const [previewDoc, setPreviewDoc] = useState(null);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('Semua');
+  const [busyId, setBusyId] = useState('');
 
   // Schedule modal: { type: 'interview'|'upgrading', app }
   const [schedModal, setSchedModal] = useState(null);
+  const [schedErr, setSchedErr] = useState('');
+  const [savingSched, setSavingSched] = useState(false);
   const [schedForm, setSchedForm] = useState({
     tanggal: '',
     jam: '',
@@ -23,20 +27,25 @@ export default function VerifikasiBerkasPage() {
   // Reject note modal
   const [rejectModal, setRejectModal] = useState(null);
   const [rejectNote, setRejectNote] = useState('');
+  const [savingReject, setSavingReject] = useState(false);
 
   const verifiedCount = applicants.filter((a) => a.statusBerkas === 'Terverifikasi').length;
   const pendingCount = applicants.filter((a) => a.statusBerkas === 'Menunggu Verifikasi').length;
 
+  const isLockedAssistant = (userId) =>
+    pengesahan.status === 'Disahkan' &&
+    classes.some((c) => c.asisten.some((as) => as.id === userId));
+
+  const q = query.trim().toLowerCase();
   const filtered = applicants.filter((a) => {
-    const matchText =
-      a.nama.toLowerCase().includes(query.toLowerCase()) ||
-      a.nim.toLowerCase().includes(query.toLowerCase());
+    const matchText = a.nama.toLowerCase().includes(q) || a.nim.toLowerCase().includes(q);
     const matchStatus = filter === 'Semua' || a.statusBerkas === filter;
     return matchText && matchStatus;
   });
 
   const openScheduleModal = (type, app) => {
     const existing = type === 'interview' ? app.wawancara : app.upgrading;
+    setSchedErr('');
     setSchedForm({
       tanggal: existing?.tanggal || '',
       jam: existing?.jam || '09.00–10.00 WIB',
@@ -48,21 +57,38 @@ export default function VerifikasiBerkasPage() {
 
   const handleSaveSchedule = async (e) => {
     e.preventDefault();
-    if (!schedModal || !schedForm.tanggal.trim() || !schedForm.jam.trim()) return;
-    if (schedModal.type === 'interview') {
-      await setInterviewSchedule(schedModal.app.id, schedForm);
-    } else {
-      await setUpgradingSchedule(schedModal.app.id, schedForm);
+    if (!schedModal || savingSched) return;
+    if (!schedForm.tanggal.trim() || !schedForm.jam.trim() || !schedForm.ruang.trim()) {
+      return setSchedErr('Tanggal, waktu, dan ruangan wajib diisi.');
     }
+    setSavingSched(true);
+    setSchedErr('');
+    const res =
+      schedModal.type === 'interview'
+        ? await setInterviewSchedule(schedModal.app.id, schedForm)
+        : await setUpgradingSchedule(schedModal.app.id, schedForm);
+    setSavingSched(false);
+    if (!res.ok) return setSchedErr(res.error);
     setSchedModal(null);
+  };
+
+  const handleApproveBerkas = async (item) => {
+    if (busyId) return;
+    setBusyId(item.id);
+    await verifyBerkas(item.id, 'Terverifikasi');
+    setBusyId('');
   };
 
   const handleConfirmReject = async (e) => {
     e.preventDefault();
-    if (!rejectModal) return;
-    await verifyBerkas(rejectModal.id, 'Tidak Lolos', rejectNote);
-    setRejectModal(null);
-    setRejectNote('');
+    if (!rejectModal || savingReject) return;
+    setSavingReject(true);
+    const res = await verifyBerkas(rejectModal.id, 'Tidak Lolos', rejectNote);
+    setSavingReject(false);
+    if (res.ok) {
+      setRejectModal(null);
+      setRejectNote('');
+    }
   };
 
   return (
@@ -72,11 +98,12 @@ export default function VerifikasiBerkasPage() {
       subtitle={`${verifiedCount} terverifikasi · ${pendingCount} menunggu`}
     >
       <div className="space-y-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative w-full sm:max-w-sm">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="relative w-full md:max-w-sm">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
             <input
               type="search"
+              aria-label="Cari pendaftar"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Cari nama atau NIM..."
@@ -103,15 +130,19 @@ export default function VerifikasiBerkasPage() {
 
         {filtered.length === 0 ? (
           <EmptyState
-            title="Belum ada pendaftar"
-            description="Data pendaftar dan berkas PDF asli akan tampil otomatis di sini."
+            title={applicants.length === 0 ? 'Belum ada pendaftar' : 'Pendaftar tidak ditemukan'}
+            description={
+              applicants.length === 0
+                ? 'Data pendaftar dan berkas PDF asli akan tampil otomatis di sini.'
+                : 'Coba ubah filter atau kata kunci pencarian.'
+            }
           />
         ) : (
           <>
             {/* Desktop Table */}
             <section className="card hidden overflow-x-auto lg:block">
-              <div className="min-w-[820px]">
-                <div className="grid grid-cols-[1.35fr_130px_170px_170px_160px] border-b border-[var(--border-default)] bg-[var(--bg-canvas)] px-6 py-3.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+              <div className="min-w-[860px]">
+                <div className="table-head grid grid-cols-[1.4fr_126px_166px_190px_148px] items-center gap-3 px-6 py-3">
                   <span>Pendaftar</span>
                   <span>Status</span>
                   <span>Berkas PDF</span>
@@ -120,220 +151,269 @@ export default function VerifikasiBerkasPage() {
                 </div>
 
                 <div className="divide-y divide-[var(--border-default)]">
-                  {filtered.map((item) => (
-                    <div
-                      key={item.id}
-                      className="grid grid-cols-[1.35fr_130px_170px_170px_160px] items-center gap-3 px-6 py-4 transition hover:bg-[var(--bg-canvas)]"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <Avatar name={item.nama} tone="blue" />
-                        <div className="min-w-0">
-                          <p className="truncate font-display text-sm font-bold text-[var(--ink-primary)]">
-                            {item.nama}
-                          </p>
-                          <p className="font-mono tabular text-xs text-[var(--ink-secondary)]">
-                            {item.nim}
-                          </p>
+                  {filtered.map((item) => {
+                    const locked = isLockedAssistant(item.userId);
+                    return (
+                      <div
+                        key={item.id}
+                        className="grid grid-cols-[1.4fr_126px_166px_190px_148px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <Avatar name={item.nama} tone="blue" />
+                          <div className="min-w-0 leading-tight">
+                            <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
+                              {item.nama}
+                            </p>
+                            <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                              {item.nim}
+                            </p>
+                            {item.statusBerkas === 'Tidak Lolos' && item.catatanBerkas && (
+                              <p className="mt-0.5 truncate text-[11px] text-[var(--status-danger-fg)]">
+                                {item.catatanBerkas}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col items-start gap-1">
+                          <StatusBadge
+                            status={
+                              item.statusBerkas === 'Menunggu Verifikasi'
+                                ? 'Menunggu'
+                                : item.statusBerkas
+                            }
+                          />
+                          {item.wawancara?.konfirmasi === 'Reschedule' && (
+                            <StatusBadge status="Reschedule" />
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewDoc({
+                                label: 'CV',
+                                owner: item.nama,
+                                applicationId: item.id,
+                                docType: 'cv',
+                                fileMeta: item.cvFile,
+                              })
+                            }
+                            className="btn-ghost-blue"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            CV
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewDoc({
+                                label: 'Transkrip',
+                                owner: item.nama,
+                                applicationId: item.id,
+                                docType: 'transkrip',
+                                fileMeta: item.transkripFile,
+                              })
+                            }
+                            className="btn-ghost-blue"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            Transkrip
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {item.statusBerkas === 'Terverifikasi' ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openScheduleModal('interview', item)}
+                                className="btn-action"
+                                title="Atur / reschedule wawancara"
+                              >
+                                <Calendar className="h-3.5 w-3.5" />
+                                Wawancara
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openScheduleModal('upgrading', item)}
+                                className="btn-action"
+                                title="Atur jadwal upgrading"
+                              >
+                                Upgrading
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-xs text-[var(--ink-muted)]">—</span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busyId === item.id}
+                            onClick={() => handleApproveBerkas(item)}
+                            className="btn-ghost-blue"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            Lolos
+                          </button>
+                          <button
+                            type="button"
+                            disabled={locked || busyId === item.id}
+                            onClick={() => {
+                              setRejectNote(item.catatanBerkas || '');
+                              setRejectModal(item);
+                            }}
+                            title={locked ? 'Jadwal asisten sudah disahkan' : 'Tolak berkas'}
+                            className="btn-danger-outline"
+                          >
+                            <XIcon className="h-3.5 w-3.5" />
+                            Tolak
+                          </button>
                         </div>
                       </div>
-
-                      <div className="space-y-1">
-                        <StatusBadge
-                          status={
-                            item.statusBerkas === 'Menunggu Verifikasi'
-                              ? 'Menunggu'
-                              : item.statusBerkas
-                          }
-                        />
-                        {item.wawancara?.konfirmasi === 'Reschedule' && (
-                          <div>
-                            <StatusBadge status="Reschedule" />
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPreviewDoc({
-                              label: 'CV',
-                              owner: item.nama,
-                              applicationId: item.id,
-                              docType: 'cv',
-                              fileMeta: item.cvFile,
-                            })
-                          }
-                          className="btn-ghost-blue px-2.5"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          CV
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPreviewDoc({
-                              label: 'Transkrip',
-                              owner: item.nama,
-                              applicationId: item.id,
-                              docType: 'transkrip',
-                              fileMeta: item.transkripFile,
-                            })
-                          }
-                          className="btn-ghost-blue px-2.5"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          Transkrip
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        {item.statusBerkas === 'Terverifikasi' ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => openScheduleModal('interview', item)}
-                              className="btn-outline min-h-[36px] px-2.5 py-1 text-[11px]"
-                              title="Atur / reschedule wawancara"
-                            >
-                              <Calendar className="h-3 w-3" />
-                              Wawancara
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openScheduleModal('upgrading', item)}
-                              className="btn-outline min-h-[36px] px-2.5 py-1 text-[11px]"
-                              title="Atur jadwal upgrading"
-                            >
-                              Upgrading
-                            </button>
-                          </>
-                        ) : (
-                          <span className="text-xs text-[var(--ink-muted)]">—</span>
-                        )}
-                      </div>
-
-                      <div className="flex justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => verifyBerkas(item.id, 'Terverifikasi')}
-                          className="btn-ghost-blue px-2.5"
-                        >
-                          <Check className="h-3.5 w-3.5" />
-                          Lolos
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRejectNote(item.catatanBerkas || '');
-                            setRejectModal(item);
-                          }}
-                          className="btn-danger-outline px-2.5"
-                        >
-                          <XIcon className="h-3.5 w-3.5" />
-                          Tolak
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </section>
 
-            {/* Mobile Cards */}
+            {/* Mobile & Tablet Cards */}
             <section className="space-y-3 lg:hidden">
-              {filtered.map((item) => (
-                <div key={item.id} className="card space-y-3 p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <Avatar name={item.nama} tone="blue" />
-                      <div className="min-w-0">
-                        <p className="truncate font-display text-sm font-bold">{item.nama}</p>
-                        <p className="font-mono tabular text-xs text-[var(--ink-secondary)]">
+              {filtered.map((item) => {
+                const locked = isLockedAssistant(item.userId);
+                return (
+                  <div key={item.id} className="card space-y-3 p-4">
+                    <div className="flex items-center gap-3">
+                      <Avatar name={item.nama} tone="blue" size="sm" />
+                      <div className="min-w-0 flex-1 leading-tight">
+                        <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
+                          {item.nama}
+                        </p>
+                        <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
                           {item.nim}
                         </p>
                       </div>
                     </div>
-                    <StatusBadge
-                      status={
-                        item.statusBerkas === 'Menunggu Verifikasi' ? 'Menunggu' : item.statusBerkas
-                      }
-                    />
-                  </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPreviewDoc({
-                          label: 'CV',
-                          owner: item.nama,
-                          applicationId: item.id,
-                          docType: 'cv',
-                          fileMeta: item.cvFile,
-                        })
-                      }
-                      className="btn-ghost-blue w-full"
-                    >
-                      Lihat CV
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPreviewDoc({
-                          label: 'Transkrip',
-                          owner: item.nama,
-                          applicationId: item.id,
-                          docType: 'transkrip',
-                          fileMeta: item.transkripFile,
-                        })
-                      }
-                      className="btn-ghost-blue w-full"
-                    >
-                      Transkrip
-                    </button>
-                  </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <StatusBadge
+                        status={
+                          item.statusBerkas === 'Menunggu Verifikasi'
+                            ? 'Menunggu'
+                            : item.statusBerkas
+                        }
+                      />
+                      {item.wawancara?.konfirmasi === 'Reschedule' && (
+                        <StatusBadge status="Reschedule" />
+                      )}
+                    </div>
 
-                  {item.statusBerkas === 'Terverifikasi' && (
+                    {item.statusBerkas === 'Tidak Lolos' && item.catatanBerkas && (
+                      <p className="rounded-lg bg-[var(--status-danger-bg)] px-3 py-2 text-xs text-[var(--status-danger-fg)]">
+                        Catatan: {item.catatanBerkas}
+                      </p>
+                    )}
+
+                    {(item.wawancara || item.upgrading) && (
+                      <div className="tabular space-y-1 rounded-xl bg-[var(--bg-canvas)] px-3 py-2 text-[11px] text-[var(--ink-secondary)]">
+                        {item.wawancara && (
+                          <p>
+                            Wawancara: <strong>{item.wawancara.tanggal}</strong> ·{' '}
+                            {item.wawancara.jam}
+                          </p>
+                        )}
+                        {item.upgrading && (
+                          <p>
+                            Upgrading: <strong>{item.upgrading.tanggal}</strong> ·{' '}
+                            {item.upgrading.jam}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        onClick={() => openScheduleModal('interview', item)}
-                        className="btn-outline min-h-[38px] text-xs"
+                        onClick={() =>
+                          setPreviewDoc({
+                            label: 'CV',
+                            owner: item.nama,
+                            applicationId: item.id,
+                            docType: 'cv',
+                            fileMeta: item.cvFile,
+                          })
+                        }
+                        className="btn-ghost-blue w-full"
                       >
-                        Jadwal Wawancara
+                        <Eye className="h-3.5 w-3.5" />
+                        Lihat CV
                       </button>
                       <button
                         type="button"
-                        onClick={() => openScheduleModal('upgrading', item)}
-                        className="btn-outline min-h-[38px] text-xs"
+                        onClick={() =>
+                          setPreviewDoc({
+                            label: 'Transkrip',
+                            owner: item.nama,
+                            applicationId: item.id,
+                            docType: 'transkrip',
+                            fileMeta: item.transkripFile,
+                          })
+                        }
+                        className="btn-ghost-blue w-full"
                       >
-                        Jadwal Upgrading
+                        <Eye className="h-3.5 w-3.5" />
+                        Transkrip
                       </button>
                     </div>
-                  )}
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => verifyBerkas(item.id, 'Terverifikasi')}
-                      className="btn-primary min-h-[40px] py-2 text-xs"
-                    >
-                      Lolos
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRejectNote(item.catatanBerkas || '');
-                        setRejectModal(item);
-                      }}
-                      className="btn-danger-outline min-h-[40px] py-2 text-xs"
-                    >
-                      Tolak
-                    </button>
+                    {item.statusBerkas === 'Terverifikasi' && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openScheduleModal('interview', item)}
+                          className="btn-action w-full"
+                        >
+                          Wawancara
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openScheduleModal('upgrading', item)}
+                          className="btn-action w-full"
+                        >
+                          Upgrading
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2 border-t border-[var(--border-default)] pt-3">
+                      <button
+                        type="button"
+                        disabled={busyId === item.id}
+                        onClick={() => handleApproveBerkas(item)}
+                        className="btn-primary min-h-[36px] rounded-lg px-3 py-1.5 text-xs"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Lolos
+                      </button>
+                      <button
+                        type="button"
+                        disabled={locked || busyId === item.id}
+                        onClick={() => {
+                          setRejectNote(item.catatanBerkas || '');
+                          setRejectModal(item);
+                        }}
+                        className="btn-danger-outline w-full"
+                      >
+                        <XIcon className="h-3.5 w-3.5" />
+                        Tolak
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </section>
           </>
         )}
@@ -356,10 +436,19 @@ export default function VerifikasiBerkasPage() {
             : `Jadwal Upgrading · ${schedModal?.app?.nama || ''}`
         }
       >
-        <form onSubmit={handleSaveSchedule} className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
+        <form onSubmit={handleSaveSchedule} className="space-y-4" noValidate>
+          {schedErr && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{schedErr}</span>
+            </div>
+          )}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="sch-tgl" className="mb-1 block text-xs font-semibold">
+              <label htmlFor="sch-tgl" className="mb-1.5 block text-xs font-semibold">
                 Tanggal
               </label>
               <input
@@ -367,32 +456,34 @@ export default function VerifikasiBerkasPage() {
                 type="date"
                 value={schedForm.tanggal}
                 onChange={(e) => setSchedForm({ ...schedForm, tanggal: e.target.value })}
-                className="input-field font-mono tabular"
+                className="input-field tabular"
                 required
               />
             </div>
             <div>
-              <label htmlFor="sch-jam" className="mb-1 block text-xs font-semibold">
+              <label htmlFor="sch-jam" className="mb-1.5 block text-xs font-semibold">
                 Waktu
               </label>
               <input
                 id="sch-jam"
                 type="text"
+                maxLength={30}
                 value={schedForm.jam}
                 onChange={(e) => setSchedForm({ ...schedForm, jam: e.target.value })}
                 placeholder="09.00–09.30 WIB"
-                className="input-field font-mono"
+                className="input-field tabular"
                 required
               />
             </div>
           </div>
           <div>
-            <label htmlFor="sch-ruang" className="mb-1 block text-xs font-semibold">
+            <label htmlFor="sch-ruang" className="mb-1.5 block text-xs font-semibold">
               Ruangan
             </label>
             <input
               id="sch-ruang"
               type="text"
+              maxLength={50}
               value={schedForm.ruang}
               onChange={(e) => setSchedForm({ ...schedForm, ruang: e.target.value })}
               className="input-field"
@@ -401,24 +492,29 @@ export default function VerifikasiBerkasPage() {
           </div>
           {schedModal?.type === 'interview' && (
             <div>
-              <label htmlFor="sch-pew" className="mb-1 block text-xs font-semibold">
+              <label htmlFor="sch-pew" className="mb-1.5 block text-xs font-semibold">
                 Pewawancara
               </label>
               <input
                 id="sch-pew"
                 type="text"
+                maxLength={60}
                 value={schedForm.pewawancara}
                 onChange={(e) => setSchedForm({ ...schedForm, pewawancara: e.target.value })}
                 className="input-field"
               />
             </div>
           )}
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setSchedModal(null)} className="btn-outline text-xs">
+          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              onClick={() => setSchedModal(null)}
+              className="btn-outline w-full sm:w-auto"
+            >
               Batal
             </button>
-            <button type="submit" className="btn-primary text-xs">
-              Simpan Jadwal
+            <button type="submit" disabled={savingSched} className="btn-primary w-full sm:w-auto">
+              {savingSched ? 'Menyimpan…' : 'Simpan Jadwal'}
             </button>
           </div>
         </form>
@@ -432,27 +528,33 @@ export default function VerifikasiBerkasPage() {
       >
         <form onSubmit={handleConfirmReject} className="space-y-4">
           <div>
-            <label htmlFor="rej-note" className="mb-1 block text-xs font-semibold">
+            <label htmlFor="rej-note" className="mb-1.5 block text-xs font-semibold">
               Alasan Penolakan (Opsional)
             </label>
             <textarea
               id="rej-note"
               rows={3}
+              maxLength={200}
               value={rejectNote}
               onChange={(e) => setRejectNote(e.target.value)}
               placeholder="Contoh: Transkrip belum terbaru."
               className="input-field"
             />
           </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setRejectModal(null)} className="btn-outline text-xs">
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              onClick={() => setRejectModal(null)}
+              className="btn-outline w-full sm:w-auto"
+            >
               Batal
             </button>
             <button
               type="submit"
-              className="focus-ring inline-flex min-h-[42px] items-center justify-center rounded-xl bg-[var(--status-danger-fg)] px-4 py-2 text-xs font-semibold text-white hover:bg-[#B91C1C]"
+              disabled={savingReject}
+              className="btn-danger-solid w-full sm:w-auto"
             >
-              Tolak Berkas
+              {savingReject ? 'Menyimpan…' : 'Tolak Berkas'}
             </button>
           </div>
         </form>

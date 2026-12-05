@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Trash2,
@@ -20,11 +20,14 @@ import {
   isTimeOverlap,
   formatTimeDisplay,
 } from '../../context/AppContext';
-import { validatePdfFile } from '../../utils/security';
+import { generateId, validatePdfFile } from '../../utils/security';
+
+const MAX_SCHEDULE_ROWS = 30;
 
 export default function PendaftaranPage() {
   const { currentUser, activePeriod, applicants, submitPendaftaran } = useApp();
   const navigate = useNavigate();
+  const submitLockRef = useRef(false);
 
   const isPeriodOpen = activePeriod?.status === 'Dibuka';
   const activeSubmission = applicants.find(
@@ -35,7 +38,7 @@ export default function PendaftaranPage() {
   );
 
   const [jadwalKuliah, setJadwalKuliah] = useState([
-    { id: 'jk-1', mataKuliah: '', hari: 'Senin', jamMulai: '08:00', jamSelesai: '10:00' },
+    { id: generateId('jk'), mataKuliah: '', hari: 'Senin', jamMulai: '08:00', jamSelesai: '10:00' },
   ]);
 
   // Authentic File objects + verified metadata (no dummy preloaded files)
@@ -53,10 +56,15 @@ export default function PendaftaranPage() {
       if (!r.mataKuliah.trim()) return `Mata kuliah baris ${i + 1} belum diisi.`;
       const s = timeToMinutes(r.jamMulai);
       const e = timeToMinutes(r.jamSelesai);
-      if (Number.isNaN(s) || Number.isNaN(e) || s >= e) return `Jam baris ${i + 1} tidak valid.`;
+      if (Number.isNaN(s) || Number.isNaN(e) || s >= e) {
+        return `Jam selesai baris ${i + 1} harus setelah jam mulai.`;
+      }
       for (let j = i + 1; j < rows.length; j += 1) {
         const other = rows[j];
-        if (r.hari === other.hari && isTimeOverlap(r.jamMulai, r.jamSelesai, other.jamMulai, other.jamSelesai)) {
+        if (
+          r.hari === other.hari &&
+          isTimeOverlap(r.jamMulai, r.jamSelesai, other.jamMulai, other.jamSelesai)
+        ) {
           return `"${r.mataKuliah}" bentrok dengan "${other.mataKuliah}" (${r.hari}).`;
         }
       }
@@ -65,19 +73,20 @@ export default function PendaftaranPage() {
   };
 
   const handleAddRow = () => {
+    if (jadwalKuliah.length >= MAX_SCHEDULE_ROWS) return;
     setJadwalKuliah((prev) => [
       ...prev,
-      { id: `jk-${Date.now()}`, mataKuliah: '', hari: 'Senin', jamMulai: '08:00', jamSelesai: '10:00' },
+      { id: generateId('jk'), mataKuliah: '', hari: 'Senin', jamMulai: '08:00', jamSelesai: '10:00' },
     ]);
   };
 
   const handleUpdateRow = (id, field, value) => {
     setJadwalKuliah((prev) => prev.map((r) => (r.id === id ? { ...r, [field]: value } : r)));
-    setFormError('');
+    if (formError) setFormError('');
   };
 
   const handleDeleteRow = (id) => {
-    setJadwalKuliah((prev) => prev.filter((r) => r.id !== id));
+    setJadwalKuliah((prev) => (prev.length <= 1 ? prev : prev.filter((r) => r.id !== id)));
   };
 
   const processFile = async (file, setter) => {
@@ -92,32 +101,43 @@ export default function PendaftaranPage() {
     setDragKey('');
     if (!isPeriodOpen) return;
     const file = e.dataTransfer?.files?.[0];
-    await processFile(file, setter);
+    if (file) await processFile(file, setter);
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitLockRef.current || submitting) return;
     if (!isPeriodOpen || !activePeriod) return setFormError('Periode pendaftaran ditutup.');
     const schedErr = validateSchedules(jadwalKuliah);
     if (schedErr) return setFormError(schedErr);
-    if (!cv.fileObj || !cv.meta?.valid) return setFormError('Unggah file CV PDF yang valid (maks 2 MB).');
+    if (!cv.fileObj || !cv.meta?.valid) {
+      return setFormError('Unggah file CV PDF yang valid (maks 2 MB).');
+    }
     if (!transkrip.fileObj || !transkrip.meta?.valid) {
       return setFormError('Unggah file Transkrip Nilai PDF yang valid (maks 2 MB).');
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
     setFormError('');
-    const res = await submitPendaftaran({
-      periodeId: activePeriod.id,
-      jadwalKuliah,
-      cvFileObj: cv.fileObj,
-      cvMeta: cv.meta,
-      transkripFileObj: transkrip.fileObj,
-      transkripMeta: transkrip.meta,
-    });
-    setSubmitting(false);
-    if (!res.ok) return setFormError(res.error);
-    navigate('/mahasiswa/status');
+    try {
+      const res = await submitPendaftaran({
+        periodeId: activePeriod.id,
+        jadwalKuliah,
+        cvFileObj: cv.fileObj,
+        cvMeta: cv.meta,
+        transkripFileObj: transkrip.fileObj,
+        transkripMeta: transkrip.meta,
+      });
+      if (!res.ok) {
+        setFormError(res.error);
+        return;
+      }
+      navigate('/mahasiswa/status');
+    } finally {
+      submitLockRef.current = false;
+      setSubmitting(false);
+    }
   };
 
   const renderUploadZone = (key, label, state, setter, inputId) => {
@@ -127,10 +147,10 @@ export default function PendaftaranPage() {
     const isDragging = dragKey === key;
 
     return (
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
+      <div className="flex h-full flex-col space-y-2">
+        <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-[var(--ink-primary)]">{label} *</span>
-          <span className="text-[11px] text-[var(--ink-secondary)]">PDF · maks 2 MB</span>
+          <span className="text-[11px] font-medium text-[var(--ink-muted)]">PDF · maks 2 MB</span>
         </div>
 
         <div
@@ -138,9 +158,11 @@ export default function PendaftaranPage() {
             e.preventDefault();
             if (isPeriodOpen) setDragKey(key);
           }}
-          onDragLeave={() => setDragKey('')}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setDragKey('');
+          }}
           onDrop={handleDrop(key, setter)}
-          className={`rounded-xl border border-dashed p-4 transition ${
+          className={`flex flex-1 flex-col justify-center rounded-xl border border-dashed p-4 transition ${
             isErr
               ? 'border-[var(--status-danger-border)] bg-[var(--status-danger-bg)]'
               : isDragging
@@ -151,41 +173,41 @@ export default function PendaftaranPage() {
           }`}
         >
           {meta ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-3">
               <div className="flex min-w-0 items-center gap-3">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-[var(--accent-primary)] shadow-surface">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white text-[var(--accent-primary)] shadow-surface">
                   <FileText className={`h-4 w-4 ${isErr ? 'text-[var(--status-danger-fg)]' : ''}`} />
                 </span>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="truncate text-xs font-semibold text-[var(--ink-primary)]">
                     {meta.name}
                   </p>
-                  <p className="flex items-center gap-1 font-mono tabular text-[11px] text-[var(--ink-secondary)]">
-                    {isOk && <CheckCircle2 className="h-3 w-3 text-[#157347]" />}
+                  <p className="tabular mt-0.5 flex items-center gap-1 text-[11px] font-medium text-[var(--ink-secondary)]">
+                    {isOk && <CheckCircle2 className="h-3 w-3 shrink-0 text-[#157347]" />}
                     <span>{meta.size}</span>
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {isOk && (
                   <button
                     type="button"
                     onClick={() =>
                       setPreviewDoc({ label, fileObj: state.fileObj, fileMeta: meta })
                     }
-                    className="btn-ghost-blue"
+                    className="btn-ghost-blue flex-1 sm:flex-none"
                   >
                     <Eye className="h-3.5 w-3.5" />
                     Lihat
                   </button>
                 )}
-                <label htmlFor={inputId} className="btn-outline min-h-[38px] cursor-pointer px-3 py-1.5 text-xs">
+                <label htmlFor={inputId} className="btn-action flex-1 cursor-pointer sm:flex-none">
                   Ganti
                 </label>
                 <button
                   type="button"
                   onClick={() => setter({ fileObj: null, meta: null })}
-                  className="btn-danger-outline px-2.5"
+                  className="btn-danger-outline w-9 px-0"
                   aria-label={`Hapus ${label}`}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -203,7 +225,7 @@ export default function PendaftaranPage() {
               <span className="mt-2 text-xs font-semibold text-[var(--ink-primary)]">
                 Tarik &amp; lepas PDF atau klik pilih
               </span>
-              <span className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">
+              <span className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
                 Header %PDF diverifikasi otomatis
               </span>
             </label>
@@ -223,7 +245,7 @@ export default function PendaftaranPage() {
         </div>
 
         {isErr && (
-          <p role="alert" className="text-xs font-medium text-[var(--status-danger-fg)]">
+          <p role="alert" className="text-xs font-semibold text-[var(--status-danger-fg)]">
             {meta.error}
           </p>
         )}
@@ -244,40 +266,49 @@ export default function PendaftaranPage() {
         activePeriod ? <StatusBadge status={isPeriodOpen ? 'Dibuka' : 'Ditutup'} showDot /> : null
       }
     >
-      <div className="space-y-6">
+      <div className="space-y-5">
         {/* Already registered on active period (BR-04 duplicate protection) */}
         {activeSubmission ? (
           <section className="card divide-y divide-[var(--border-default)]">
-            <div className="flex flex-wrap items-center justify-between gap-3 p-6">
-              <div>
-                <p className="text-xs text-[var(--ink-secondary)]">
+            <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+              <div className="min-w-0">
+                <p className="tabular text-xs font-medium text-[var(--ink-secondary)]">
                   Terkirim {activeSubmission.tanggalDaftar}
                 </p>
-                <h2 className="mt-0.5 font-display text-base font-bold text-[var(--ink-primary)]">
+                <h2 className="mt-0.5 text-[15px] font-bold text-[var(--ink-primary)]">
                   Pendaftaran Anda Sudah Tercatat
                 </h2>
               </div>
-              <div className="flex items-center gap-2">
-                <StatusBadge status={activeSubmission.statusBerkas} showDot />
-                <Link to="/mahasiswa/status" className="btn-primary min-h-[38px] py-1.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge
+                  status={
+                    activeSubmission.statusBerkas === 'Menunggu Verifikasi'
+                      ? 'Menunggu'
+                      : activeSubmission.statusBerkas
+                  }
+                  showDot
+                />
+                <Link to="/mahasiswa/status" className="btn-primary">
                   Pantau Status
                 </Link>
               </div>
             </div>
 
-            <div className="grid gap-6 p-6 md:grid-cols-2">
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+            <div className="grid gap-5 p-5 sm:p-6 md:grid-cols-2">
+              <div className="min-w-0">
+                <h3 className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
                   Jadwal Kuliah Terdaftar
                 </h3>
                 <ul className="mt-3 space-y-2 text-xs">
                   {activeSubmission.jadwalKuliah.map((j) => (
                     <li
                       key={j.id}
-                      className="flex items-center justify-between rounded-xl bg-[var(--bg-canvas)] px-3.5 py-2.5"
+                      className="flex flex-col gap-1 rounded-xl bg-[var(--bg-canvas)] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
                     >
-                      <span className="font-semibold text-[var(--ink-primary)]">{j.mataKuliah}</span>
-                      <span className="font-mono tabular text-[var(--ink-secondary)]">
+                      <span className="truncate font-semibold text-[var(--ink-primary)]">
+                        {j.mataKuliah}
+                      </span>
+                      <span className="tabular shrink-0 text-[var(--ink-secondary)]">
                         {j.hari}, {formatTimeDisplay(j.jamMulai, j.jamSelesai)}
                       </span>
                     </li>
@@ -285,25 +316,25 @@ export default function PendaftaranPage() {
                 </ul>
               </div>
 
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+              <div className="min-w-0">
+                <h3 className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
                   Berkas Terunggah
                 </h3>
                 <div className="mt-3 space-y-2">
                   {[
                     { key: 'cv', label: 'CV', file: activeSubmission.cvFile },
-                    { key: 'transkrip', label: 'Transkrip Nilai', file: activeSubmission.transkripFile },
+                    { key: 'transkrip', label: 'Transkrip', file: activeSubmission.transkripFile },
                   ].map((d) => (
                     <div
                       key={d.key}
                       className="flex items-center justify-between gap-3 rounded-xl bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs"
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <p className="truncate font-semibold text-[var(--ink-primary)]">
-                          {d.label}: {d.file?.name}
+                          {d.label}: {d.file?.name || '—'}
                         </p>
-                        <p className="font-mono tabular text-[11px] text-[var(--ink-secondary)]">
-                          {d.file?.size}
+                        <p className="tabular text-[11px] text-[var(--ink-secondary)]">
+                          {d.file?.size || '—'}
                         </p>
                       </div>
                       <button
@@ -320,7 +351,7 @@ export default function PendaftaranPage() {
                         className="btn-ghost-blue shrink-0"
                       >
                         <Eye className="h-3.5 w-3.5" />
-                        Lihat PDF
+                        Lihat
                       </button>
                     </div>
                   ))}
@@ -343,12 +374,13 @@ export default function PendaftaranPage() {
             <div className="card divide-y divide-[var(--border-default)]">
               {/* 01 Biodata */}
               <section className="p-5 sm:p-6">
-                <h2 className="font-display text-sm font-bold text-[var(--ink-primary)]">
-                  01 · Biodata
-                </h2>
+                <h2 className="text-[15px] font-bold text-[var(--ink-primary)]">01 · Biodata</h2>
                 <div className="mt-4 grid gap-4 sm:grid-cols-2">
                   <div>
-                    <label htmlFor="reg-nim" className="mb-1.5 block text-xs font-semibold text-[var(--ink-secondary)]">
+                    <label
+                      htmlFor="reg-nim"
+                      className="mb-1.5 block text-xs font-semibold text-[var(--ink-secondary)]"
+                    >
                       NIM
                     </label>
                     <input
@@ -356,11 +388,14 @@ export default function PendaftaranPage() {
                       type="text"
                       value={currentUser?.nimNip || ''}
                       disabled
-                      className="input-field font-mono tabular"
+                      className="input-field tabular"
                     />
                   </div>
                   <div>
-                    <label htmlFor="reg-nama" className="mb-1.5 block text-xs font-semibold text-[var(--ink-secondary)]">
+                    <label
+                      htmlFor="reg-nama"
+                      className="mb-1.5 block text-xs font-semibold text-[var(--ink-secondary)]"
+                    >
                       Nama Lengkap
                     </label>
                     <input
@@ -377,13 +412,13 @@ export default function PendaftaranPage() {
               {/* 02 Jadwal Kuliah */}
               <section className="p-5 sm:p-6">
                 <div className="flex items-center justify-between gap-3">
-                  <h2 className="font-display text-sm font-bold text-[var(--ink-primary)]">
+                  <h2 className="text-[15px] font-bold text-[var(--ink-primary)]">
                     02 · Jadwal Kuliah Aktif
                   </h2>
                   <button
                     type="button"
                     onClick={handleAddRow}
-                    disabled={!isPeriodOpen}
+                    disabled={!isPeriodOpen || jadwalKuliah.length >= MAX_SCHEDULE_ROWS}
                     className="btn-ghost-blue"
                   >
                     <Plus className="h-3.5 w-3.5" />
@@ -391,8 +426,9 @@ export default function PendaftaranPage() {
                   </button>
                 </div>
 
+                {/* Desktop Table Rows */}
                 <div className="mt-4 hidden space-y-2.5 md:block">
-                  <div className="grid grid-cols-[1fr_128px_118px_118px_40px] gap-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                  <div className="grid grid-cols-[1fr_124px_116px_116px_38px] items-center gap-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
                     <span>Mata Kuliah</span>
                     <span>Hari</span>
                     <span>Mulai</span>
@@ -402,10 +438,11 @@ export default function PendaftaranPage() {
                   {jadwalKuliah.map((row, idx) => (
                     <div
                       key={row.id}
-                      className="grid grid-cols-[1fr_128px_118px_118px_40px] items-center gap-3"
+                      className="grid grid-cols-[1fr_124px_116px_116px_38px] items-center gap-2.5"
                     >
                       <input
                         type="text"
+                        maxLength={80}
                         aria-label={`Mata kuliah ${idx + 1}`}
                         value={row.mataKuliah}
                         onChange={(e) => handleUpdateRow(row.id, 'mataKuliah', e.target.value)}
@@ -432,7 +469,7 @@ export default function PendaftaranPage() {
                         value={row.jamMulai}
                         onChange={(e) => handleUpdateRow(row.id, 'jamMulai', e.target.value)}
                         disabled={!isPeriodOpen}
-                        className="input-field font-mono tabular"
+                        className="input-field tabular"
                       />
                       <input
                         type="time"
@@ -440,13 +477,13 @@ export default function PendaftaranPage() {
                         value={row.jamSelesai}
                         onChange={(e) => handleUpdateRow(row.id, 'jamSelesai', e.target.value)}
                         disabled={!isPeriodOpen}
-                        className="input-field font-mono tabular"
+                        className="input-field tabular"
                       />
                       <button
                         type="button"
                         onClick={() => handleDeleteRow(row.id)}
                         disabled={!isPeriodOpen || jadwalKuliah.length <= 1}
-                        className="focus-ring inline-flex h-10 w-10 items-center justify-center rounded-xl text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)] disabled:opacity-30"
+                        className="focus-ring inline-flex h-10 w-[38px] items-center justify-center rounded-xl text-[var(--status-danger-fg)] transition hover:bg-[var(--status-danger-bg)] disabled:opacity-30"
                         aria-label={`Hapus jadwal ${idx + 1}`}
                       >
                         <Trash2 className="h-4 w-4" />
@@ -455,6 +492,7 @@ export default function PendaftaranPage() {
                   ))}
                 </div>
 
+                {/* Mobile Cards */}
                 <div className="mt-4 space-y-3 md:hidden">
                   {jadwalKuliah.map((row, idx) => (
                     <div
@@ -462,52 +500,91 @@ export default function PendaftaranPage() {
                       className="space-y-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3.5"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-mono text-xs font-semibold">Jadwal {idx + 1}</span>
+                        <span className="tabular text-xs font-bold text-[var(--ink-primary)]">
+                          Jadwal {idx + 1}
+                        </span>
                         <button
                           type="button"
                           onClick={() => handleDeleteRow(row.id)}
                           disabled={!isPeriodOpen || jadwalKuliah.length <= 1}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--status-danger-fg)]"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)] disabled:opacity-30"
                           aria-label={`Hapus jadwal ${idx + 1}`}
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
                       </div>
-                      <input
-                        type="text"
-                        value={row.mataKuliah}
-                        onChange={(e) => handleUpdateRow(row.id, 'mataKuliah', e.target.value)}
-                        placeholder="Nama mata kuliah"
-                        disabled={!isPeriodOpen}
-                        className="input-field"
-                      />
-                      <select
-                        value={row.hari}
-                        onChange={(e) => handleUpdateRow(row.id, 'hari', e.target.value)}
-                        disabled={!isPeriodOpen}
-                        className="input-field"
-                      >
-                        {HARI_OPTIONS.map((h) => (
-                          <option key={h} value={h}>
-                            {h}
-                          </option>
-                        ))}
-                      </select>
+                      <div>
+                        <label
+                          htmlFor={`m-mk-${row.id}`}
+                          className="mb-1 block text-[11px] font-semibold text-[var(--ink-secondary)]"
+                        >
+                          Mata Kuliah
+                        </label>
+                        <input
+                          id={`m-mk-${row.id}`}
+                          type="text"
+                          maxLength={80}
+                          value={row.mataKuliah}
+                          onChange={(e) => handleUpdateRow(row.id, 'mataKuliah', e.target.value)}
+                          placeholder="Nama mata kuliah"
+                          disabled={!isPeriodOpen}
+                          className="input-field"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor={`m-hari-${row.id}`}
+                          className="mb-1 block text-[11px] font-semibold text-[var(--ink-secondary)]"
+                        >
+                          Hari
+                        </label>
+                        <select
+                          id={`m-hari-${row.id}`}
+                          value={row.hari}
+                          onChange={(e) => handleUpdateRow(row.id, 'hari', e.target.value)}
+                          disabled={!isPeriodOpen}
+                          className="input-field"
+                        >
+                          {HARI_OPTIONS.map((h) => (
+                            <option key={h} value={h}>
+                              {h}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                       <div className="grid grid-cols-2 gap-2.5">
-                        <input
-                          type="time"
-                          value={row.jamMulai}
-                          onChange={(e) => handleUpdateRow(row.id, 'jamMulai', e.target.value)}
-                          disabled={!isPeriodOpen}
-                          className="input-field font-mono tabular"
-                        />
-                        <input
-                          type="time"
-                          value={row.jamSelesai}
-                          onChange={(e) => handleUpdateRow(row.id, 'jamSelesai', e.target.value)}
-                          disabled={!isPeriodOpen}
-                          className="input-field font-mono tabular"
-                        />
+                        <div>
+                          <label
+                            htmlFor={`m-start-${row.id}`}
+                            className="mb-1 block text-[11px] font-semibold text-[var(--ink-secondary)]"
+                          >
+                            Mulai
+                          </label>
+                          <input
+                            id={`m-start-${row.id}`}
+                            type="time"
+                            value={row.jamMulai}
+                            onChange={(e) => handleUpdateRow(row.id, 'jamMulai', e.target.value)}
+                            disabled={!isPeriodOpen}
+                            className="input-field tabular"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`m-end-${row.id}`}
+                            className="mb-1 block text-[11px] font-semibold text-[var(--ink-secondary)]"
+                          >
+                            Selesai
+                          </label>
+                          <input
+                            id={`m-end-${row.id}`}
+                            type="time"
+                            value={row.jamSelesai}
+                            onChange={(e) => handleUpdateRow(row.id, 'jamSelesai', e.target.value)}
+                            disabled={!isPeriodOpen}
+                            className="input-field tabular"
+                          />
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -516,10 +593,10 @@ export default function PendaftaranPage() {
 
               {/* 03 Berkas PDF Asli */}
               <section className="p-5 sm:p-6">
-                <h2 className="font-display text-sm font-bold text-[var(--ink-primary)]">
+                <h2 className="text-[15px] font-bold text-[var(--ink-primary)]">
                   03 · Berkas Wajib
                 </h2>
-                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <div className="mt-4 grid gap-4 md:grid-cols-2">
                   {renderUploadZone('cv', 'CV', cv, setCv, 'upload-cv')}
                   {renderUploadZone(
                     'transkrip',
@@ -535,10 +612,10 @@ export default function PendaftaranPage() {
             {formError && (
               <div
                 role="alert"
-                className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-4 py-3 text-xs font-medium text-[var(--status-danger-fg)]"
+                className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-danger-fg)]"
               >
                 <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{formError}</span>
+                <span className="min-w-0 break-words">{formError}</span>
               </div>
             )}
 
@@ -558,21 +635,30 @@ export default function PendaftaranPage() {
         {/* Riwayat Pendaftaran Periode Sebelumnya (FR-22) */}
         {pastSubmissions.length > 0 && (
           <section className="card overflow-hidden">
-            <div className="border-b border-[var(--border-default)] px-6 py-4">
-              <h2 className="font-display text-sm font-bold text-[var(--ink-primary)]">
-                Riwayat Pendaftaran
-              </h2>
+            <div className="border-b border-[var(--border-default)] px-5 py-3.5 sm:px-6">
+              <h2 className="text-sm font-bold text-[var(--ink-primary)]">Riwayat Pendaftaran</h2>
             </div>
             <div className="divide-y divide-[var(--border-default)]">
               {pastSubmissions.map((item) => (
-                <div key={item.id} className="flex items-center justify-between px-6 py-3.5 text-xs">
-                  <div>
-                    <p className="font-semibold text-[var(--ink-primary)]">
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 text-xs sm:px-6"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-[var(--ink-primary)]">
                       {item.periodeNama || item.periodeId}
                     </p>
-                    <p className="text-[var(--ink-secondary)]">{item.tanggalDaftar}</p>
+                    <p className="tabular text-[var(--ink-secondary)]">{item.tanggalDaftar}</p>
                   </div>
-                  <StatusBadge status={item.statusKelulusan || item.statusBerkas} />
+                  <StatusBadge
+                    status={
+                      item.diumumkan && item.statusKelulusan
+                        ? item.statusKelulusan
+                        : item.statusBerkas === 'Menunggu Verifikasi'
+                        ? 'Menunggu'
+                        : item.statusBerkas
+                    }
+                  />
                 </div>
               ))}
             </div>

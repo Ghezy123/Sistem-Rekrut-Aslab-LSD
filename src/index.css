@@ -5,10 +5,26 @@
 @layer base {
   html {
     font-family: var(--font-body);
+    font-size: 16px;
     background-color: var(--bg-canvas);
     color: var(--ink-primary);
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    overflow-x: clip;
+  }
+
+  body {
+    font-family: var(--font-body);
+    line-height: 1.5;
+    overflow-x: clip;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
   }
 
   h1,
@@ -28,6 +44,7 @@
 
   .tabular {
     font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum' 1;
   }
 
   .shadow-surface {
@@ -44,33 +61,70 @@
     @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D63ED] focus-visible:ring-offset-2 focus-visible:ring-offset-white;
   }
 
+  /* Primary toolbar & form action buttons — identical 40px height & 13px scale */
   .btn-primary {
-    @apply focus-ring inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition duration-150 hover:bg-[var(--accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
+    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-[13px] font-semibold leading-none text-white transition duration-150 hover:bg-[var(--accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
   }
 
   .btn-outline {
-    @apply focus-ring inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border-default)] bg-white px-3.5 py-2 text-sm font-medium text-[var(--ink-primary)] transition duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-canvas)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
-  }
-
-  .btn-ghost-blue {
-    @apply focus-ring inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--accent-primary)] transition duration-150 hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-45;
-  }
-
-  .btn-danger-outline {
-    @apply focus-ring inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[var(--status-danger-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--status-danger-fg)] transition duration-150 hover:bg-[var(--status-danger-bg)] disabled:cursor-not-allowed disabled:opacity-45;
+    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-default)] bg-white px-3.5 py-2 text-[13px] font-semibold leading-none text-[var(--ink-primary)] transition duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-canvas)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
   }
 
   .btn-soft {
-    @apply focus-ring inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-2 text-sm font-semibold text-[var(--accent-ink)] transition duration-150 hover:bg-[#DCEBFF] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
+    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-2 text-[13px] font-semibold leading-none text-[var(--accent-ink)] transition duration-150 hover:bg-[#DCEBFF] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
+  }
+
+  /* Compact inline / table-row buttons — identical 36px height & 12px scale */
+  .btn-ghost-blue {
+    @apply focus-ring inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-white px-2.5 py-1.5 text-xs font-semibold leading-none text-[var(--accent-primary)] transition duration-150 hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-45;
+  }
+
+  .btn-action {
+    @apply focus-ring inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-white px-2.5 py-1.5 text-xs font-semibold leading-none text-[var(--ink-primary)] transition duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-canvas)] disabled:cursor-not-allowed disabled:opacity-45;
+  }
+
+  .btn-danger-outline {
+    @apply focus-ring inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--status-danger-border)] bg-white px-2.5 py-1.5 text-xs font-semibold leading-none text-[var(--status-danger-fg)] transition duration-150 hover:bg-[var(--status-danger-bg)] disabled:cursor-not-allowed disabled:opacity-45;
+  }
+
+  .btn-danger-solid {
+    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--status-danger-fg)] px-4 py-2 text-[13px] font-semibold leading-none text-white transition duration-150 hover:bg-[#B91C1C] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
   }
 
   .input-field {
-    @apply focus-ring min-h-[44px] w-full rounded-xl border border-[var(--border-default)] bg-white px-3.5 py-2.5 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] transition duration-150 hover:border-[var(--border-strong)] focus:border-[var(--accent-primary)] disabled:cursor-not-allowed disabled:bg-[var(--bg-canvas)] disabled:text-[var(--ink-secondary)];
+    @apply focus-ring min-h-[40px] w-full rounded-xl border border-[var(--border-default)] bg-white px-3.5 py-2 text-[13px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] transition duration-150 hover:border-[var(--border-strong)] focus:border-[var(--accent-primary)] disabled:cursor-not-allowed disabled:bg-[var(--bg-canvas)] disabled:text-[var(--ink-secondary)];
   }
 
   .card {
     @apply rounded-2xl border border-[var(--border-default)] bg-white;
     box-shadow: var(--shadow-surface);
+  }
+
+  .kpi-card {
+    @apply flex h-full items-center gap-3.5 rounded-2xl border border-[var(--border-default)] bg-white p-4 sm:p-5;
+    box-shadow: var(--shadow-surface);
+  }
+
+  .kpi-icon {
+    @apply flex h-10 w-10 shrink-0 items-center justify-center rounded-xl;
+  }
+
+  .kpi-label {
+    @apply truncate text-xs font-medium text-[var(--ink-secondary)];
+  }
+
+  .kpi-value {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum' 1;
+    @apply mt-0.5 truncate text-[21px] font-bold leading-tight tracking-[-0.02em] text-[var(--ink-primary)];
+  }
+
+  .kpi-hint {
+    @apply mt-0.5 truncate text-[11px] font-medium text-[var(--ink-muted)];
+  }
+
+  .table-head {
+    @apply border-b border-[var(--border-default)] bg-[var(--bg-canvas)] text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)];
   }
 
   .section-eyebrow {
@@ -79,7 +133,7 @@
   }
 
   .filter-pill {
-    @apply focus-ring inline-flex min-h-[36px] items-center rounded-full border px-3.5 py-1.5 text-xs font-semibold transition duration-150;
+    @apply focus-ring inline-flex min-h-[34px] shrink-0 items-center whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-semibold leading-none transition duration-150;
   }
 }
 

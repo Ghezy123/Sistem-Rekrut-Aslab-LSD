@@ -35,15 +35,17 @@ export default function KelolaAkunPage() {
     password: '',
   });
 
+  const q = query.trim().toLowerCase();
   const filtered = users.filter(
     (u) =>
-      u.nama.toLowerCase().includes(query.toLowerCase()) ||
-      u.email.toLowerCase().includes(query.toLowerCase()) ||
-      u.nimNip.toLowerCase().includes(query.toLowerCase())
+      u.nama.toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q) ||
+      u.nimNip.toLowerCase().includes(q)
   );
 
   const handleSubmitAdd = async (e) => {
     e.preventDefault();
+    if (saving) return;
     if (!isValidNimNip(form.nimNip)) return setError('NIM/NIP 4–24 karakter alfanumerik.');
     if (!form.nama.trim()) return setError('Nama lengkap wajib diisi.');
     if (!isValidEmail(form.email)) return setError('Format email tidak valid.');
@@ -51,23 +53,24 @@ export default function KelolaAkunPage() {
     if (passErr) return setError(passErr);
 
     setSaving(true);
+    setError('');
     const res = await addUser(form);
     setSaving(false);
     if (!res.ok) return setError(res.error);
 
     setForm({ nimNip: '', nama: '', email: '', role: 'mahasiswa', password: '' });
-    setError('');
     setAddOpen(false);
   };
 
   const handleSaveEdit = async (e) => {
     e.preventDefault();
-    if (!editing) return;
-    if (!isValidNimNip(editing.nimNip)) return setError('NIM/NIP tidak valid.');
+    if (!editing || saving) return;
+    if (!isValidNimNip(editing.nimNip)) return setError('NIM/NIP 4–24 karakter alfanumerik.');
     if (!editing.nama.trim()) return setError('Nama wajib diisi.');
     if (!isValidEmail(editing.email)) return setError('Format email tidak valid.');
 
     setSaving(true);
+    setError('');
     const res = await updateUser(editing.id, {
       nimNip: editing.nimNip,
       nama: editing.nama,
@@ -76,24 +79,25 @@ export default function KelolaAkunPage() {
     });
     setSaving(false);
     if (!res.ok) return setError(res.error);
-    setError('');
     setEditing(null);
   };
 
   const handleConfirmReset = async (e) => {
     e.preventDefault();
-    if (!resetTarget) return;
+    if (!resetTarget || saving) return;
     const passErr = validatePasswordStrength(newPassword);
     if (passErr) return setError(passErr);
 
     setSaving(true);
+    setError('');
     const res = await resetUserPassword(resetTarget.id, newPassword);
     setSaving(false);
     if (!res.ok) return setError(res.error);
-    setError('');
     setNewPassword('');
     setResetTarget(null);
   };
+
+  const editingSelf = editing?.id === currentUser?.id;
 
   return (
     <DashboardLayout
@@ -107,7 +111,7 @@ export default function KelolaAkunPage() {
             setError('');
             setAddOpen(true);
           }}
-          className="btn-primary text-xs"
+          className="btn-primary"
         >
           <Plus className="h-4 w-4" />
           Tambah Akun Baru
@@ -119,110 +123,124 @@ export default function KelolaAkunPage() {
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
           <input
             type="search"
+            aria-label="Cari akun"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari nama, NIM, atau email..."
+            placeholder="Cari nama, NIM/NIP, atau email..."
             className="input-field pl-10"
           />
         </div>
 
         {filtered.length === 0 ? (
-          <EmptyState title="Tidak ada akun ditemukan" />
+          <EmptyState
+            title="Tidak ada akun ditemukan"
+            description="Coba ubah kata kunci pencarian atau tambahkan akun baru."
+          />
         ) : (
           <>
-            <section className="card hidden overflow-hidden md:block">
-              <div className="grid grid-cols-[1.45fr_1.35fr_170px_210px] border-b border-[var(--border-default)] bg-[var(--bg-canvas)] px-6 py-3.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-                <span>Nama Lengkap</span>
-                <span>Email</span>
-                <span>Role</span>
-                <span className="text-right">Aksi</span>
-              </div>
+            {/* Desktop Table */}
+            <section className="card hidden overflow-x-auto lg:block">
+              <div className="min-w-[780px]">
+                <div className="table-head grid grid-cols-[1.45fr_1.3fr_168px_184px] items-center gap-3 px-6 py-3">
+                  <span>Nama Lengkap</span>
+                  <span>Email</span>
+                  <span>Peran</span>
+                  <span className="text-right">Aksi</span>
+                </div>
 
-              <div className="divide-y divide-[var(--border-default)]">
-                {filtered.map((u) => {
-                  const isSelf = u.id === currentUser?.id;
-                  return (
-                    <div
-                      key={u.id}
-                      className="grid grid-cols-[1.45fr_1.35fr_170px_210px] items-center gap-3 px-6 py-4 text-sm transition hover:bg-[var(--bg-canvas)]"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <Avatar name={u.nama} tone="blue" />
-                        <div className="min-w-0">
-                          <p className="truncate font-display font-bold text-[var(--ink-primary)]">
-                            {u.nama}
-                          </p>
-                          <p className="font-mono tabular text-xs text-[var(--ink-secondary)]">
-                            {u.nimNip}
-                          </p>
+                <div className="divide-y divide-[var(--border-default)]">
+                  {filtered.map((u) => {
+                    const isSelf = u.id === currentUser?.id;
+                    return (
+                      <div
+                        key={u.id}
+                        className="grid grid-cols-[1.45fr_1.3fr_168px_184px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <Avatar name={u.nama} tone="blue" />
+                          <div className="min-w-0 leading-tight">
+                            <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
+                              {u.nama}
+                            </p>
+                            <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                              {u.nimNip}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="truncate text-xs text-[var(--ink-secondary)]">
+                          {u.email}
+                        </span>
+                        <div>
+                          <StatusBadge status={ROLE_LABELS[u.role] || u.role} />
+                        </div>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setError('');
+                              setEditing({ ...u });
+                            }}
+                            className="btn-ghost-blue"
+                            title="Edit akun"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setError('');
+                              setNewPassword('');
+                              setResetTarget(u);
+                            }}
+                            className="btn-action w-9 px-0"
+                            title="Reset password"
+                            aria-label={`Reset password ${u.nama}`}
+                          >
+                            <KeyRound className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isSelf}
+                            onClick={() => setDeleteTarget(u)}
+                            className="btn-danger-outline w-9 px-0"
+                            title={isSelf ? 'Tidak dapat hapus akun sendiri' : 'Hapus akun'}
+                            aria-label={`Hapus ${u.nama}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
                         </div>
                       </div>
-                      <span className="truncate text-xs text-[var(--ink-secondary)]">{u.email}</span>
-                      <div>
-                        <StatusBadge status={ROLE_LABELS[u.role]} />
-                      </div>
-                      <div className="flex justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setError('');
-                            setEditing({ ...u });
-                          }}
-                          className="btn-ghost-blue px-2.5"
-                          title="Edit akun"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setError('');
-                            setNewPassword('');
-                            setResetTarget(u);
-                          }}
-                          className="btn-outline min-h-[38px] px-2.5 py-1.5 text-xs"
-                          title="Reset password"
-                          aria-label={`Reset password ${u.nama}`}
-                        >
-                          <KeyRound className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isSelf}
-                          onClick={() => setDeleteTarget(u)}
-                          className="btn-danger-outline px-2.5"
-                          title={isSelf ? 'Tidak dapat hapus akun sendiri' : 'Hapus akun'}
-                          aria-label={`Hapus ${u.nama}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             </section>
 
-            <section className="space-y-3 md:hidden">
+            {/* Mobile & Tablet Cards */}
+            <section className="space-y-3 lg:hidden">
               {filtered.map((u) => {
                 const isSelf = u.id === currentUser?.id;
                 return (
                   <div key={u.id} className="card space-y-3 p-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <Avatar name={u.nama} tone="blue" size="sm" />
-                        <div className="min-w-0">
-                          <p className="truncate font-display text-sm font-bold">{u.nama}</p>
-                          <p className="font-mono tabular text-xs text-[var(--ink-secondary)]">
-                            {u.nimNip}
-                          </p>
-                        </div>
+                    <div className="flex items-center gap-3">
+                      <Avatar name={u.nama} tone="blue" size="sm" />
+                      <div className="min-w-0 flex-1 leading-tight">
+                        <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
+                          {u.nama}
+                        </p>
+                        <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                          {u.nimNip}
+                        </p>
                       </div>
-                      <StatusBadge status={ROLE_LABELS[u.role]} />
                     </div>
-                    <p className="truncate text-xs text-[var(--ink-secondary)]">{u.email}</p>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="min-w-0 truncate text-xs text-[var(--ink-secondary)]">
+                        {u.email}
+                      </p>
+                      <StatusBadge status={ROLE_LABELS[u.role] || u.role} />
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 border-t border-[var(--border-default)] pt-3">
                       <button
                         type="button"
                         onClick={() => {
@@ -240,7 +258,7 @@ export default function KelolaAkunPage() {
                           setNewPassword('');
                           setResetTarget(u);
                         }}
-                        className="btn-outline min-h-[38px] w-full text-xs"
+                        className="btn-action w-full"
                       >
                         Reset
                       </button>
@@ -267,7 +285,7 @@ export default function KelolaAkunPage() {
           {error && (
             <div
               role="alert"
-              className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--status-danger-fg)]"
+              className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
             >
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>{error}</span>
@@ -276,20 +294,21 @@ export default function KelolaAkunPage() {
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="add-nim" className="mb-1 block text-xs font-semibold">
+              <label htmlFor="add-nim" className="mb-1.5 block text-xs font-semibold">
                 NIM / NIP
               </label>
               <input
                 id="add-nim"
                 type="text"
+                maxLength={24}
                 value={form.nimNip}
                 onChange={(e) => setForm({ ...form, nimNip: e.target.value })}
                 placeholder="NIM atau NIP"
-                className="input-field font-mono"
+                className="input-field tabular"
               />
             </div>
             <div>
-              <label htmlFor="add-role" className="mb-1 block text-xs font-semibold">
+              <label htmlFor="add-role" className="mb-1.5 block text-xs font-semibold">
                 Peran
               </label>
               <select
@@ -307,12 +326,13 @@ export default function KelolaAkunPage() {
           </div>
 
           <div>
-            <label htmlFor="add-nama" className="mb-1 block text-xs font-semibold">
+            <label htmlFor="add-nama" className="mb-1.5 block text-xs font-semibold">
               Nama Lengkap
             </label>
             <input
               id="add-nama"
               type="text"
+              maxLength={80}
               value={form.nama}
               onChange={(e) => setForm({ ...form, nama: e.target.value })}
               placeholder="Nama lengkap"
@@ -321,12 +341,13 @@ export default function KelolaAkunPage() {
           </div>
 
           <div>
-            <label htmlFor="add-email" className="mb-1 block text-xs font-semibold">
+            <label htmlFor="add-email" className="mb-1.5 block text-xs font-semibold">
               Email
             </label>
             <input
               id="add-email"
               type="email"
+              maxLength={100}
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
               placeholder="nama@lsd.ac.id"
@@ -335,13 +356,14 @@ export default function KelolaAkunPage() {
           </div>
 
           <div>
-            <label htmlFor="add-password" className="mb-1 block text-xs font-semibold">
+            <label htmlFor="add-password" className="mb-1.5 block text-xs font-semibold">
               Password Awal
             </label>
             <input
               id="add-password"
               type="password"
               autoComplete="new-password"
+              maxLength={128}
               value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
               placeholder="Min. 8 karakter (huruf & angka)"
@@ -349,11 +371,15 @@ export default function KelolaAkunPage() {
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setAddOpen(false)} className="btn-outline text-xs">
+          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              onClick={() => setAddOpen(false)}
+              className="btn-outline w-full sm:w-auto"
+            >
               Batal
             </button>
-            <button type="submit" disabled={saving} className="btn-primary text-xs">
+            <button type="submit" disabled={saving} className="btn-primary w-full sm:w-auto">
               {saving ? 'Menyimpan…' : 'Simpan'}
             </button>
           </div>
@@ -363,31 +389,37 @@ export default function KelolaAkunPage() {
       {/* Modal Edit Akun */}
       <Modal open={Boolean(editing)} onClose={() => setEditing(null)} title="Edit Akun">
         {editing && (
-          <form onSubmit={handleSaveEdit} className="space-y-4">
+          <form onSubmit={handleSaveEdit} className="space-y-4" noValidate>
             {error && (
-              <div role="alert" className="rounded-xl bg-[var(--status-danger-bg)] px-3 py-2 text-xs font-medium text-[var(--status-danger-fg)]">
-                {error}
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{error}</span>
               </div>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label htmlFor="edit-nim" className="mb-1 block text-xs font-semibold">
+                <label htmlFor="edit-nim" className="mb-1.5 block text-xs font-semibold">
                   NIM / NIP
                 </label>
                 <input
                   id="edit-nim"
                   type="text"
+                  maxLength={24}
                   value={editing.nimNip}
                   onChange={(e) => setEditing({ ...editing, nimNip: e.target.value })}
-                  className="input-field font-mono"
+                  className="input-field tabular"
                 />
               </div>
               <div>
-                <label htmlFor="edit-role" className="mb-1 block text-xs font-semibold">
+                <label htmlFor="edit-role" className="mb-1.5 block text-xs font-semibold">
                   Peran
                 </label>
                 <select
                   id="edit-role"
+                  disabled={editingSelf}
                   value={editing.role}
                   onChange={(e) => setEditing({ ...editing, role: e.target.value })}
                   className="input-field"
@@ -397,37 +429,48 @@ export default function KelolaAkunPage() {
                   <option value="kepala">Kepala Laboratorium</option>
                   <option value="admin">Admin</option>
                 </select>
+                {editingSelf && (
+                  <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                    Peran akun sendiri terkunci.
+                  </p>
+                )}
               </div>
             </div>
             <div>
-              <label htmlFor="edit-nama" className="mb-1 block text-xs font-semibold">
+              <label htmlFor="edit-nama" className="mb-1.5 block text-xs font-semibold">
                 Nama Lengkap
               </label>
               <input
                 id="edit-nama"
                 type="text"
+                maxLength={80}
                 value={editing.nama}
                 onChange={(e) => setEditing({ ...editing, nama: e.target.value })}
                 className="input-field"
               />
             </div>
             <div>
-              <label htmlFor="edit-email" className="mb-1 block text-xs font-semibold">
+              <label htmlFor="edit-email" className="mb-1.5 block text-xs font-semibold">
                 Email
               </label>
               <input
                 id="edit-email"
                 type="email"
+                maxLength={100}
                 value={editing.email}
                 onChange={(e) => setEditing({ ...editing, email: e.target.value })}
                 className="input-field"
               />
             </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setEditing(null)} className="btn-outline text-xs">
+            <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="btn-outline w-full sm:w-auto"
+              >
                 Batal
               </button>
-              <button type="submit" disabled={saving} className="btn-primary text-xs">
+              <button type="submit" disabled={saving} className="btn-primary w-full sm:w-auto">
                 {saving ? 'Menyimpan…' : 'Simpan'}
               </button>
             </div>
@@ -441,20 +484,25 @@ export default function KelolaAkunPage() {
         onClose={() => setResetTarget(null)}
         title={`Reset Password · ${resetTarget?.nama || ''}`}
       >
-        <form onSubmit={handleConfirmReset} className="space-y-4">
+        <form onSubmit={handleConfirmReset} className="space-y-4" noValidate>
           {error && (
-            <div role="alert" className="rounded-xl bg-[var(--status-danger-bg)] px-3 py-2 text-xs font-medium text-[var(--status-danger-fg)]">
-              {error}
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
             </div>
           )}
           <div>
-            <label htmlFor="rst-pass" className="mb-1 block text-xs font-semibold">
+            <label htmlFor="rst-pass" className="mb-1.5 block text-xs font-semibold">
               Password Baru
             </label>
             <input
               id="rst-pass"
               type="password"
               autoComplete="new-password"
+              maxLength={128}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="Min. 8 karakter (huruf & angka)"
@@ -462,11 +510,15 @@ export default function KelolaAkunPage() {
               required
             />
           </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setResetTarget(null)} className="btn-outline text-xs">
+          <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              onClick={() => setResetTarget(null)}
+              className="btn-outline w-full sm:w-auto"
+            >
               Batal
             </button>
-            <button type="submit" disabled={saving} className="btn-primary text-xs">
+            <button type="submit" disabled={saving} className="btn-primary w-full sm:w-auto">
               {saving ? 'Menyimpan…' : 'Simpan Password'}
             </button>
           </div>
@@ -478,11 +530,11 @@ export default function KelolaAkunPage() {
         onClose={() => setDeleteTarget(null)}
         onConfirm={async () => {
           const target = deleteTarget;
-          setDeleteTarget(null);
           if (target) await deleteUser(target.id);
+          setDeleteTarget(null);
         }}
         title="Hapus Akun"
-        message={`Hapus akun "${deleteTarget?.nama || ''}" (${deleteTarget?.nimNip || ''})?`}
+        message={`Hapus akun "${deleteTarget?.nama || ''}" (${deleteTarget?.nimNip || ''})? Data pendaftaran & berkas terkait yang belum disahkan juga akan dibersihkan.`}
       />
     </DashboardLayout>
   );

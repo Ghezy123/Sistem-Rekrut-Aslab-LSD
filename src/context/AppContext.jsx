@@ -1,10 +1,11 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api, timeToMinutes, isTimeOverlap } from '../services/api';
 import { setUnauthorizedHandler } from '../services/httpClient';
+import { VALID_DAYS } from '../utils/security';
 
 const AppContext = createContext(null);
 
-export const HARI_OPTIONS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+export const HARI_OPTIONS = VALID_DAYS;
 export { timeToMinutes, isTimeOverlap };
 
 export function formatTimeDisplay(start, end) {
@@ -14,7 +15,16 @@ export function formatTimeDisplay(start, end) {
 
 export function durationHours(start, end) {
   const diff = timeToMinutes(end) - timeToMinutes(start);
-  return diff > 0 ? +(diff / 60).toFixed(1) : 0;
+  if (Number.isNaN(diff) || diff <= 0) return 0;
+  return diff / 60;
+}
+
+export function formatHours(value) {
+  const num = Number(value) || 0;
+  return new Intl.NumberFormat('id-ID', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(num);
 }
 
 const EMPTY_APPROVAL = {
@@ -23,6 +33,39 @@ const EMPTY_APPROVAL = {
   catatanRevisi: '',
   disahkanOleh: null,
 };
+
+const LOGIN_GUARD_KEY = 'rekrutaslab_login_guard';
+const MAX_LOGIN_ATTEMPTS = 5;
+const LOCKOUT_MS = 30_000;
+
+function readLoginGuard() {
+  try {
+    const raw = window.sessionStorage.getItem(LOGIN_GUARD_KEY);
+    if (!raw) return { attempts: 0, lockoutUntil: 0 };
+    const parsed = JSON.parse(raw);
+    const now = Date.now();
+    const lockoutUntil = Number(parsed?.lockoutUntil) || 0;
+    if (lockoutUntil > now && lockoutUntil <= now + LOCKOUT_MS + 1000) {
+      return { attempts: 0, lockoutUntil };
+    }
+    const attempts = Math.max(0, Math.min(MAX_LOGIN_ATTEMPTS, Number(parsed?.attempts) || 0));
+    return { attempts, lockoutUntil: 0 };
+  } catch {
+    return { attempts: 0, lockoutUntil: 0 };
+  }
+}
+
+function writeLoginGuard(guard) {
+  try {
+    if (!guard.attempts && !guard.lockoutUntil) {
+      window.sessionStorage.removeItem(LOGIN_GUARD_KEY);
+    } else {
+      window.sessionStorage.setItem(LOGIN_GUARD_KEY, JSON.stringify(guard));
+    }
+  } catch {
+    // Ignore storage restriction
+  }
+}
 
 export function AppProvider({ children }) {
   const [initializing, setInitializing] = useState(true);
@@ -44,36 +87,53 @@ export function AppProvider({ children }) {
   const [auditLogs, setAuditLogs] = useState([]);
   const [toast, setToast] = useState(null);
 
-  // Client-side brute-force throttle (OWASP A07)
-  const [loginAttempts, setLoginAttempts] = useState(0);
-  const [lockoutUntil, setLockoutUntil] = useState(0);
+  const toastTimerRef = useRef(null);
+  const workspaceReqIdRef = useRef(0);
+  const currentUserRef = useRef(null);
+  currentUserRef.current = currentUser;
 
   const showToast = useCallback((message, type = 'success') => {
-    setToast({ message, type });
-    window.setTimeout(() => {
-      setToast((prev) => (prev?.message === message ? null : prev));
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    const id = Date.now() + Math.random();
+    setToast({ id, message, type });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast((prev) => (prev?.id === id ? null : prev));
+      toastTimerRef.current = null;
     }, 3400);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
   const clearWorkspace = useCallback(() => {
+    workspaceReqIdRef.current += 1; // Invalidate any in-flight fetchWorkspaceState
     setUsers([]);
     setPeriods([]);
     setClasses([]);
     setApplicants([]);
     setPengesahan(EMPTY_APPROVAL);
+    setHonorariumConfig({ tarifPerJam: 50000, pertemuanPerSemester: 16 });
     setHasilDiumumkan(false);
     setNotifications([]);
     setAuditLogs([]);
     setSyncError('');
+    setLoading(false);
   }, []);
 
   const refreshWorkspace = useCallback(async (actorOverride) => {
-    const actor = actorOverride ?? currentUser;
+    const actor = actorOverride ?? currentUserRef.current;
     if (!actor) return;
+    const reqId = ++workspaceReqIdRef.current;
     setLoading(true);
     setSyncError('');
     try {
       const state = await api.fetchWorkspaceState(actor);
+      if (reqId !== workspaceReqIdRef.current) return; // Ignore stale response after logout/re-fetch
       setUsers(state.users);
       setPeriods(state.periods);
       setClasses(state.classes);
@@ -84,11 +144,14 @@ export function AppProvider({ children }) {
       setNotifications(state.notifications);
       setAuditLogs(state.auditLogs);
     } catch (err) {
+      if (reqId !== workspaceReqIdRef.current) return;
       setSyncError(err?.message || 'Gagal memuat data.');
     } finally {
-      setLoading(false);
+      if (reqId === workspaceReqIdRef.current) {
+        setLoading(false);
+      }
     }
-  }, [currentUser]);
+  }, []);
 
   // Register 401 unauthorized auto-logout handler
   useEffect(() => {
@@ -118,41 +181,42 @@ export function AppProvider({ children }) {
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [refreshWorkspace]);
 
   const activePeriod = periods.find((p) => p.status === 'Dibuka') || periods[0] || null;
   const unreadNotifCount = notifications.filter((n) => !n.read).length;
 
   const login = async ({ identifier, password }) => {
+    const guard = readLoginGuard();
     const now = Date.now();
-    if (lockoutUntil > now) {
-      const secs = Math.ceil((lockoutUntil - now) / 1000);
+    if (guard.lockoutUntil > now) {
+      const secs = Math.ceil((guard.lockoutUntil - now) / 1000);
       return { ok: false, error: `Terlalu banyak percobaan. Coba ${secs} detik lagi.` };
     }
     try {
       const user = await api.login({ identifier, password });
-      setLoginAttempts(0);
-      setLockoutUntil(0);
+      writeLoginGuard({ attempts: 0, lockoutUntil: 0 });
       setCurrentUser(user);
       await refreshWorkspace(user);
       return { ok: true, user };
     } catch (err) {
-      const next = loginAttempts + 1;
-      setLoginAttempts(next);
-      if (next >= 5) {
-        setLockoutUntil(Date.now() + 30_000);
-        setLoginAttempts(0);
+      const next = guard.attempts + 1;
+      if (next >= MAX_LOGIN_ATTEMPTS) {
+        writeLoginGuard({ attempts: 0, lockoutUntil: Date.now() + LOCKOUT_MS });
         return { ok: false, error: 'Terkunci 30 detik setelah 5× gagal login.' };
       }
+      writeLoginGuard({ attempts: next, lockoutUntil: 0 });
       return { ok: false, error: err?.message || 'Kredensial tidak valid.' };
     }
   };
 
   const logout = async () => {
-    await api.logout();
-    setCurrentUser(null);
-    clearWorkspace();
+    try {
+      await api.logout();
+    } finally {
+      setCurrentUser(null);
+      clearWorkspace();
+    }
   };
 
   const updateProfile = async (payload) => {
@@ -181,8 +245,13 @@ export function AppProvider({ children }) {
 
   const updateUser = async (id, data) => {
     try {
-      await api.updateUser(id, data, currentUser);
-      await refreshWorkspace();
+      const updated = await api.updateUser(id, data, currentUser);
+      if (id === currentUser?.id && updated) {
+        setCurrentUser(updated);
+        await refreshWorkspace(updated);
+      } else {
+        await refreshWorkspace();
+      }
       showToast('Akun diperbarui.');
       return { ok: true };
     } catch (err) {
@@ -273,7 +342,7 @@ export function AppProvider({ children }) {
   };
 
   const loadPdfBlob = useCallback(async (applicationId, docType, fileMeta) => {
-    return api.fetchApplicationPdfBlob(applicationId, docType, fileMeta);
+    return api.fetchApplicationPdfBlob(applicationId, docType, fileMeta, currentUserRef.current);
   }, []);
 
   const verifyBerkas = async (appId, statusBerkas, catatan = '') => {
@@ -322,14 +391,22 @@ export function AppProvider({ children }) {
     }
   };
 
-  const updateApplicantGrade = async (appId, field, value) => {
+  const updateApplicantGrade = async (appId, updatesOrField, value) => {
+    const updates =
+      typeof updatesOrField === 'string' ? { [updatesOrField]: value } : updatesOrField;
     try {
-      await api.updateGrade(appId, { [field]: value }, currentUser);
-      setApplicants((prev) =>
-        prev.map((a) => (a.id === appId ? { ...a, [field]: value } : a))
-      );
+      const saved = await api.updateGrade(appId, updates, currentUser);
+      if (saved) {
+        setApplicants((prev) => prev.map((a) => (a.id === appId ? { ...a, ...saved } : a)));
+      }
+      if ('statusKelulusan' in updates) {
+        await refreshWorkspace();
+      }
+      return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
+      await refreshWorkspace();
+      return { ok: false, error: err.message };
     }
   };
 
@@ -412,8 +489,12 @@ export function AppProvider({ children }) {
 
   const markNotificationsRead = async () => {
     if (!currentUser || unreadNotifCount === 0) return;
-    await api.markAllNotificationsRead(currentUser);
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    try {
+      await api.markAllNotificationsRead(currentUser);
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    } catch {
+      // Non-fatal UI error; keep unread state accurate
+    }
   };
 
   return (

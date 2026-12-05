@@ -25,12 +25,16 @@ export default function ProfileModal({ open, onClose }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!nama.trim()) return setError('Nama wajib diisi.');
+    if (saving) return;
+    if (!nama.trim()) return setError('Nama lengkap wajib diisi.');
     if (!isValidEmail(email)) return setError('Format email tidak valid.');
     if (newPassword) {
       if (!currentPassword) return setError('Masukkan kata sandi saat ini.');
       const passErr = validatePasswordStrength(newPassword);
       if (passErr) return setError(passErr);
+      if (newPassword === currentPassword) {
+        return setError('Password baru harus berbeda dari password saat ini.');
+      }
     }
 
     setSaving(true);
@@ -52,7 +56,7 @@ export default function ProfileModal({ open, onClose }) {
         {error && (
           <div
             role="alert"
-            className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--status-danger-fg)]"
+            className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
           >
             <AlertCircle className="h-4 w-4 shrink-0" />
             <span>{error}</span>
@@ -60,19 +64,26 @@ export default function ProfileModal({ open, onClose }) {
         )}
 
         <div>
-          <label className="mb-1 block text-xs font-semibold text-[var(--ink-secondary)]">
+          <label htmlFor="prof-nim" className="mb-1.5 block text-xs font-semibold text-[var(--ink-secondary)]">
             NIM / NIP
           </label>
-          <input type="text" value={currentUser?.nimNip || ''} disabled className="input-field font-mono" />
+          <input
+            id="prof-nim"
+            type="text"
+            value={currentUser?.nimNip || ''}
+            disabled
+            className="input-field tabular"
+          />
         </div>
 
         <div>
-          <label htmlFor="prof-nama" className="mb-1 block text-xs font-semibold">
+          <label htmlFor="prof-nama" className="mb-1.5 block text-xs font-semibold text-[var(--ink-primary)]">
             Nama Lengkap
           </label>
           <input
             id="prof-nama"
             type="text"
+            maxLength={80}
             value={nama}
             onChange={(e) => setNama(e.target.value)}
             className="input-field"
@@ -80,12 +91,13 @@ export default function ProfileModal({ open, onClose }) {
         </div>
 
         <div>
-          <label htmlFor="prof-email" className="mb-1 block text-xs font-semibold">
+          <label htmlFor="prof-email" className="mb-1.5 block text-xs font-semibold text-[var(--ink-primary)]">
             Email
           </label>
           <input
             id="prof-email"
             type="email"
+            maxLength={100}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="input-field"
@@ -94,29 +106,41 @@ export default function ProfileModal({ open, onClose }) {
 
         <div className="space-y-3 border-t border-[var(--border-default)] pt-4">
           <p className="text-xs font-bold text-[var(--ink-primary)]">Ganti Password (Opsional)</p>
-          <input
-            type="password"
-            autoComplete="current-password"
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            placeholder="Password saat ini"
-            className="input-field"
-          />
-          <input
-            type="password"
-            autoComplete="new-password"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="Password baru (min. 8 karakter, huruf & angka)"
-            className="input-field"
-          />
+          <div>
+            <label htmlFor="prof-cur-pass" className="mb-1 block text-[11px] font-semibold text-[var(--ink-secondary)]">
+              Password Saat Ini
+            </label>
+            <input
+              id="prof-cur-pass"
+              type="password"
+              autoComplete="current-password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              placeholder="Masukkan password saat ini"
+              className="input-field"
+            />
+          </div>
+          <div>
+            <label htmlFor="prof-new-pass" className="mb-1 block text-[11px] font-semibold text-[var(--ink-secondary)]">
+              Password Baru
+            </label>
+            <input
+              id="prof-new-pass"
+              type="password"
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Min. 8 karakter (huruf & angka)"
+              className="input-field"
+            />
+          </div>
         </div>
 
-        <div className="flex justify-end gap-2 pt-2">
-          <button type="button" onClick={onClose} className="btn-outline text-xs">
+        <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+          <button type="button" onClick={onClose} className="btn-outline w-full sm:w-auto">
             Batal
           </button>
-          <button type="submit" disabled={saving} className="btn-primary text-xs">
+          <button type="submit" disabled={saving} className="btn-primary w-full sm:w-auto">
             {saving ? 'Menyimpan…' : 'Simpan'}
           </button>
         </div>

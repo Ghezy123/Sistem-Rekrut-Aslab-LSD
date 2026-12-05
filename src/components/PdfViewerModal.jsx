@@ -54,11 +54,11 @@ export default function PdfViewerModal({ open, onClose, doc }) {
       title={`${doc?.label || 'Dokumen PDF'}${doc?.owner ? ` · ${doc.owner}` : ''}`}
     >
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs">
+        <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
-            <p className="truncate font-semibold text-[var(--ink-primary)]">{fileName}</p>
+            <p className="truncate text-xs font-semibold text-[var(--ink-primary)]">{fileName}</p>
             {fileSize && (
-              <p className="font-mono tabular text-[11px] text-[var(--ink-secondary)]">
+              <p className="tabular text-[11px] font-medium text-[var(--ink-secondary)]">
                 PDF · {fileSize}
               </p>
             )}
@@ -69,12 +69,16 @@ export default function PdfViewerModal({ open, onClose, doc }) {
                 href={blobUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="btn-ghost-blue"
+                className="btn-ghost-blue flex-1 sm:flex-none"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 Tab Baru
               </a>
-              <a href={blobUrl} download={fileName} className="btn-primary min-h-[38px] px-3 py-1.5 text-xs">
+              <a
+                href={blobUrl}
+                download={fileName}
+                className="btn-primary min-h-[36px] flex-1 rounded-lg px-3 py-1.5 text-xs sm:flex-none"
+              >
                 <Download className="h-3.5 w-3.5" />
                 Unduh
               </a>
@@ -82,9 +86,9 @@ export default function PdfViewerModal({ open, onClose, doc }) {
           )}
         </div>
 
-        <div className="h-[65vh] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[#EDF2F7]">
+        <div className="h-[54vh] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[#EDF2F7] sm:h-[64vh]">
           {loading && (
-            <div className="flex h-full items-center justify-center gap-2 text-xs text-[var(--ink-secondary)]">
+            <div className="flex h-full items-center justify-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
               <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-primary)]" />
               <span>Memuat PDF…</span>
             </div>
@@ -103,6 +107,13 @@ export default function PdfViewerModal({ open, onClose, doc }) {
             />
           )}
         </div>
+
+        {blobUrl && (
+          <p className="text-center text-[11px] text-[var(--ink-muted)] sm:hidden">
+            Jika pratinjau tidak tampil di browser HP, ketuk <strong>Tab Baru</strong> atau{' '}
+            <strong>Unduh</strong>.
+          </p>
+        )}
       </div>
     </Modal>
   );

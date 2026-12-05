@@ -1,13 +1,37 @@
 /**
  * Production HTTP Client for RekrutAslab Backend Integration.
  * Reads VITE_API_BASE_URL from environment variables.
- * Handles JSON & multipart/form-data (PDF file uploads), Bearer tokens, timeouts, and 401 expiry.
+ * - Validates API_BASE_URL scheme (http/https only) & relative path safety (prevents token leakage/SSRF)
+ * - Handles JSON & multipart/form-data (PDF file uploads), Bearer tokens, timeouts, and 401 expiry
+ * - Supports skipAuthHandler for login/session probe so wrong passwords don't trigger session-expired toast
  */
 
-const TOKEN_KEY = 'rekrutaslab_auth_token';
-const DEFAULT_TIMEOUT = Number(import.meta.env.VITE_REQUEST_TIMEOUT_MS) || 15000;
+import { isSafeApiPath } from '../utils/security';
 
-export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+const TOKEN_KEY = 'rekrutaslab_auth_token';
+const DEFAULT_TIMEOUT = Math.max(
+  3000,
+  Math.min(60000, Number(import.meta.env.VITE_REQUEST_TIMEOUT_MS) || 15000)
+);
+
+function normalizeBaseUrl(raw) {
+  const trimmed = (raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/')) {
+    return trimmed.startsWith('//') ? '' : trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return trimmed;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+export const API_BASE_URL = normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL);
 export const IS_REMOTE_API = Boolean(API_BASE_URL);
 
 let onUnauthorizedCallback = null;
@@ -26,7 +50,7 @@ export function getAuthToken() {
 
 export function setAuthToken(token) {
   try {
-    if (token) window.sessionStorage.setItem(TOKEN_KEY, token);
+    if (token && typeof token === 'string') window.sessionStorage.setItem(TOKEN_KEY, token);
     else window.sessionStorage.removeItem(TOKEN_KEY);
   } catch {
     // Ignore storage restriction in private windows
@@ -44,17 +68,25 @@ export class ApiError extends Error {
 
 async function parseErrorMessage(res) {
   try {
-    const data = await res.json();
+    const text = await res.text();
+    if (!text) {
+      return { message: `Permintaan gagal (${res.status}).`, details: null };
+    }
+    const data = JSON.parse(text);
     return {
       message: data?.message || data?.error || `Terjadi kesalahan (${res.status}).`,
       details: data?.errors || data?.details || null,
     };
   } catch {
-    return { message: `Permintaan gagal (${res.status} ${res.statusText}).`, details: null };
+    return { message: `Permintaan gagal (${res.status} ${res.statusText || ''}).`.trim(), details: null };
   }
 }
 
 export async function request(path, options = {}) {
+  if (!isSafeApiPath(path)) {
+    throw new ApiError('Path endpoint tidak valid.', 400);
+  }
+
   const {
     method = 'GET',
     body,
@@ -62,6 +94,7 @@ export async function request(path, options = {}) {
     responseType = 'json', // 'json' | 'blob'
     timeout = DEFAULT_TIMEOUT,
     credentials = 'include',
+    skipAuthHandler = false,
   } = options;
 
   const controller = new AbortController();
@@ -69,7 +102,8 @@ export async function request(path, options = {}) {
 
   const token = getAuthToken();
   const finalHeaders = {
-    Accept: responseType === 'blob' ? 'application/pdf,application/octet-stream,*/*' : 'application/json',
+    Accept: responseType === 'blob' ? 'application/pdf,application/octet-stream' : 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
     ...headers,
   };
 
@@ -96,9 +130,11 @@ export async function request(path, options = {}) {
     });
 
     if (res.status === 401) {
-      setAuthToken('');
-      if (onUnauthorizedCallback) onUnauthorizedCallback();
       const err = await parseErrorMessage(res);
+      if (!skipAuthHandler) {
+        setAuthToken('');
+        if (onUnauthorizedCallback) onUnauthorizedCallback();
+      }
       throw new ApiError(err.message || 'Sesi berakhir. Silakan login kembali.', 401, err.details);
     }
 
@@ -109,7 +145,14 @@ export async function request(path, options = {}) {
 
     if (res.status === 204) return null;
     if (responseType === 'blob') return res.blob();
-    return res.json();
+
+    const rawText = await res.text();
+    if (!rawText) return null;
+    try {
+      return JSON.parse(rawText);
+    } catch {
+      throw new ApiError('Format respons server tidak valid (bukan JSON).', 502);
+    }
   } catch (err) {
     if (err instanceof ApiError) throw err;
     if (err?.name === 'AbortError') {

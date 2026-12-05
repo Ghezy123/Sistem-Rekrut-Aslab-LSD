@@ -20,7 +20,6 @@ export default {
         navy: {
           DEFAULT: 'var(--bg-nav)',
           panel: 'var(--bg-nav-panel)',
-          muted: 'var(--ink-on-dark-muted)',
         },
         surface: {
           page: 'var(--bg-canvas)',
@@ -32,6 +31,7 @@ export default {
         ink: {
           primary: 'var(--ink-primary)',
           secondary: 'var(--ink-secondary)',
+          muted: 'var(--ink-muted)',
         },
       },
     },

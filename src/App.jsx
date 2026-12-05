@@ -20,18 +20,22 @@ import KelolaAkunPage from './pages/admin/KelolaAkunPage';
 function SplashLoader() {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)]">
-      <LabLogo className="h-12 w-auto animate-pulse" />
-      <p className="text-xs font-medium text-[var(--ink-secondary)]">Memuat RekrutAslab…</p>
+      <LabLogo className="h-11 w-11 animate-pulse" />
+      <p className="text-xs font-semibold text-[var(--ink-secondary)]">Memuat RekrutAslab…</p>
     </div>
   );
+}
+
+function getSafeDefaultRoute(role) {
+  return ROLE_META[role]?.defaultRoute || '/login';
 }
 
 function RequireRole({ role, children }) {
   const { currentUser, initializing } = useApp();
   if (initializing) return <SplashLoader />;
-  if (!currentUser) return <Navigate to="/login" replace />;
+  if (!currentUser || !ROLE_META[currentUser.role]) return <Navigate to="/login" replace />;
   if (currentUser.role !== role) {
-    return <Navigate to={ROLE_META[currentUser.role].defaultRoute} replace />;
+    return <Navigate to={getSafeDefaultRoute(currentUser.role)} replace />;
   }
   return children;
 }
@@ -39,7 +43,9 @@ function RequireRole({ role, children }) {
 function GuestOnly({ children }) {
   const { currentUser, initializing } = useApp();
   if (initializing) return <SplashLoader />;
-  if (currentUser) return <Navigate to={ROLE_META[currentUser.role].defaultRoute} replace />;
+  if (currentUser && ROLE_META[currentUser.role]) {
+    return <Navigate to={getSafeDefaultRoute(currentUser.role)} replace />;
+  }
   return children;
 }
 

@@ -4,11 +4,11 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 - **Mode Backend (Produksi/Integrasi):** Buat file `.env` dari `.env.example` lalu isi `VITE_API_BASE_URL=http://localhost:8000/api` (sesuaikan host backend).
 - **Mode Mandiri (Frontend-only sebelum backend siap):** Kosongkan `VITE_API_BASE_URL`. Seluruh CRUD disimpan persisten di `localStorage` dan file PDF asli (CV & Transkrip) disimpan di **IndexedDB**.
 
-> **Akun awal mode mandiri (tanpa backend):**
-> - Admin: `admin@lsd.ac.id` · Password: `Aslab2026!`
-> - Koordinator Lab: `koordinator@lsd.ac.id` · Password: `Aslab2026!`
-> - Kepala Lab: `kepalalab@lsd.ac.id` · Password: `Aslab2026!`
-> - Mahasiswa: `nadia@student.lsd.ac.id` (NIM `2310511042`) · Password: `Aslab2026!`
+> **Akun dummy sementara mode mandiri (tanpa backend) — semua password `aslab123`:**
+> - Admin: `admin` / `admin@lsd.ac.id`
+> - Koordinator Lab: `koordinator` (atau `koordinator lab`) / `koordinator@lsd.ac.id`
+> - Kepala Lab: `kepala` (atau `kepala lab`) / `kepalalab@lsd.ac.id`
+> - Mahasiswa: `mahasiswa` / `mahasiswa@lsd.ac.id`
 
 ---
 
