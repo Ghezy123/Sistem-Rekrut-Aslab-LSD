@@ -5,7 +5,6 @@ import {
   X,
   LogOut,
   ShieldCheck,
-  ClipboardList,
   Activity,
   CalendarCheck,
   LayoutDashboard,
@@ -25,9 +24,8 @@ export const ROLE_META = {
   mahasiswa: {
     badge: 'MAHASISWA',
     footer: 'Mahasiswa / Asisten',
-    defaultRoute: '/mahasiswa/pendaftaran',
+    defaultRoute: '/mahasiswa/status',
     menus: [
-      { to: '/mahasiswa/pendaftaran', label: 'Pendaftaran', icon: ClipboardList },
       { to: '/mahasiswa/status', label: 'Status Seleksi', icon: Activity },
       { to: '/mahasiswa/jadwal', label: 'Jadwal Mengajar', icon: CalendarCheck },
     ],
@@ -134,7 +132,8 @@ export function PublicLayout({ children }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const { pathname } = useLocation();
   const { currentUser } = useApp();
-  const isLogin = pathname === '/login';
+  const isHome = pathname === '/';
+  const isDaftar = pathname === '/daftar';
   const dashboardPath = currentUser && ROLE_META[currentUser.role]?.defaultRoute;
 
   useEffect(() => {
@@ -168,13 +167,25 @@ export function PublicLayout({ children }) {
             <Link
               to="/"
               className={`focus-ring inline-flex min-h-[38px] items-center rounded-xl px-3.5 text-[13px] font-semibold transition ${
-                !isLogin
+                isHome
                   ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
                   : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)]'
               }`}
             >
               Beranda
             </Link>
+            {!currentUser && (
+              <Link
+                to="/daftar"
+                className={`focus-ring inline-flex min-h-[38px] items-center rounded-xl px-3.5 text-[13px] font-semibold transition ${
+                  isDaftar
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                    : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                Pendaftaran
+              </Link>
+            )}
             <Link to={dashboardPath || '/login'} className="btn-primary min-h-[38px]">
               {dashboardPath ? 'Dashboard' : 'Masuk'}
             </Link>
@@ -197,10 +208,27 @@ export function PublicLayout({ children }) {
               <Link
                 to="/"
                 onClick={() => setDrawerOpen(false)}
-                className="flex min-h-[40px] items-center rounded-xl px-3 text-[13px] font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-canvas)]"
+                className={`flex min-h-[40px] items-center rounded-xl px-3 text-[13px] font-semibold ${
+                  isHome
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                    : 'text-[var(--ink-primary)] hover:bg-[var(--bg-canvas)]'
+                }`}
               >
                 Beranda
               </Link>
+              {!currentUser && (
+                <Link
+                  to="/daftar"
+                  onClick={() => setDrawerOpen(false)}
+                  className={`flex min-h-[40px] items-center rounded-xl px-3 text-[13px] font-semibold ${
+                    isDaftar
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                      : 'text-[var(--ink-primary)] hover:bg-[var(--bg-canvas)]'
+                  }`}
+                >
+                  Pendaftaran
+                </Link>
+              )}
               <Link
                 to={dashboardPath || '/login'}
                 onClick={() => setDrawerOpen(false)}
@@ -236,6 +264,9 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
   const {
     currentUser,
     logout,
+    periods,
+    selectedPeriod,
+    selectPeriod,
     auditLogs,
     notifications,
     unreadNotifCount,
@@ -248,6 +279,8 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
   const { pathname } = useLocation();
   const meta = ROLE_META[role] || ROLE_META.mahasiswa;
   const canReadAudit = hasPermission(currentUser, 'audit:read');
+  const showPeriodSwitcher =
+    (role === 'koordinator' || role === 'kepala') && periods.length > 1;
 
   // Close menus on route change
   useEffect(() => {
@@ -546,6 +579,21 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
             </div>
 
             <div className="relative flex flex-wrap items-center gap-2 print:hidden">
+              {showPeriodSwitcher && (
+                <select
+                  aria-label="Pilih periode"
+                  value={selectedPeriod?.id || ''}
+                  onChange={(e) => selectPeriod(e.target.value)}
+                  className="input-field min-h-[40px] w-auto max-w-[200px] py-2 text-[13px] font-semibold"
+                >
+                  {periods.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.nama}
+                      {p.status === 'Dibuka' ? ' (Aktif)' : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
               {headerRight}
               <button
                 type="button"

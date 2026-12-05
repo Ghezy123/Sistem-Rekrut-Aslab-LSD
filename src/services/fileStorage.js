@@ -41,7 +41,7 @@ function mapStorageError(err, fallback) {
 export async function savePdfBlob(id, file, meta = {}) {
   if (!id || !file) throw new Error('File PDF tidak valid.');
   if (file.size <= 0 || file.size > MAX_PDF_BYTES) {
-    throw new Error('Ukuran PDF harus antara 1 B hingga 2 MB.');
+    throw new Error('Ukuran PDF harus antara 1 B hingga 5 MB.');
   }
 
   const buffer = await file.arrayBuffer();

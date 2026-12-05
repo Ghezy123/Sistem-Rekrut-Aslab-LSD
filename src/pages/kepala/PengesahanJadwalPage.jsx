@@ -15,6 +15,7 @@ import { useApp, formatTimeDisplay } from '../../context/AppContext';
 export default function PengesahanJadwalPage() {
   const {
     classes,
+    selectedPeriod,
     pengesahan,
     approveAllSchedules,
     requestScheduleRevision,
@@ -63,7 +64,7 @@ export default function PengesahanJadwalPage() {
     <DashboardLayout
       role="kepala"
       title="Pengesahan Jadwal"
-      subtitle="Syarat sah: minimal 6 asisten di setiap kelas."
+      subtitle={`${selectedPeriod?.nama ? `${selectedPeriod.nama} · ` : ''}Syarat sah: minimal 6 asisten di setiap kelas.`}
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
           <button

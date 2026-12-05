@@ -38,6 +38,30 @@ const LOGIN_GUARD_KEY = 'rekrutaslab_login_guard';
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCKOUT_MS = 30_000;
 
+const REGISTER_GUARD_KEY = 'rekrutaslab_register_guard';
+const MAX_REGISTER_PER_MIN = 3;
+const REGISTER_WINDOW_MS = 60_000;
+
+function checkRegisterRateLimit() {
+  try {
+    const raw = window.sessionStorage.getItem(REGISTER_GUARD_KEY);
+    const now = Date.now();
+    const list = raw ? JSON.parse(raw) : [];
+    const recent = Array.isArray(list)
+      ? list.filter((ts) => typeof ts === 'number' && now - ts < REGISTER_WINDOW_MS)
+      : [];
+    if (recent.length >= MAX_REGISTER_PER_MIN) {
+      const waitSecs = Math.max(1, Math.ceil((REGISTER_WINDOW_MS - (now - recent[0])) / 1000));
+      return `Terlalu banyak percobaan pendaftaran. Coba ${waitSecs} detik lagi.`;
+    }
+    recent.push(now);
+    window.sessionStorage.setItem(REGISTER_GUARD_KEY, JSON.stringify(recent));
+    return '';
+  } catch {
+    return '';
+  }
+}
+
 function readLoginGuard() {
   try {
     const raw = window.sessionStorage.getItem(LOGIN_GUARD_KEY);
@@ -73,10 +97,13 @@ export function AppProvider({ children }) {
   const [syncError, setSyncError] = useState('');
 
   const [currentUser, setCurrentUser] = useState(null);
+  const [publicPeriod, setPublicPeriod] = useState(null);
   const [users, setUsers] = useState([]);
   const [periods, setPeriods] = useState([]);
+  const [selectedPeriodId, setSelectedPeriodIdState] = useState('');
   const [classes, setClasses] = useState([]);
   const [applicants, setApplicants] = useState([]);
+  const [allApplicants, setAllApplicants] = useState([]);
   const [pengesahan, setPengesahan] = useState(EMPTY_APPROVAL);
   const [honorariumConfig, setHonorariumConfig] = useState({
     tarifPerJam: 50000,
@@ -90,7 +117,9 @@ export function AppProvider({ children }) {
   const toastTimerRef = useRef(null);
   const workspaceReqIdRef = useRef(0);
   const currentUserRef = useRef(null);
+  const selectedPeriodIdRef = useRef('');
   currentUserRef.current = currentUser;
+  selectedPeriodIdRef.current = selectedPeriodId;
 
   const showToast = useCallback((message, type = 'success') => {
     if (toastTimerRef.current) {
@@ -111,11 +140,14 @@ export function AppProvider({ children }) {
   }, []);
 
   const clearWorkspace = useCallback(() => {
-    workspaceReqIdRef.current += 1; // Invalidate any in-flight fetchWorkspaceState
+    workspaceReqIdRef.current += 1;
     setUsers([]);
     setPeriods([]);
+    setSelectedPeriodIdState('');
+    selectedPeriodIdRef.current = '';
     setClasses([]);
     setApplicants([]);
+    setAllApplicants([]);
     setPengesahan(EMPTY_APPROVAL);
     setHonorariumConfig({ tarifPerJam: 50000, pertemuanPerSemester: 16 });
     setHasilDiumumkan(false);
@@ -125,19 +157,24 @@ export function AppProvider({ children }) {
     setLoading(false);
   }, []);
 
-  const refreshWorkspace = useCallback(async (actorOverride) => {
+  const refreshWorkspace = useCallback(async (actorOverride, periodOverride) => {
     const actor = actorOverride ?? currentUserRef.current;
     if (!actor) return;
+    const periodToLoad =
+      periodOverride !== undefined ? periodOverride : selectedPeriodIdRef.current;
     const reqId = ++workspaceReqIdRef.current;
     setLoading(true);
     setSyncError('');
     try {
-      const state = await api.fetchWorkspaceState(actor);
-      if (reqId !== workspaceReqIdRef.current) return; // Ignore stale response after logout/re-fetch
+      const state = await api.fetchWorkspaceState(actor, periodToLoad);
+      if (reqId !== workspaceReqIdRef.current) return;
       setUsers(state.users);
       setPeriods(state.periods);
+      setSelectedPeriodIdState(state.resolvedPeriodId || '');
+      selectedPeriodIdRef.current = state.resolvedPeriodId || '';
       setClasses(state.classes);
       setApplicants(state.applications);
+      setAllApplicants(state.allApplications || []);
       setPengesahan(state.pengesahan);
       setHonorariumConfig(state.honorariumConfig);
       setHasilDiumumkan(state.hasilDiumumkan);
@@ -153,6 +190,15 @@ export function AppProvider({ children }) {
     }
   }, []);
 
+  const selectPeriod = useCallback(
+    async (periodeId) => {
+      setSelectedPeriodIdState(periodeId);
+      selectedPeriodIdRef.current = periodeId;
+      await refreshWorkspace(undefined, periodeId);
+    },
+    [refreshWorkspace]
+  );
+
   // Register 401 unauthorized auto-logout handler
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -163,16 +209,29 @@ export function AppProvider({ children }) {
     return () => setUnauthorizedHandler(null);
   }, [clearWorkspace, showToast]);
 
-  // Bootstrap session on mount
+  const refreshPublicPeriod = useCallback(async () => {
+    try {
+      const p = await api.getPublicOpenPeriod();
+      setPublicPeriod(p);
+    } catch {
+      // Ignore non-fatal public info error
+    }
+  }, []);
+
+  // Bootstrap session & public Open Recruitment info on mount
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const sessionUser = await api.getSession();
+        const [sessionUser, pubPeriod] = await Promise.all([
+          api.getSession(),
+          api.getPublicOpenPeriod().catch(() => null),
+        ]);
         if (!active) return;
+        setPublicPeriod(pubPeriod);
         if (sessionUser) {
           setCurrentUser(sessionUser);
-          await refreshWorkspace(sessionUser);
+          await refreshWorkspace(sessionUser, '');
         }
       } finally {
         if (active) setInitializing(false);
@@ -184,6 +243,8 @@ export function AppProvider({ children }) {
   }, [refreshWorkspace]);
 
   const activePeriod = periods.find((p) => p.status === 'Dibuka') || periods[0] || null;
+  const selectedPeriod =
+    periods.find((p) => p.id === selectedPeriodId) || activePeriod;
   const unreadNotifCount = notifications.filter((n) => !n.read).length;
 
   const login = async ({ identifier, password }) => {
@@ -197,7 +258,9 @@ export function AppProvider({ children }) {
       const user = await api.login({ identifier, password });
       writeLoginGuard({ attempts: 0, lockoutUntil: 0 });
       setCurrentUser(user);
-      await refreshWorkspace(user);
+      setSelectedPeriodIdState('');
+      selectedPeriodIdRef.current = '';
+      await refreshWorkspace(user, '');
       return { ok: true, user };
     } catch (err) {
       const next = guard.attempts + 1;
@@ -216,6 +279,19 @@ export function AppProvider({ children }) {
     } finally {
       setCurrentUser(null);
       clearWorkspace();
+      refreshPublicPeriod();
+    }
+  };
+
+  const submitPublicRegistration = async (payload) => {
+    const rateErr = checkRegisterRateLimit();
+    if (rateErr) return { ok: false, error: rateErr };
+    try {
+      const receipt = await api.submitPublicRegistration(payload);
+      showToast('Pendaftaran terkirim. Menunggu aktivasi Admin.');
+      return { ok: true, receipt };
+    } catch (err) {
+      return { ok: false, error: err.message };
     }
   };
 
@@ -282,11 +358,39 @@ export function AppProvider({ children }) {
     }
   };
 
+  const approvePendingUser = async (id) => {
+    try {
+      await api.approvePendingUser(id, currentUser);
+      await refreshWorkspace();
+      showToast('Akun pendaftar diaktifkan.');
+      return { ok: true };
+    } catch (err) {
+      showToast(err.message, 'error');
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const rejectPendingUser = async (id) => {
+    try {
+      await api.rejectPendingUser(id, currentUser);
+      await refreshWorkspace();
+      showToast('Pendaftar ditolak & data dibersihkan.', 'warning');
+      return { ok: true };
+    } catch (err) {
+      showToast(err.message, 'error');
+      return { ok: false, error: err.message };
+    }
+  };
+
   /* ---------------- KOORDINATOR: MASTER DATA ---------------- */
   const savePeriod = async (data) => {
     try {
-      await api.savePeriod(data, currentUser);
-      await refreshWorkspace();
+      const saved = await api.savePeriod(data, currentUser);
+      // Automatically switch view to newly created or freshly opened period
+      const nextPeriodId =
+        !data?.id || saved?.status === 'Dibuka' ? saved?.id : selectedPeriodIdRef.current;
+      await refreshWorkspace(undefined, nextPeriodId || '');
+      refreshPublicPeriod();
       showToast('Periode disimpan.');
       return { ok: true };
     } catch (err) {
@@ -297,7 +401,9 @@ export function AppProvider({ children }) {
   const deletePeriod = async (id) => {
     try {
       await api.deletePeriod(id, currentUser);
-      await refreshWorkspace();
+      const nextPeriodId = selectedPeriodIdRef.current === id ? '' : selectedPeriodIdRef.current;
+      await refreshWorkspace(undefined, nextPeriodId);
+      refreshPublicPeriod();
       showToast('Periode dihapus.');
       return { ok: true };
     } catch (err) {
@@ -306,9 +412,21 @@ export function AppProvider({ children }) {
     }
   };
 
+  const extendPeriod = async (id, payload) => {
+    try {
+      await api.extendPeriod(id, payload, currentUser);
+      await refreshWorkspace(undefined, id);
+      refreshPublicPeriod();
+      showToast(`Periode diperpanjang hingga ${payload.tanggalTutup}.`);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  };
+
   const saveClass = async (data) => {
     try {
-      await api.saveClass(data, currentUser);
+      await api.saveClass(data, currentUser, selectedPeriodIdRef.current);
       await refreshWorkspace();
       showToast(data.id ? 'Kelas diperbarui.' : 'Kelas ditambahkan.');
       return { ok: true };
@@ -412,7 +530,7 @@ export function AppProvider({ children }) {
 
   const announceResults = async () => {
     try {
-      await api.announceResults(currentUser);
+      await api.announceResults(currentUser, selectedPeriodIdRef.current);
       await refreshWorkspace();
       showToast('Hasil seleksi diumumkan.');
       return { ok: true };
@@ -449,8 +567,9 @@ export function AppProvider({ children }) {
   /* ---------------- APPROVAL & HONORARIUM ---------------- */
   const approveAllSchedules = async () => {
     try {
-      await api.approveSchedules(currentUser);
+      await api.approveSchedules(currentUser, selectedPeriodIdRef.current);
       await refreshWorkspace();
+      refreshPublicPeriod();
       showToast('Daftar asisten resmi disahkan.');
       return { ok: true };
     } catch (err) {
@@ -460,7 +579,7 @@ export function AppProvider({ children }) {
 
   const requestScheduleRevision = async (catatan) => {
     try {
-      await api.reviseSchedules(catatan, currentUser);
+      await api.reviseSchedules(catatan, currentUser, selectedPeriodIdRef.current);
       await refreshWorkspace();
       showToast('Daftar dikembalikan untuk revisi.', 'warning');
       return { ok: true };
@@ -476,7 +595,8 @@ export function AppProvider({ children }) {
           tarifPerJam,
           pertemuanPerSemester: pertemuanPerSemester ?? honorariumConfig.pertemuanPerSemester,
         },
-        currentUser
+        currentUser,
+        selectedPeriodIdRef.current
       );
       await refreshWorkspace();
       showToast('Tarif honorarium diperbarui.');
@@ -493,7 +613,7 @@ export function AppProvider({ children }) {
       await api.markAllNotificationsRead(currentUser);
       setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     } catch {
-      // Non-fatal UI error; keep unread state accurate
+      // Non-fatal UI error
     }
   };
 
@@ -506,11 +626,17 @@ export function AppProvider({ children }) {
         syncError,
         refreshWorkspace,
         currentUser,
+        publicPeriod,
+        refreshPublicPeriod,
         users,
         periods,
         activePeriod,
+        selectedPeriod,
+        selectedPeriodId,
+        selectPeriod,
         classes,
         applicants,
+        allApplicants,
         hasilDiumumkan,
         pengesahan,
         tarifPerJam: honorariumConfig.tarifPerJam,
@@ -523,13 +649,17 @@ export function AppProvider({ children }) {
         showToast,
         login,
         logout,
+        submitPublicRegistration,
         updateProfile,
         addUser,
         updateUser,
         resetUserPassword,
         deleteUser,
+        approvePendingUser,
+        rejectPendingUser,
         savePeriod,
         deletePeriod,
+        extendPeriod,
         saveClass,
         deleteClass,
         submitPendaftaran,

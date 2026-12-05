@@ -6,7 +6,7 @@
  * - Safe URL path checks, input sanitization, length bounding, and RBAC permission matrix
  */
 
-export const MAX_PDF_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_PDF_BYTES = 5 * 1024 * 1024; // 5 MB
 export const VALID_ROLES = ['mahasiswa', 'koordinator', 'kepala', 'admin'];
 export const VALID_DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 export const VALID_DOC_TYPES = ['cv', 'transkrip'];
@@ -199,7 +199,7 @@ export async function validatePdfFile(file) {
     return { name: safeName, size: '0 B', valid: false, error: 'File kosong.' };
   }
   if (file.size > MAX_PDF_BYTES) {
-    return { name: safeName, size: sizeLabel, valid: false, error: 'Ukuran melebihi 2 MB.' };
+    return { name: safeName, size: sizeLabel, valid: false, error: 'Ukuran melebihi 5 MB.' };
   }
 
   const lower = safeName.toLowerCase();

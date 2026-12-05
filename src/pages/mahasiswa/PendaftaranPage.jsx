@@ -7,6 +7,7 @@ import {
   ArrowRight,
   AlertCircle,
   CheckCircle2,
+  Calendar,
   Plus,
   Eye,
 } from 'lucide-react';
@@ -25,7 +26,7 @@ import { generateId, validatePdfFile } from '../../utils/security';
 const MAX_SCHEDULE_ROWS = 30;
 
 export default function PendaftaranPage() {
-  const { currentUser, activePeriod, applicants, submitPendaftaran } = useApp();
+  const { currentUser, activePeriod, applicants, allApplicants, submitPendaftaran } = useApp();
   const navigate = useNavigate();
   const submitLockRef = useRef(false);
 
@@ -33,7 +34,7 @@ export default function PendaftaranPage() {
   const activeSubmission = applicants.find(
     (a) => a.userId === currentUser?.id && a.periodeId === activePeriod?.id
   );
-  const pastSubmissions = applicants.filter(
+  const pastSubmissions = allApplicants.filter(
     (a) => a.userId === currentUser?.id && a.periodeId !== activePeriod?.id
   );
 
@@ -111,10 +112,10 @@ export default function PendaftaranPage() {
     const schedErr = validateSchedules(jadwalKuliah);
     if (schedErr) return setFormError(schedErr);
     if (!cv.fileObj || !cv.meta?.valid) {
-      return setFormError('Unggah file CV PDF yang valid (maks 2 MB).');
+      return setFormError('Unggah file CV PDF yang valid (maks 5 MB).');
     }
     if (!transkrip.fileObj || !transkrip.meta?.valid) {
-      return setFormError('Unggah file Transkrip Nilai PDF yang valid (maks 2 MB).');
+      return setFormError('Unggah file Transkrip Nilai PDF yang valid (maks 5 MB).');
     }
 
     submitLockRef.current = true;
@@ -150,7 +151,7 @@ export default function PendaftaranPage() {
       <div className="flex h-full flex-col space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-[var(--ink-primary)]">{label} *</span>
-          <span className="text-[11px] font-medium text-[var(--ink-muted)]">PDF · maks 2 MB</span>
+          <span className="text-[11px] font-medium text-[var(--ink-muted)]">PDF · maks 5 MB</span>
         </div>
 
         <div
@@ -359,18 +360,22 @@ export default function PendaftaranPage() {
               </div>
             </div>
           </section>
+        ) : !isPeriodOpen ? (
+          <section className="card flex flex-col items-center justify-center px-6 py-12 text-center">
+            <span className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]">
+              <Calendar className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <h2 className="mt-3 text-base font-bold text-[var(--ink-primary)]">
+              Bukan Sesi Pendaftaran
+            </h2>
+            <p className="mt-1 max-w-sm text-xs text-[var(--ink-secondary)]">
+              {activePeriod
+                ? `Pendaftaran periode ${activePeriod.nama} sedang ditutup.`
+                : 'Belum ada periode rekrutmen yang dibuka.'}
+            </p>
+          </section>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-            {!isPeriodOpen && (
-              <div
-                role="alert"
-                className="flex items-center gap-2 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-warn-fg)]"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>Periode pendaftaran belum dibuka atau sudah ditutup.</span>
-              </div>
-            )}
-
             <div className="card divide-y divide-[var(--border-default)]">
               {/* 01 Biodata */}
               <section className="p-5 sm:p-6">

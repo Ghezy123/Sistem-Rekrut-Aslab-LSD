@@ -1,13 +1,19 @@
 import React, { useState } from 'react';
-import { Search, Check, X as XIcon, Calendar, Eye, AlertCircle } from 'lucide-react';
+import { Search, Check, X as XIcon, Calendar, Eye, AlertCircle, Lock } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import { StatusBadge, Modal, Avatar, EmptyState } from '../../components/UI';
 import PdfViewerModal from '../../components/PdfViewerModal';
 import { useApp } from '../../context/AppContext';
 
 export default function VerifikasiBerkasPage() {
-  const { applicants, classes, pengesahan, verifyBerkas, setInterviewSchedule, setUpgradingSchedule } =
-    useApp();
+  const {
+    applicants,
+    selectedPeriod,
+    pengesahan,
+    verifyBerkas,
+    setInterviewSchedule,
+    setUpgradingSchedule,
+  } = useApp();
   const [previewDoc, setPreviewDoc] = useState(null);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('Semua');
@@ -29,12 +35,11 @@ export default function VerifikasiBerkasPage() {
   const [rejectNote, setRejectNote] = useState('');
   const [savingReject, setSavingReject] = useState(false);
 
+  const isPeriodLocked = pengesahan.status === 'Disahkan';
   const verifiedCount = applicants.filter((a) => a.statusBerkas === 'Terverifikasi').length;
   const pendingCount = applicants.filter((a) => a.statusBerkas === 'Menunggu Verifikasi').length;
 
-  const isLockedAssistant = (userId) =>
-    pengesahan.status === 'Disahkan' &&
-    classes.some((c) => c.asisten.some((as) => as.id === userId));
+  const isLockedAssistant = () => isPeriodLocked;
 
   const q = query.trim().toLowerCase();
   const filtered = applicants.filter((a) => {
@@ -95,9 +100,19 @@ export default function VerifikasiBerkasPage() {
     <DashboardLayout
       role="koordinator"
       title="Verifikasi Berkas"
-      subtitle={`${verifiedCount} terverifikasi · ${pendingCount} menunggu`}
+      subtitle={`${selectedPeriod?.nama ? `${selectedPeriod.nama} · ` : ''}${verifiedCount} terverifikasi · ${pendingCount} menunggu`}
     >
       <div className="space-y-5">
+        {isPeriodLocked && (
+          <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-success-fg)]">
+            <Lock className="h-4 w-4 shrink-0" />
+            <span>
+              Verifikasi berkas &amp; penjadwalan seleksi terkunci karena jadwal periode ini sudah
+              disahkan Kepala Lab.
+            </span>
+          </div>
+        )}
+
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="relative w-full md:max-w-sm">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
@@ -228,6 +243,7 @@ export default function VerifikasiBerkasPage() {
                             <>
                               <button
                                 type="button"
+                                disabled={isPeriodLocked}
                                 onClick={() => openScheduleModal('interview', item)}
                                 className="btn-action"
                                 title="Atur / reschedule wawancara"
@@ -237,6 +253,7 @@ export default function VerifikasiBerkasPage() {
                               </button>
                               <button
                                 type="button"
+                                disabled={isPeriodLocked}
                                 onClick={() => openScheduleModal('upgrading', item)}
                                 className="btn-action"
                                 title="Atur jadwal upgrading"
@@ -252,7 +269,7 @@ export default function VerifikasiBerkasPage() {
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            disabled={busyId === item.id}
+                            disabled={isPeriodLocked || busyId === item.id}
                             onClick={() => handleApproveBerkas(item)}
                             className="btn-ghost-blue"
                           >
@@ -373,6 +390,7 @@ export default function VerifikasiBerkasPage() {
                       <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
+                          disabled={isPeriodLocked}
                           onClick={() => openScheduleModal('interview', item)}
                           className="btn-action w-full"
                         >
@@ -380,6 +398,7 @@ export default function VerifikasiBerkasPage() {
                         </button>
                         <button
                           type="button"
+                          disabled={isPeriodLocked}
                           onClick={() => openScheduleModal('upgrading', item)}
                           className="btn-action w-full"
                         >
@@ -391,7 +410,7 @@ export default function VerifikasiBerkasPage() {
                     <div className="grid grid-cols-2 gap-2 border-t border-[var(--border-default)] pt-3">
                       <button
                         type="button"
-                        disabled={busyId === item.id}
+                        disabled={isPeriodLocked || busyId === item.id}
                         onClick={() => handleApproveBerkas(item)}
                         className="btn-primary min-h-[36px] rounded-lg px-3 py-1.5 text-xs"
                       >

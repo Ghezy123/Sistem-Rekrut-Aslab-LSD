@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Search, Save, Download, Lock } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import { StatusBadge, Avatar, EmptyState, ConfirmModal } from '../../components/UI';
@@ -24,6 +24,8 @@ function calcFinalScore(w, l, tb) {
 export default function InputNilaiPage() {
   const {
     applicants,
+    selectedPeriod,
+    selectedPeriodId,
     pengesahan,
     hasilDiumumkan,
     updateApplicantGrade,
@@ -38,6 +40,10 @@ export default function InputNilaiPage() {
 
   // Local draft map `${appId}:${field}` -> string so typing stays responsive & audit log isn't spammed per keystroke
   const [drafts, setDrafts] = useState({});
+
+  useEffect(() => {
+    setDrafts({});
+  }, [selectedPeriodId]);
 
   const isLocked = pengesahan.status === 'Disahkan';
 
@@ -140,7 +146,8 @@ export default function InputNilaiPage() {
           .join(',');
       }),
     ];
-    downloadCsvFile('rekap-nilai-rekrutaslab.csv', lines);
+    const periodSlug = (selectedPeriod?.nama || 'rekrutaslab').replace(/[^\w-]/g, '_');
+    downloadCsvFile(`rekap-nilai-${periodSlug}.csv`, lines);
     showToast('CSV rekap nilai diunduh.');
   };
 
@@ -157,7 +164,7 @@ export default function InputNilaiPage() {
     <DashboardLayout
       role="koordinator"
       title="Rekap Nilai"
-      subtitle="Rata-rata Wawancara, Latihan & Tugas Besar (0–100)."
+      subtitle={`${selectedPeriod?.nama ? `${selectedPeriod.nama} · ` : ''}Rata-rata Wawancara, Latihan & Tugas Besar (0–100).`}
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge status={hasilDiumumkan ? 'Diumumkan' : 'Draf'} showDot />

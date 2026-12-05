@@ -6,8 +6,8 @@ import { Toast } from './components/UI';
 import ErrorBoundary from './components/ErrorBoundary';
 
 import LandingPage from './pages/LandingPage';
+import PublicPendaftaranPage from './pages/PublicPendaftaranPage';
 import LoginPage from './pages/LoginPage';
-import PendaftaranPage from './pages/mahasiswa/PendaftaranPage';
 import StatusSeleksiPage from './pages/mahasiswa/StatusSeleksiPage';
 import PemilihanJadwalPage from './pages/mahasiswa/PemilihanJadwalPage';
 import DashboardMasterPage from './pages/koordinator/DashboardMasterPage';
@@ -56,6 +56,14 @@ function AppRoutes() {
       <Routes>
         <Route path="/" element={<LandingPage />} />
         <Route
+          path="/daftar"
+          element={
+            <GuestOnly>
+              <PublicPendaftaranPage />
+            </GuestOnly>
+          }
+        />
+        <Route
           path="/login"
           element={
             <GuestOnly>
@@ -64,14 +72,10 @@ function AppRoutes() {
           }
         />
 
-        {/* Mahasiswa / Asisten */}
+        {/* Mahasiswa / Asisten — pendaftaran dilakukan pra-login (/daftar) atau modal daftar ulang di Status Seleksi */}
         <Route
           path="/mahasiswa/pendaftaran"
-          element={
-            <RequireRole role="mahasiswa">
-              <PendaftaranPage />
-            </RequireRole>
-          }
+          element={<Navigate to="/mahasiswa/status" replace />}
         />
         <Route
           path="/mahasiswa/status"

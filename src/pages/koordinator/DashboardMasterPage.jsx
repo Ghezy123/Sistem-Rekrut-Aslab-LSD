@@ -4,12 +4,14 @@ import {
   Clock,
   GraduationCap,
   Calendar,
+  CalendarPlus,
   Plus,
   Settings2,
   Search,
   Pencil,
   Trash2,
   AlertCircle,
+  AlertTriangle,
   Lock,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
@@ -34,23 +36,46 @@ const EMPTY_CLASS = {
   minAsisten: 6,
 };
 
+function addDaysIso(isoDate, days) {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return '';
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+function getTodayIso() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getExtendBaseDate(currentClose) {
+  const today = getTodayIso();
+  return currentClose && currentClose > today ? currentClose : today;
+}
+
 const EMPTY_PERIOD = {
   id: '',
   nama: '',
   tanggalMulai: '',
   tanggalTutup: '',
   status: 'Dibuka',
+  isApproved: false,
 };
 
 export default function DashboardMasterPage() {
   const {
     applicants,
     periods,
-    activePeriod,
+    selectedPeriod,
+    selectPeriod,
     classes,
     pengesahan,
     savePeriod,
     deletePeriod,
+    extendPeriod,
     saveClass,
     deleteClass,
   } = useApp();
@@ -59,6 +84,12 @@ export default function DashboardMasterPage() {
   const [periodModal, setPeriodModal] = useState(false);
   const [periodForm, setPeriodForm] = useState(EMPTY_PERIOD);
   const [periodErr, setPeriodErr] = useState('');
+
+  const [extendTarget, setExtendTarget] = useState(null);
+  const [extendDate, setExtendDate] = useState('');
+  const [extendReopen, setExtendReopen] = useState(true);
+  const [extendReason, setExtendReason] = useState('');
+  const [extendErr, setExtendErr] = useState('');
 
   const [classModal, setClassModal] = useState(false);
   const [classForm, setClassForm] = useState(EMPTY_CLASS);
@@ -91,6 +122,7 @@ export default function DashboardMasterPage() {
             tanggalMulai: period.tanggalMulai,
             tanggalTutup: period.tanggalTutup,
             status: period.status,
+            isApproved: Boolean(period.isApproved),
           }
         : EMPTY_PERIOD
     );
@@ -135,6 +167,34 @@ export default function DashboardMasterPage() {
     setPeriodModal(false);
   };
 
+  const openExtendModal = (period) => {
+    if (period.isApproved) return;
+    setExtendErr('');
+    setExtendTarget(period);
+    setExtendDate(addDaysIso(getExtendBaseDate(period.tanggalTutup), 7));
+    setExtendReopen(true);
+    setExtendReason('');
+  };
+
+  const handleExtendPeriod = async (e) => {
+    e.preventDefault();
+    if (!extendTarget || saving) return;
+    if (!extendDate) return setExtendErr('Pilih tanggal tutup baru.');
+    if (extendTarget.tanggalTutup && extendDate <= extendTarget.tanggalTutup) {
+      return setExtendErr(`Tanggal baru harus setelah ${extendTarget.tanggalTutup}.`);
+    }
+    setSaving(true);
+    setExtendErr('');
+    const res = await extendPeriod(extendTarget.id, {
+      tanggalTutup: extendDate,
+      bukaKembali: extendReopen,
+      alasan: extendReason,
+    });
+    setSaving(false);
+    if (!res.ok) return setExtendErr(res.error);
+    setExtendTarget(null);
+  };
+
   const handleSaveClass = async (e) => {
     e.preventDefault();
     if (saving) return;
@@ -167,7 +227,7 @@ export default function DashboardMasterPage() {
     {
       label: 'Total Pendaftar',
       value: applicants.length,
-      hint: activePeriod?.nama || '—',
+      hint: selectedPeriod?.nama || '—',
       icon: Users,
       tone: 'bg-[#EEF4FF] text-[#1D63ED]',
     },
@@ -212,10 +272,16 @@ export default function DashboardMasterPage() {
           </button>
           <button
             type="button"
-            disabled={isLocked}
+            disabled={isLocked || !selectedPeriod}
             onClick={() => openClassModal(null)}
             className="btn-primary"
-            title={isLocked ? 'Terkunci karena jadwal sudah disahkan' : 'Tambah kelas praktikum'}
+            title={
+              !selectedPeriod
+                ? 'Buat periode terlebih dahulu'
+                : isLocked
+                ? 'Terkunci karena jadwal sudah disahkan'
+                : 'Tambah kelas praktikum'
+            }
           >
             <Plus className="h-4 w-4" />
             Kelas Baru
@@ -227,7 +293,22 @@ export default function DashboardMasterPage() {
         {isLocked && (
           <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-success-fg)]">
             <Lock className="h-4 w-4 shrink-0" />
-            <span>Jadwal praktikum telah disahkan Kepala Lab dan terkunci.</span>
+            <span>
+              Jadwal praktikum {selectedPeriod?.nama || ''} telah disahkan Kepala Lab dan terkunci.
+            </span>
+          </div>
+        )}
+
+        {pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi && (
+          <div
+            role="alert"
+            className="flex items-center gap-2.5 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-warn-fg)]"
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span className="min-w-0 break-words">
+              Revisi dari Kepala Lab ({selectedPeriod?.nama || 'periode ini'}):{' '}
+              {pengesahan.catatanRevisi}
+            </span>
           </div>
         )}
 
@@ -259,30 +340,65 @@ export default function DashboardMasterPage() {
             {periods.length === 0 ? (
               <span className="text-xs text-[var(--ink-secondary)]">Belum ada periode.</span>
             ) : (
-              periods.map((p) => (
-                <div
-                  key={p.id}
-                  className="inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--border-default)] bg-white py-1 pl-3.5 pr-1.5 text-xs shadow-surface"
-                >
-                  <button
-                    type="button"
-                    onClick={() => openPeriodModal(p)}
-                    className="truncate font-semibold text-[var(--ink-primary)] hover:text-[var(--accent-primary)]"
-                    title="Edit periode"
+              periods.map((p) => {
+                const isViewing = p.id === selectedPeriod?.id;
+                return (
+                  <div
+                    key={p.id}
+                    className={`inline-flex max-w-full items-center gap-1.5 rounded-full border py-1 pl-3.5 pr-1.5 text-xs shadow-surface transition ${
+                      isViewing
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]'
+                        : 'border-[var(--border-default)] bg-white'
+                    }`}
                   >
-                    {p.nama}
-                  </button>
-                  <StatusBadge status={p.status} />
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete({ type: 'period', id: p.id, label: p.nama })}
-                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-fg)]"
-                    aria-label={`Hapus periode ${p.nama}`}
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </div>
-              ))
+                    <button
+                      type="button"
+                      onClick={() => selectPeriod(p.id)}
+                      className={`truncate font-semibold ${
+                        isViewing
+                          ? 'text-[var(--accent-primary)]'
+                          : 'text-[var(--ink-primary)] hover:text-[var(--accent-primary)]'
+                      }`}
+                      title="Tampilkan data periode ini"
+                    >
+                      {p.nama}
+                    </button>
+                    <StatusBadge status={p.status} />
+                    <button
+                      type="button"
+                      disabled={Boolean(p.isApproved)}
+                      onClick={() => openExtendModal(p)}
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-white hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-35"
+                      aria-label={`Perpanjang periode ${p.nama}`}
+                      title={
+                        p.isApproved
+                          ? 'Terkunci (jadwal periode sudah disahkan)'
+                          : 'Perpanjang periode'
+                      }
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openPeriodModal(p)}
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-white hover:text-[var(--accent-primary)]"
+                      aria-label={`Edit periode ${p.nama}`}
+                      title="Edit periode"
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete({ type: 'period', id: p.id, label: p.nama })}
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-fg)]"
+                      aria-label={`Hapus periode ${p.nama}`}
+                      title="Hapus periode"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                );
+              })
             )}
           </div>
         </section>
@@ -310,7 +426,7 @@ export default function DashboardMasterPage() {
                 : 'Coba ubah kata kunci pencarian.'
             }
             action={
-              classes.length === 0 && !isLocked ? (
+              classes.length === 0 && !isLocked && selectedPeriod ? (
                 <button type="button" onClick={() => openClassModal(null)} className="btn-primary">
                   <Plus className="h-4 w-4" />
                   Tambah Kelas
@@ -512,9 +628,16 @@ export default function DashboardMasterPage() {
               onChange={(e) => setPeriodForm({ ...periodForm, status: e.target.value })}
               className="input-field"
             >
-              <option value="Dibuka">Dibuka</option>
+              <option value="Dibuka" disabled={Boolean(periodForm.isApproved)}>
+                Dibuka{periodForm.isApproved ? ' (Terkunci)' : ''}
+              </option>
               <option value="Ditutup">Ditutup</option>
             </select>
+            {periodForm.isApproved && (
+              <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                Periode sudah disahkan Kepala Lab dan tidak dapat dibuka ulang.
+              </p>
+            )}
           </div>
           <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
             <button
@@ -681,6 +804,119 @@ export default function DashboardMasterPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Modal Perpanjang Periode */}
+      <Modal
+        open={Boolean(extendTarget)}
+        onClose={() => setExtendTarget(null)}
+        title={`Perpanjang Periode · ${extendTarget?.nama || ''}`}
+      >
+        {extendTarget && (
+          <form onSubmit={handleExtendPeriod} className="space-y-4" noValidate>
+            {extendErr && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{extendErr}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between rounded-xl bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs">
+              <span className="text-[var(--ink-secondary)]">Tutup saat ini</span>
+              <span className="tabular font-bold text-[var(--ink-primary)]">
+                {extendTarget.tanggalTutup}
+              </span>
+            </div>
+
+            <div>
+              <p className="mb-1.5 text-xs font-semibold">Tambah Cepat</p>
+              <div className="grid grid-cols-3 gap-2">
+                {[3, 7, 14].map((days) => {
+                  const targetIso = addDaysIso(getExtendBaseDate(extendTarget.tanggalTutup), days);
+                  const active = extendDate === targetIso;
+                  return (
+                    <button
+                      key={days}
+                      type="button"
+                      onClick={() => {
+                        setExtendDate(targetIso);
+                        if (extendErr) setExtendErr('');
+                      }}
+                      className={`filter-pill w-full justify-center ${
+                        active
+                          ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
+                          : 'border-[var(--border-default)] bg-white text-[var(--ink-primary)] hover:border-[var(--accent-primary)]'
+                      }`}
+                    >
+                      +{days} Hari
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="ext-date" className="mb-1.5 block text-xs font-semibold">
+                Tanggal Tutup Baru
+              </label>
+              <input
+                id="ext-date"
+                type="date"
+                min={addDaysIso(extendTarget.tanggalTutup, 1)}
+                value={extendDate}
+                onChange={(e) => {
+                  setExtendDate(e.target.value);
+                  if (extendErr) setExtendErr('');
+                }}
+                className="input-field tabular"
+                required
+              />
+            </div>
+
+            {extendTarget.status === 'Ditutup' && (
+              <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-[var(--ink-primary)]">
+                <input
+                  type="checkbox"
+                  checked={extendReopen}
+                  onChange={(e) => setExtendReopen(e.target.checked)}
+                  className="h-4 w-4 rounded border-[var(--border-strong)] accent-[#1D63ED]"
+                />
+                <span>Buka kembali pendaftaran otomatis</span>
+              </label>
+            )}
+
+            <div>
+              <label htmlFor="ext-reason" className="mb-1.5 block text-xs font-semibold">
+                Catatan (Opsional)
+              </label>
+              <input
+                id="ext-reason"
+                type="text"
+                maxLength={160}
+                value={extendReason}
+                onChange={(e) => setExtendReason(e.target.value)}
+                placeholder="Contoh: Kuota pendaftar belum memenuhi"
+                className="input-field"
+              />
+            </div>
+
+            <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setExtendTarget(null)}
+                className="btn-outline w-full sm:w-auto"
+              >
+                Batal
+              </button>
+              <button type="submit" disabled={saving} className="btn-primary w-full sm:w-auto">
+                {saving ? 'Menyimpan…' : 'Perpanjang'}
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
 
       <ConfirmModal

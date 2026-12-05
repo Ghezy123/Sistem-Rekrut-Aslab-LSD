@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { AlertCircle } from 'lucide-react';
 import { PublicLayout, ROLE_META, BrandMark } from '../components/Layout';
 import { useApp } from '../context/AppContext';
@@ -118,8 +118,11 @@ export default function LoginPage() {
             </button>
           </form>
 
-          <p className="mt-5 text-center text-[11px] font-medium text-[var(--ink-muted)]">
-            Peran diarahkan otomatis sesuai akun dari Admin.
+          <p className="mt-5 text-center text-xs text-[var(--ink-secondary)]">
+            Belum punya akun?{' '}
+            <Link to="/daftar" className="font-semibold text-[var(--accent-primary)] hover:underline">
+              Daftar sekarang
+            </Link>
           </p>
         </div>
       </div>

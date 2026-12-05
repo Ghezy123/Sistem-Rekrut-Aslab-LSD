@@ -13,7 +13,7 @@ function formatRupiah(num) {
 export default function RekapHonorariumPage() {
   const {
     classes,
-    activePeriod,
+    selectedPeriod,
     pengesahan,
     tarifPerJam,
     pertemuanPerSemester,
@@ -110,7 +110,7 @@ export default function RekapHonorariumPage() {
           .join(',')
       ),
     ];
-    const periodSlug = (activePeriod?.nama || 'rekrutaslab').replace(/[^\w-]/g, '_');
+    const periodSlug = (selectedPeriod?.nama || 'rekrutaslab').replace(/[^\w-]/g, '_');
     downloadCsvFile(`rekap-honorarium-${periodSlug}.csv`, lines);
     showToast('CSV berhasil diunduh.');
   };
@@ -119,7 +119,7 @@ export default function RekapHonorariumPage() {
     <DashboardLayout
       role="kepala"
       title="Honorarium & Sertifikat"
-      subtitle={`Periode ${activePeriod?.nama || '—'} · ${pertemuanPerSemester} pertemuan.`}
+      subtitle={`Periode ${selectedPeriod?.nama || '—'} · ${pertemuanPerSemester} pertemuan.`}
       headerRight={
         isApproved ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -153,7 +153,7 @@ export default function RekapHonorariumPage() {
             Laboratory of System Development
           </p>
           <p className="tabular text-xs text-[var(--ink-secondary)]">
-            Rekap Beban Mengajar &amp; Honorarium · {activePeriod?.nama || '—'} · Disahkan{' '}
+            Rekap Beban Mengajar &amp; Honorarium · {selectedPeriod?.nama || '—'} · Disahkan{' '}
             {pengesahan.tanggal || '—'}
           </p>
         </div>

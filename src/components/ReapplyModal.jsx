@@ -1,0 +1,284 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Trash2, Upload, FileText, AlertCircle, CheckCircle2, Plus, Eye } from 'lucide-react';
+import { Modal } from './UI';
+import {
+  useApp,
+  HARI_OPTIONS,
+  timeToMinutes,
+  isTimeOverlap,
+} from '../context/AppContext';
+import { generateId, validatePdfFile } from '../utils/security';
+
+const MAX_SCHEDULE_ROWS = 30;
+
+/**
+ * In-place re-application modal for existing active students on a new recruitment period.
+ * Avoids orphan registration tabs/routes after Opsi B moved initial registration to /daftar.
+ */
+export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
+  const { activePeriod, submitPendaftaran } = useApp();
+  const lockRef = useRef(false);
+
+  const [jadwalKuliah, setJadwalKuliah] = useState([
+    { id: generateId('jk'), mataKuliah: '', hari: 'Senin', jamMulai: '08:00', jamSelesai: '10:00' },
+  ]);
+  const [cv, setCv] = useState({ fileObj: null, meta: null });
+  const [transkrip, setTranskrip] = useState({ fileObj: null, meta: null });
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setJadwalKuliah([
+        { id: generateId('jk'), mataKuliah: '', hari: 'Senin', jamMulai: '08:00', jamSelesai: '10:00' },
+      ]);
+      setCv({ fileObj: null, meta: null });
+      setTranskrip({ fileObj: null, meta: null });
+      setError('');
+    }
+  }, [open]);
+
+  const handleAddRow = () => {
+    if (jadwalKuliah.length >= MAX_SCHEDULE_ROWS) return;
+    setJadwalKuliah((prev) => [
+      ...prev,
+      { id: generateId('jk'), mataKuliah: '', hari: 'Senin', jamMulai: '08:00', jamSelesai: '10:00' },
+    ]);
+  };
+
+  const handleUpdateRow = (id, field, value) => {
+    setJadwalKuliah((prev) => prev.map((r) => (r.id === id ? { ...r, [field]: value } : r)));
+    if (error) setError('');
+  };
+
+  const handleDeleteRow = (id) => {
+    setJadwalKuliah((prev) => (prev.length <= 1 ? prev : prev.filter((r) => r.id !== id)));
+  };
+
+  const processFile = async (file, setter) => {
+    if (!file) return;
+    const meta = await validatePdfFile(file);
+    setter({ fileObj: meta.valid ? file : null, meta });
+    setError('');
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (lockRef.current || submitting || !activePeriod) return;
+
+    for (let i = 0; i < jadwalKuliah.length; i += 1) {
+      const r = jadwalKuliah[i];
+      if (!r.mataKuliah.trim()) return setError(`Mata kuliah baris ${i + 1} belum diisi.`);
+      if (timeToMinutes(r.jamMulai) >= timeToMinutes(r.jamSelesai)) {
+        return setError(`Jam selesai baris ${i + 1} harus setelah jam mulai.`);
+      }
+      for (let j = i + 1; j < jadwalKuliah.length; j += 1) {
+        const o = jadwalKuliah[j];
+        if (r.hari === o.hari && isTimeOverlap(r.jamMulai, r.jamSelesai, o.jamMulai, o.jamSelesai)) {
+          return setError(`"${r.mataKuliah}" bentrok dengan "${o.mataKuliah}" (${r.hari}).`);
+        }
+      }
+    }
+    if (!cv.fileObj || !cv.meta?.valid) return setError('Unggah file CV PDF valid (maks 5 MB).');
+    if (!transkrip.fileObj || !transkrip.meta?.valid) {
+      return setError('Unggah file Transkrip PDF valid (maks 5 MB).');
+    }
+
+    lockRef.current = true;
+    setSubmitting(true);
+    setError('');
+    try {
+      const res = await submitPendaftaran({
+        periodeId: activePeriod.id,
+        jadwalKuliah,
+        cvFileObj: cv.fileObj,
+        cvMeta: cv.meta,
+        transkripFileObj: transkrip.fileObj,
+        transkripMeta: transkrip.meta,
+      });
+      if (!res.ok) return setError(res.error);
+      onClose();
+    } finally {
+      lockRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const renderUpload = (label, state, setter, inputId) => {
+    const meta = state.meta;
+    const isErr = meta && !meta.valid;
+    const isOk = meta && meta.valid && state.fileObj;
+    return (
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-xs">
+          <span className="font-semibold text-[var(--ink-primary)]">{label} *</span>
+          <span className="text-[11px] text-[var(--ink-muted)]">PDF · maks 5 MB</span>
+        </div>
+        <div
+          className={`rounded-xl border border-dashed p-3 ${
+            isErr
+              ? 'border-[var(--status-danger-border)] bg-[var(--status-danger-bg)]'
+              : isOk
+              ? 'border-[var(--status-success-border)] bg-[var(--status-success-bg)]'
+              : 'border-[var(--border-strong)] bg-[var(--bg-canvas)]'
+          }`}
+        >
+          {meta ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <FileText className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold">{meta.name}</p>
+                  <p className="tabular flex items-center gap-1 text-[11px] text-[var(--ink-secondary)]">
+                    {isOk && <CheckCircle2 className="h-3 w-3 text-[#157347]" />}
+                    {meta.size}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {isOk && onPreviewDoc && (
+                  <button
+                    type="button"
+                    onClick={() => onPreviewDoc({ label, fileObj: state.fileObj, fileMeta: meta })}
+                    className="btn-ghost-blue"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Lihat
+                  </button>
+                )}
+                <label htmlFor={inputId} className="btn-action cursor-pointer">
+                  Ganti
+                </label>
+              </div>
+            </div>
+          ) : (
+            <label htmlFor={inputId} className="flex cursor-pointer items-center justify-center gap-2 py-2.5 text-xs font-semibold text-[var(--ink-primary)]">
+              <Upload className="h-4 w-4 text-[var(--accent-primary)]" />
+              Pilih file PDF
+            </label>
+          )}
+          <input
+            id={inputId}
+            type="file"
+            accept=".pdf,application/pdf"
+            onChange={(e) => {
+              processFile(e.target.files?.[0], setter);
+              e.target.value = '';
+            }}
+            className="sr-only"
+          />
+        </div>
+        {isErr && <p className="text-xs font-semibold text-[var(--status-danger-fg)]">{meta.error}</p>}
+      </div>
+    );
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={submitting ? () => {} : onClose}
+      size="xl"
+      title={`Daftar Ulang · ${activePeriod?.nama || ''}`}
+    >
+      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+        {error && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-bold text-[var(--ink-primary)]">Jadwal Kuliah Aktif</p>
+            <button
+              type="button"
+              onClick={handleAddRow}
+              disabled={jadwalKuliah.length >= MAX_SCHEDULE_ROWS}
+              className="btn-ghost-blue"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Tambah
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            {jadwalKuliah.map((row, idx) => (
+              <div
+                key={row.id}
+                className="grid grid-cols-1 gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3 sm:grid-cols-[1fr_116px_108px_108px_36px] sm:items-center sm:border-0 sm:bg-transparent sm:p-0"
+              >
+                <input
+                  type="text"
+                  maxLength={80}
+                  aria-label={`Mata kuliah ${idx + 1}`}
+                  value={row.mataKuliah}
+                  onChange={(e) => handleUpdateRow(row.id, 'mataKuliah', e.target.value)}
+                  placeholder="Nama mata kuliah"
+                  className="input-field"
+                />
+                <select
+                  aria-label={`Hari ${idx + 1}`}
+                  value={row.hari}
+                  onChange={(e) => handleUpdateRow(row.id, 'hari', e.target.value)}
+                  className="input-field"
+                >
+                  {HARI_OPTIONS.map((h) => (
+                    <option key={h} value={h}>
+                      {h}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="time"
+                  aria-label={`Mulai ${idx + 1}`}
+                  value={row.jamMulai}
+                  onChange={(e) => handleUpdateRow(row.id, 'jamMulai', e.target.value)}
+                  className="input-field tabular"
+                />
+                <input
+                  type="time"
+                  aria-label={`Selesai ${idx + 1}`}
+                  value={row.jamSelesai}
+                  onChange={(e) => handleUpdateRow(row.id, 'jamSelesai', e.target.value)}
+                  className="input-field tabular"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleDeleteRow(row.id)}
+                  disabled={jadwalKuliah.length <= 1}
+                  className="focus-ring inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)] disabled:opacity-30"
+                  aria-label={`Hapus jadwal ${idx + 1}`}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-2">
+          {renderUpload('CV', cv, setCv, 'reapply-cv')}
+          {renderUpload('Transkrip Nilai', transkrip, setTranskrip, 'reapply-transkrip')}
+        </div>
+
+        <div className="flex flex-col-reverse gap-2 border-t border-[var(--border-default)] pt-4 sm:flex-row sm:justify-end">
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onClose}
+            className="btn-outline w-full sm:w-auto"
+          >
+            Batal
+          </button>
+          <button type="submit" disabled={submitting} className="btn-primary w-full sm:w-auto">
+            {submitting ? 'Mengunggah…' : 'Kirim Pendaftaran'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

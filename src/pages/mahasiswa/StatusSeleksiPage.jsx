@@ -1,29 +1,109 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Calendar, Check, ArrowRight } from 'lucide-react';
+import { Calendar, Check, ArrowRight, Eye } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import { StatusBadge, EmptyState } from '../../components/UI';
-import { useApp } from '../../context/AppContext';
+import PdfViewerModal from '../../components/PdfViewerModal';
+import ReapplyModal from '../../components/ReapplyModal';
+import { useApp, formatTimeDisplay } from '../../context/AppContext';
 
 export default function StatusSeleksiPage() {
-  const { currentUser, activePeriod, applicants, updateWawancaraKonfirmasi } = useApp();
+  const {
+    currentUser,
+    activePeriod,
+    pengesahan,
+    applicants,
+    allApplicants,
+    updateWawancaraKonfirmasi,
+  } = useApp();
   const [busyChoice, setBusyChoice] = useState('');
+  const [previewDoc, setPreviewDoc] = useState(null);
+  const [reapplyOpen, setReapplyOpen] = useState(false);
 
+  const isPeriodOpen = activePeriod?.status === 'Dibuka';
   const app =
     applicants.find((a) => a.userId === currentUser?.id && a.periodeId === activePeriod?.id) ||
     applicants.find((a) => a.userId === currentUser?.id);
+  const pastSubmissions = allApplicants.filter(
+    (a) => a.userId === currentUser?.id && a.periodeId !== activePeriod?.id
+  );
+
+  const renderHistory = () =>
+    pastSubmissions.length > 0 ? (
+      <section className="card overflow-hidden">
+        <div className="border-b border-[var(--border-default)] px-5 py-3.5 sm:px-6">
+          <h2 className="text-sm font-bold text-[var(--ink-primary)]">Riwayat Pendaftaran</h2>
+        </div>
+        <div className="divide-y divide-[var(--border-default)]">
+          {pastSubmissions.map((item) => (
+            <div
+              key={item.id}
+              className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 text-xs sm:px-6"
+            >
+              <div className="min-w-0">
+                <p className="truncate font-semibold text-[var(--ink-primary)]">
+                  {item.periodeNama || item.periodeId}
+                </p>
+                <p className="tabular text-[var(--ink-secondary)]">{item.tanggalDaftar}</p>
+              </div>
+              <StatusBadge
+                status={
+                  item.diumumkan && item.statusKelulusan
+                    ? item.statusKelulusan
+                    : item.statusBerkas === 'Menunggu Verifikasi'
+                    ? 'Menunggu'
+                    : item.statusBerkas
+                }
+              />
+            </div>
+          ))}
+        </div>
+      </section>
+    ) : null;
 
   if (!app) {
+    const canReapply = pastSubmissions.length > 0 && isPeriodOpen;
     return (
-      <DashboardLayout role="mahasiswa" title="Status Seleksi" subtitle="Progres tahapan seleksi Anda.">
-        <EmptyState
-          title="Belum ada pendaftaran"
-          description="Isi formulir dan unggah CV & transkrip PDF terlebih dahulu."
-          action={
-            <Link to="/mahasiswa/pendaftaran" className="btn-primary">
-              Buka Pendaftaran
-            </Link>
-          }
+      <DashboardLayout
+        role="mahasiswa"
+        title="Status Seleksi"
+        subtitle={activePeriod ? `Periode ${activePeriod.nama}` : 'Progres tahapan seleksi Anda.'}
+      >
+        <div className="space-y-5">
+          <EmptyState
+            title="Belum ada pendaftaran di periode ini"
+            description={
+              canReapply
+                ? 'Periode baru sedang dibuka. Anda dapat mendaftar ulang dengan akun ini.'
+                : 'Pendaftaran calon asisten dilakukan melalui halaman Pendaftaran sebelum masuk.'
+            }
+            action={
+              canReapply ? (
+                <button
+                  type="button"
+                  onClick={() => setReapplyOpen(true)}
+                  className="btn-primary"
+                >
+                  Daftar Ulang Periode Ini
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              ) : null
+            }
+          />
+          {renderHistory()}
+        </div>
+
+        <ReapplyModal
+          open={reapplyOpen}
+          onClose={() => {
+            if (!previewDoc) setReapplyOpen(false);
+          }}
+          onPreviewDoc={setPreviewDoc}
+        />
+        <PdfViewerModal
+          open={Boolean(previewDoc)}
+          onClose={() => setPreviewDoc(null)}
+          doc={previewDoc}
         />
       </DashboardLayout>
     );
@@ -77,6 +157,7 @@ export default function StatusSeleksiPage() {
       }
     >
       <div className="space-y-5">
+        {/* Stepper */}
         <section className="card p-5 sm:p-6">
           <ol className="grid gap-5 md:grid-cols-3 md:gap-6">
             {steps.map((s, idx) => (
@@ -113,8 +194,8 @@ export default function StatusSeleksiPage() {
           </ol>
         </section>
 
+        {/* Wawancara, Upgrading & Hasil */}
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {/* Wawancara */}
           <section className="card flex h-full flex-col justify-between p-5">
             <div>
               <div className="flex items-center justify-between gap-2">
@@ -152,7 +233,10 @@ export default function StatusSeleksiPage() {
               )}
             </div>
 
-            {app.wawancara && app.wawancara.status !== 'Lolos' && (
+            {app.wawancara &&
+              app.wawancara.status !== 'Lolos' &&
+              !app.diumumkan &&
+              pengesahan.status !== 'Disahkan' && (
               <div className="mt-4 grid grid-cols-2 gap-2 border-t border-[var(--border-default)] pt-3">
                 <button
                   type="button"
@@ -182,7 +266,6 @@ export default function StatusSeleksiPage() {
             )}
           </section>
 
-          {/* Upgrading */}
           <section className="card flex h-full flex-col justify-between p-5">
             <div>
               <div className="flex items-center justify-between gap-2">
@@ -216,7 +299,6 @@ export default function StatusSeleksiPage() {
             </div>
           </section>
 
-          {/* Hasil Akhir */}
           <section
             className={`flex h-full flex-col justify-between rounded-2xl border p-5 md:col-span-2 lg:col-span-1 ${
               isLulus
@@ -259,7 +341,81 @@ export default function StatusSeleksiPage() {
             </div>
           </section>
         </div>
+
+        {/* Ringkasan Jadwal Kuliah & Berkas PDF yang dikirim saat pendaftaran */}
+        <section className="card grid gap-5 p-5 sm:p-6 md:grid-cols-2">
+          <div className="min-w-0">
+            <h2 className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+              Jadwal Kuliah Terdaftar
+            </h2>
+            <ul className="mt-3 space-y-2 text-xs">
+              {(app.jadwalKuliah || []).map((j) => (
+                <li
+                  key={j.id}
+                  className="flex flex-col gap-1 rounded-xl bg-[var(--bg-canvas)] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+                >
+                  <span className="truncate font-semibold text-[var(--ink-primary)]">
+                    {j.mataKuliah}
+                  </span>
+                  <span className="tabular shrink-0 text-[var(--ink-secondary)]">
+                    {j.hari}, {formatTimeDisplay(j.jamMulai, j.jamSelesai)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="min-w-0">
+            <h2 className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+              Berkas Terunggah
+            </h2>
+            <div className="mt-3 space-y-2">
+              {[
+                { key: 'cv', label: 'CV', file: app.cvFile },
+                { key: 'transkrip', label: 'Transkrip', file: app.transkripFile },
+              ].map((d) => (
+                <div
+                  key={d.key}
+                  className="flex items-center justify-between gap-3 rounded-xl bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold text-[var(--ink-primary)]">
+                      {d.label}: {d.file?.name || '—'}
+                    </p>
+                    <p className="tabular text-[11px] text-[var(--ink-secondary)]">
+                      {d.file?.size || '—'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewDoc({
+                        label: d.label,
+                        owner: currentUser?.nama,
+                        applicationId: app.id,
+                        docType: d.key,
+                        fileMeta: d.file,
+                      })
+                    }
+                    className="btn-ghost-blue shrink-0"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Lihat
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {renderHistory()}
       </div>
+
+      <PdfViewerModal
+        open={Boolean(previewDoc)}
+        onClose={() => setPreviewDoc(null)}
+        doc={previewDoc}
+      />
     </DashboardLayout>
   );
 }

@@ -21,21 +21,31 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 
 ## Daftar Endpoint
 
+### 0. Publik — Info OR & Pendaftaran Pra-Login (Opsi B)
+| Method | Endpoint | Role | Request | Response |
+|---|---|---|---|---|
+| `GET` | `/periods/public` | Publik | — | `{ id, nama, label, tanggalMulai, tanggalTutup, status }` *(non-PII saja)* |
+| `POST` | `/public/register` | Publik | **`multipart/form-data`**: `nim`, `nama`, `email`, `password`, `periode_id`, `jadwal_kuliah` (JSON string), `cv` (PDF ≤ 5MB), `transkrip` (PDF ≤ 5MB) | `{ nim, nama, email, periodeNama, tanggalDaftar, status: "Pending" }` |
+
+> **Wajib di server untuk `/public/register`:** paksa `role = "mahasiswa"` & `status = "Pending"` (abaikan input role dari client), langsung hash password (Argon2id/bcrypt), rate-limit ketat per IP (+ CAPTCHA/Turnstile saat produksi), validasi magic bytes `%PDF-1.x/2.x`, dan gunakan pesan duplikat netral (anti-enumerasi).
+
 ### 1. Auth (`FR-01B`, `FR-21`)
 | Method | Endpoint | Role | Request | Response |
 |---|---|---|---|---|
-| `POST` | `/auth/login` | Publik | `{ identifier, password }` | `{ token, user: { id, nimNip, nama, email, role } }` |
+| `POST` | `/auth/login` | Publik | `{ identifier, password }` *(verifikasi hash password dulu baru cek `status === "Pending"` agar tidak bocorkan status akun)* | `{ token, user: { id, nimNip, nama, email, role, status } }` |
 | `POST` | `/auth/logout` | Auth | — | `204 No Content` |
-| `GET` | `/auth/me` | Auth | — | `{ id, nimNip, nama, email, role }` |
-| `PATCH` | `/auth/profile` | Auth | `{ nama, email, currentPassword?, newPassword? }` | `{ id, nimNip, nama, email, role }` |
+| `GET` | `/auth/me` | Auth | — | `{ id, nimNip, nama, email, role, status }` |
+| `PATCH` | `/auth/profile` | Auth | `{ nama, email, currentPassword?, newPassword? }` | `{ id, nimNip, nama, email, role, status }` |
 
-### 2. Manajemen Akun (`FR-01A`, `BR-11`)
+### 2. Manajemen Akun & Aktivasi Pendaftar (`FR-01A`, `BR-11`)
 | Method | Endpoint | Role | Request |
 |---|---|---|---|
-| `GET` | `/users` | `admin` | — |
+| `GET` | `/users` | `admin` | — *(sertakan `status: "Aktif" \| "Pending"`, `pendingPeriodNama?`, `tanggalDaftar?`)* |
 | `POST` | `/users` | `admin` | `{ nimNip, nama, email, role, password }` |
 | `PATCH` | `/users/:id` | `admin` | `{ nimNip, nama, email, role }` |
 | `POST` | `/users/:id/reset-password` | `admin` | `{ newPassword }` |
+| `POST` | `/users/:id/approve` | `admin` | — *(ubah `status` → `"Aktif"` + kirim notif ke mahasiswa & koordinator)* |
+| `POST` | `/users/:id/reject` | `admin` | — *(hapus akun `Pending`, lamaran & file PDF terkait; `204 No Content`)* |
 | `DELETE` | `/users/:id` | `admin` | — |
 
 ### 3. Periode & Kelas Praktikum (`FR-13`)
@@ -44,40 +54,41 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 | `GET` | `/periods` | Auth | — |
 | `POST` | `/periods` | `koordinator` | `{ nama, label, tanggalMulai, tanggalTutup, status }` |
 | `PATCH` | `/periods/:id` | `koordinator` | `{ nama, label, tanggalMulai, tanggalTutup, status }` |
+| `PATCH` | `/periods/:id/extend` | `koordinator` | `{ tanggalTutup, bukaKembali?, alasan? }` *(validasi `tanggalTutup >` tanggal tutup lama)* |
 | `DELETE` | `/periods/:id` | `koordinator` | — |
-| `GET` | `/classes` | Auth | — |
-| `POST` | `/classes` | `koordinator` | `{ kodeMk?, mataKuliah, kelas, hari, jamMulai, jamSelesai, lokasi, minAsisten }` |
+| `GET` | `/classes?periodeId=` | Auth | Query opsional `periodeId` (default periode aktif) |
+| `POST` | `/classes` | `koordinator` | `{ periodeId?, kodeMk?, mataKuliah, kelas, hari, jamMulai, jamSelesai, lokasi, minAsisten }` |
 | `PATCH` | `/classes/:id` | `koordinator` | Sama seperti `POST` |
 | `DELETE` | `/classes/:id` | `koordinator` | — |
 
 ### 4. Pendaftaran, Berkas PDF & Seleksi (`FR-02`–`FR-07`, `FR-12`, `FR-14`)
 | Method | Endpoint | Role | Request |
 |---|---|---|---|
-| `GET` | `/applications/me` | `mahasiswa` | — |
-| `GET` | `/applications` | `koordinator`, `kepala` | — |
-| `POST` | `/applications` | `mahasiswa` | **`multipart/form-data`**: `periode_id`, `jadwal_kuliah` (JSON string array), `cv` (File PDF ≤ 2MB), `transkrip` (File PDF ≤ 2MB) |
-| `GET` | `/applications/:id/files/:type` | `mahasiswa` (milik sendiri), `koordinator` | `:type` = `cv` \| `transkrip`. Response `application/pdf` binary |
+| `GET` | `/applications/me` | `mahasiswa` | Mengembalikan seluruh riwayat lamaran milik user lintas periode |
+| `GET` | `/applications?periodeId=` | `koordinator`, `kepala` | Query opsional `periodeId` (default periode aktif, hanya akun `status: "Aktif"`) |
+| `POST` | `/applications` | `mahasiswa` | **`multipart/form-data`**: `periode_id`, `jadwal_kuliah` (JSON string array), `cv` (File PDF ≤ 5MB), `transkrip` (File PDF ≤ 5MB) |
+| `GET` | `/applications/:id/files/:type` | `mahasiswa` (milik sendiri), `koordinator`, `kepala` | `:type` = `cv` \| `transkrip`. Response `application/pdf` binary |
 | `PATCH` | `/applications/:id/verify` | `koordinator` | `{ statusBerkas: "Terverifikasi" \| "Tidak Lolos", catatanBerkas? }` |
 | `PATCH` | `/applications/:id/interview-schedule` | `koordinator` | `{ tanggal, jam, ruang, pewawancara?, status? }` |
 | `PATCH` | `/applications/:id/upgrading-schedule` | `koordinator` | `{ tanggal, jam, ruang, status? }` |
 | `PATCH` | `/applications/:id/interview-confirm` | `mahasiswa` | `{ konfirmasi: "Hadir" \| "Reschedule" }` |
 | `PATCH` | `/applications/:id/grades` | `koordinator` | `{ nilaiWawancara?, nilaiLatihan?, nilaiTB?, statusKelulusan? }` |
-| `POST` | `/applications/announce` | `koordinator` | — |
+| `POST` | `/applications/announce` | `koordinator` | `{ periodeId? }` |
 
 ### 5. Pemilihan Jadwal Mengajar (`FR-08`, `FR-09`, `NFR-09`)
 | Method | Endpoint | Role | Request |
 |---|---|---|---|
-| `POST` | `/schedules/select` | `mahasiswa` (`Lulus`) | `{ classId }` *(wajib transaksi DB & cek bentrok server-side)* |
+| `POST` | `/schedules/select` | `mahasiswa` (`Lulus`) | `{ classId }` *(wajib transaksi DB & cek bentrok per periode server-side)* |
 | `DELETE` | `/schedules/:classId` | `mahasiswa` (`Lulus`) | — |
 
 ### 6. Pengesahan & Honorarium (`FR-10`, `FR-11`, `BR-01`, `BR-10`)
 | Method | Endpoint | Role | Request |
 |---|---|---|---|
-| `GET` | `/approvals/current` | Auth | — |
-| `POST` | `/approvals/approve` | `kepala` | — *(tolak `422` jika ada kelas `< 6` asisten)* |
-| `POST` | `/approvals/revise` | `kepala` | `{ catatan }` |
-| `GET` | `/honorarium/config` | `kepala` | — |
-| `PUT` | `/honorarium/tariff` | `kepala` | `{ tarifPerJam, pertemuanPerSemester }` |
+| `GET` | `/approvals/current?periodeId=` | Auth | Query opsional `periodeId` (default periode aktif) |
+| `POST` | `/approvals/approve` | `kepala` | `{ periodeId? }` *(tolak `422` jika ada kelas `< minAsisten`; otomatis tutup `status` periode → `"Ditutup"`)* |
+| `POST` | `/approvals/revise` | `kepala` | `{ catatan, periodeId? }` |
+| `GET` | `/honorarium/config?periodeId=` | `kepala` | Query opsional `periodeId` (default periode aktif) |
+| `PUT` | `/honorarium/tariff` | `kepala` | `{ tarifPerJam, pertemuanPerSemester, periodeId? }` |
 
 ### 7. Notifikasi & Audit Log (`FR-17`, `NFR-06`)
 | Method | Endpoint | Role | Request |

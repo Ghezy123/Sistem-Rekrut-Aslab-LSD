@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { AlertCircle, Plus, Search, Pencil, KeyRound, Trash2 } from 'lucide-react';
+import {
+  AlertCircle,
+  Plus,
+  Search,
+  Pencil,
+  KeyRound,
+  Trash2,
+  Check,
+  X as XIcon,
+  UserCheck,
+} from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import { StatusBadge, Modal, ConfirmModal, Avatar, EmptyState } from '../../components/UI';
 import { useApp } from '../../context/AppContext';
@@ -17,13 +27,26 @@ const ROLE_LABELS = {
 };
 
 export default function KelolaAkunPage() {
-  const { currentUser, users, addUser, updateUser, resetUserPassword, deleteUser } = useApp();
+  const {
+    currentUser,
+    users,
+    addUser,
+    updateUser,
+    resetUserPassword,
+    deleteUser,
+    approvePendingUser,
+    rejectPendingUser,
+  } = useApp();
+
+  const [tab, setTab] = useState('aktif'); // 'aktif' | 'pending'
   const [query, setQuery] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [resetTarget, setResetTarget] = useState(null);
   const [newPassword, setNewPassword] = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [rejectTarget, setRejectTarget] = useState(null);
+  const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -35,13 +58,17 @@ export default function KelolaAkunPage() {
     password: '',
   });
 
+  const activeUsers = users.filter((u) => u.status !== 'Pending');
+  const pendingUsers = users.filter((u) => u.status === 'Pending');
+
   const q = query.trim().toLowerCase();
-  const filtered = users.filter(
-    (u) =>
-      u.nama.toLowerCase().includes(q) ||
-      u.email.toLowerCase().includes(q) ||
-      u.nimNip.toLowerCase().includes(q)
-  );
+  const matchesQuery = (u) =>
+    u.nama.toLowerCase().includes(q) ||
+    u.email.toLowerCase().includes(q) ||
+    u.nimNip.toLowerCase().includes(q);
+
+  const filteredActive = activeUsers.filter(matchesQuery);
+  const filteredPending = pendingUsers.filter(matchesQuery);
 
   const handleSubmitAdd = async (e) => {
     e.preventDefault();
@@ -60,6 +87,7 @@ export default function KelolaAkunPage() {
 
     setForm({ nimNip: '', nama: '', email: '', role: 'mahasiswa', password: '' });
     setAddOpen(false);
+    setTab('aktif');
   };
 
   const handleSaveEdit = async (e) => {
@@ -97,13 +125,20 @@ export default function KelolaAkunPage() {
     setResetTarget(null);
   };
 
+  const handleApprove = async (u) => {
+    if (busyId) return;
+    setBusyId(u.id);
+    await approvePendingUser(u.id);
+    setBusyId('');
+  };
+
   const editingSelf = editing?.id === currentUser?.id;
 
   return (
     <DashboardLayout
       role="admin"
       title="Manajemen Akun"
-      subtitle="Kelola akun & peran pengguna RekrutAslab."
+      subtitle={`${activeUsers.length} akun aktif · ${pendingUsers.length} menunggu aktivasi`}
       headerRight={
         <button
           type="button"
@@ -119,45 +154,256 @@ export default function KelolaAkunPage() {
       }
     >
       <div className="space-y-5">
-        <div className="relative w-full sm:max-w-sm">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
-          <input
-            type="search"
-            aria-label="Cari akun"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari nama, NIM/NIP, atau email..."
-            className="input-field pl-10"
-          />
+        {/* Highlight banner when new public applicants await activation */}
+        {pendingUsers.length > 0 && tab === 'aktif' && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-warn-fg)]">
+            <span className="inline-flex items-center gap-2">
+              <UserCheck className="h-4 w-4 shrink-0" />
+              {pendingUsers.length} pendaftar baru menunggu aktivasi akun.
+            </span>
+            <button
+              type="button"
+              onClick={() => setTab('pending')}
+              className="btn-action min-h-[32px] border-[var(--status-warn-border)] text-[var(--status-warn-fg)]"
+            >
+              Lihat Antrean
+            </button>
+          </div>
+        )}
+
+        {/* Toolbar: Tabs + Search */}
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTab('aktif')}
+              className={`filter-pill gap-2 ${
+                tab === 'aktif'
+                  ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
+                  : 'border-[var(--border-default)] bg-white text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              <span>Akun Aktif</span>
+              <span
+                className={`tabular rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                  tab === 'aktif'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-[var(--bg-subtle)] text-[var(--ink-primary)]'
+                }`}
+              >
+                {activeUsers.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('pending')}
+              className={`filter-pill gap-2 ${
+                tab === 'pending'
+                  ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
+                  : 'border-[var(--border-default)] bg-white text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              <span>Menunggu Aktivasi</span>
+              <span
+                className={`tabular rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                  tab === 'pending'
+                    ? 'bg-white/20 text-white'
+                    : pendingUsers.length > 0
+                    ? 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]'
+                    : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
+                }`}
+              >
+                {pendingUsers.length}
+              </span>
+            </button>
+          </div>
+
+          <div className="relative w-full md:max-w-sm">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
+            <input
+              type="search"
+              aria-label="Cari akun"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Cari nama, NIM/NIP, atau email..."
+              className="input-field pl-10"
+            />
+          </div>
         </div>
 
-        {filtered.length === 0 ? (
-          <EmptyState
-            title="Tidak ada akun ditemukan"
-            description="Coba ubah kata kunci pencarian atau tambahkan akun baru."
-          />
-        ) : (
-          <>
-            {/* Desktop Table */}
-            <section className="card hidden overflow-x-auto lg:block">
-              <div className="min-w-[780px]">
-                <div className="table-head grid grid-cols-[1.45fr_1.3fr_168px_184px] items-center gap-3 px-6 py-3">
-                  <span>Nama Lengkap</span>
-                  <span>Email</span>
-                  <span>Peran</span>
-                  <span className="text-right">Aksi</span>
-                </div>
+        {/* TAB 1: AKUN AKTIF */}
+        {tab === 'aktif' &&
+          (filteredActive.length === 0 ? (
+            <EmptyState
+              title="Tidak ada akun ditemukan"
+              description="Coba ubah kata kunci pencarian atau tambahkan akun baru."
+            />
+          ) : (
+            <>
+              <section className="card hidden overflow-x-auto lg:block">
+                <div className="min-w-[780px]">
+                  <div className="table-head grid grid-cols-[1.45fr_1.3fr_168px_184px] items-center gap-3 px-6 py-3">
+                    <span>Nama Lengkap</span>
+                    <span>Email</span>
+                    <span>Peran</span>
+                    <span className="text-right">Aksi</span>
+                  </div>
 
-                <div className="divide-y divide-[var(--border-default)]">
-                  {filtered.map((u) => {
-                    const isSelf = u.id === currentUser?.id;
-                    return (
+                  <div className="divide-y divide-[var(--border-default)]">
+                    {filteredActive.map((u) => {
+                      const isSelf = u.id === currentUser?.id;
+                      return (
+                        <div
+                          key={u.id}
+                          className="grid grid-cols-[1.45fr_1.3fr_168px_184px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <Avatar name={u.nama} tone="blue" />
+                            <div className="min-w-0 leading-tight">
+                              <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
+                                {u.nama}
+                              </p>
+                              <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                                {u.nimNip}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="truncate text-xs text-[var(--ink-secondary)]">
+                            {u.email}
+                          </span>
+                          <div>
+                            <StatusBadge status={ROLE_LABELS[u.role] || u.role} />
+                          </div>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setError('');
+                                setEditing({ ...u });
+                              }}
+                              className="btn-ghost-blue"
+                              title="Edit akun"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setError('');
+                                setNewPassword('');
+                                setResetTarget(u);
+                              }}
+                              className="btn-action w-9 px-0"
+                              title="Reset password"
+                              aria-label={`Reset password ${u.nama}`}
+                            >
+                              <KeyRound className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSelf}
+                              onClick={() => setDeleteTarget(u)}
+                              className="btn-danger-outline w-9 px-0"
+                              title={isSelf ? 'Tidak dapat hapus akun sendiri' : 'Hapus akun'}
+                              aria-label={`Hapus ${u.nama}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </section>
+
+              <section className="space-y-3 lg:hidden">
+                {filteredActive.map((u) => {
+                  const isSelf = u.id === currentUser?.id;
+                  return (
+                    <div key={u.id} className="card space-y-3 p-4">
+                      <div className="flex items-center gap-3">
+                        <Avatar name={u.nama} tone="blue" size="sm" />
+                        <div className="min-w-0 flex-1 leading-tight">
+                          <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
+                            {u.nama}
+                          </p>
+                          <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                            {u.nimNip}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="min-w-0 truncate text-xs text-[var(--ink-secondary)]">
+                          {u.email}
+                        </p>
+                        <StatusBadge status={ROLE_LABELS[u.role] || u.role} />
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 border-t border-[var(--border-default)] pt-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setError('');
+                            setEditing({ ...u });
+                          }}
+                          className="btn-ghost-blue w-full"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setError('');
+                            setNewPassword('');
+                            setResetTarget(u);
+                          }}
+                          className="btn-action w-full"
+                        >
+                          Reset
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isSelf}
+                          onClick={() => setDeleteTarget(u)}
+                          className="btn-danger-outline w-full"
+                        >
+                          Hapus
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+            </>
+          ))}
+
+        {/* TAB 2: ANTREAN PENDAFTAR MENUNGGU AKTIVASI (OPSI B) */}
+        {tab === 'pending' &&
+          (filteredPending.length === 0 ? (
+            <EmptyState
+              title="Tidak ada antrean aktivasi"
+              description="Pendaftar baru dari formulir publik akan muncul di sini untuk diverifikasi Admin."
+            />
+          ) : (
+            <>
+              <section className="card hidden overflow-x-auto lg:block">
+                <div className="min-w-[780px]">
+                  <div className="table-head grid grid-cols-[1.4fr_1.25fr_150px_110px_186px] items-center gap-3 px-6 py-3">
+                    <span>Pendaftar</span>
+                    <span>Email</span>
+                    <span>Periode</span>
+                    <span>Status</span>
+                    <span className="text-right">Aksi</span>
+                  </div>
+                  <div className="divide-y divide-[var(--border-default)]">
+                    {filteredPending.map((u) => (
                       <div
                         key={u.id}
-                        className="grid grid-cols-[1.45fr_1.3fr_168px_184px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                        className="grid grid-cols-[1.4fr_1.25fr_150px_110px_186px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                       >
                         <div className="flex min-w-0 items-center gap-3">
-                          <Avatar name={u.nama} tone="blue" />
+                          <Avatar name={u.nama} tone="slate" />
                           <div className="min-w-0 leading-tight">
                             <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
                               {u.nama}
@@ -170,61 +416,48 @@ export default function KelolaAkunPage() {
                         <span className="truncate text-xs text-[var(--ink-secondary)]">
                           {u.email}
                         </span>
+                        <div className="min-w-0 leading-tight">
+                          <p className="truncate text-xs font-semibold text-[var(--ink-primary)]">
+                            {u.pendingPeriodNama || '—'}
+                          </p>
+                          <p className="tabular mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                            {u.tanggalDaftar || '—'}
+                          </p>
+                        </div>
                         <div>
-                          <StatusBadge status={ROLE_LABELS[u.role] || u.role} />
+                          <StatusBadge status="Pending" showDot />
                         </div>
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            onClick={() => {
-                              setError('');
-                              setEditing({ ...u });
-                            }}
-                            className="btn-ghost-blue"
-                            title="Edit akun"
+                            disabled={busyId === u.id}
+                            onClick={() => handleApprove(u)}
+                            className="btn-primary min-h-[36px] rounded-lg px-3 py-1.5 text-xs"
                           >
-                            <Pencil className="h-3.5 w-3.5" />
-                            Edit
+                            <Check className="h-3.5 w-3.5" />
+                            {busyId === u.id ? '…' : 'Aktifkan'}
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              setError('');
-                              setNewPassword('');
-                              setResetTarget(u);
-                            }}
-                            className="btn-action w-9 px-0"
-                            title="Reset password"
-                            aria-label={`Reset password ${u.nama}`}
+                            disabled={busyId === u.id}
+                            onClick={() => setRejectTarget(u)}
+                            className="btn-danger-outline"
                           >
-                            <KeyRound className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isSelf}
-                            onClick={() => setDeleteTarget(u)}
-                            className="btn-danger-outline w-9 px-0"
-                            title={isSelf ? 'Tidak dapat hapus akun sendiri' : 'Hapus akun'}
-                            aria-label={`Hapus ${u.nama}`}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <XIcon className="h-3.5 w-3.5" />
+                            Tolak
                           </button>
                         </div>
                       </div>
-                    );
-                  })}
+                    ))}
+                  </div>
                 </div>
-              </div>
-            </section>
+              </section>
 
-            {/* Mobile & Tablet Cards */}
-            <section className="space-y-3 lg:hidden">
-              {filtered.map((u) => {
-                const isSelf = u.id === currentUser?.id;
-                return (
+              <section className="space-y-3 lg:hidden">
+                {filteredPending.map((u) => (
                   <div key={u.id} className="card space-y-3 p-4">
                     <div className="flex items-center gap-3">
-                      <Avatar name={u.nama} tone="blue" size="sm" />
+                      <Avatar name={u.nama} tone="slate" size="sm" />
                       <div className="min-w-0 flex-1 leading-tight">
                         <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
                           {u.nama}
@@ -233,50 +466,39 @@ export default function KelolaAkunPage() {
                           {u.nimNip}
                         </p>
                       </div>
+                      <StatusBadge status="Pending" showDot />
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="min-w-0 truncate text-xs text-[var(--ink-secondary)]">
-                        {u.email}
+                    <div className="space-y-0.5 text-xs text-[var(--ink-secondary)]">
+                      <p className="truncate">{u.email}</p>
+                      <p className="tabular text-[11px] text-[var(--ink-muted)]">
+                        {u.pendingPeriodNama || '—'} · {u.tanggalDaftar || '—'}
                       </p>
-                      <StatusBadge status={ROLE_LABELS[u.role] || u.role} />
                     </div>
-                    <div className="grid grid-cols-3 gap-2 border-t border-[var(--border-default)] pt-3">
+                    <div className="grid grid-cols-2 gap-2 border-t border-[var(--border-default)] pt-3">
                       <button
                         type="button"
-                        onClick={() => {
-                          setError('');
-                          setEditing({ ...u });
-                        }}
-                        className="btn-ghost-blue w-full"
+                        disabled={busyId === u.id}
+                        onClick={() => handleApprove(u)}
+                        className="btn-primary min-h-[36px] rounded-lg px-3 py-1.5 text-xs"
                       >
-                        Edit
+                        <Check className="h-3.5 w-3.5" />
+                        {busyId === u.id ? '…' : 'Aktifkan'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          setError('');
-                          setNewPassword('');
-                          setResetTarget(u);
-                        }}
-                        className="btn-action w-full"
-                      >
-                        Reset
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isSelf}
-                        onClick={() => setDeleteTarget(u)}
+                        disabled={busyId === u.id}
+                        onClick={() => setRejectTarget(u)}
                         className="btn-danger-outline w-full"
                       >
-                        Hapus
+                        <XIcon className="h-3.5 w-3.5" />
+                        Tolak
                       </button>
                     </div>
                   </div>
-                );
-              })}
-            </section>
-          </>
-        )}
+                ))}
+              </section>
+            </>
+          ))}
       </div>
 
       {/* Modal Tambah Akun */}
@@ -525,6 +747,7 @@ export default function KelolaAkunPage() {
         </form>
       </Modal>
 
+      {/* Konfirmasi Hapus Akun Aktif */}
       <ConfirmModal
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
@@ -535,6 +758,20 @@ export default function KelolaAkunPage() {
         }}
         title="Hapus Akun"
         message={`Hapus akun "${deleteTarget?.nama || ''}" (${deleteTarget?.nimNip || ''})? Data pendaftaran & berkas terkait yang belum disahkan juga akan dibersihkan.`}
+      />
+
+      {/* Konfirmasi Tolak Pendaftar Pending */}
+      <ConfirmModal
+        open={Boolean(rejectTarget)}
+        onClose={() => setRejectTarget(null)}
+        onConfirm={async () => {
+          const target = rejectTarget;
+          if (target) await rejectPendingUser(target.id);
+          setRejectTarget(null);
+        }}
+        title="Tolak & Hapus Pendaftar"
+        message={`Tolak pendaftaran "${rejectTarget?.nama || ''}" (${rejectTarget?.nimNip || ''})? Akun Pending, lamaran, dan file PDF akan dihapus agar NIM dapat didaftarkan ulang bila diperlukan.`}
+        confirmLabel="Tolak & Hapus"
       />
     </DashboardLayout>
   );

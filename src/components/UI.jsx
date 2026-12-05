@@ -33,6 +33,9 @@ export function Avatar({ name, tone = 'blue', size = 'md' }) {
 }
 
 const STATUS_STYLE = {
+  Aktif: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
+  Pending: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
+  'Menunggu Aktivasi': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
   Terverifikasi: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
   Lolos: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
   Lulus: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
@@ -135,7 +138,9 @@ export function EmptyState({ title, description, action }) {
     <div className="card flex flex-col items-center justify-center px-6 py-12 text-center">
       <p className="text-sm font-bold text-[var(--ink-primary)]">{title}</p>
       {description && (
-        <p className="mt-1 max-w-sm text-xs text-[var(--ink-secondary)]">{description}</p>
+        <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[var(--ink-secondary)]">
+          {description}
+        </p>
       )}
       {action && <div className="mt-4">{action}</div>}
     </div>
