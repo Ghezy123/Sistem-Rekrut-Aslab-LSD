@@ -159,6 +159,9 @@ export function LoadingSpinner({ label = 'Memuat…' }) {
 export function Modal({ open, onClose, title, size = 'md', children }) {
   const titleId = useId();
   const prevFocusRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  const backdropDownRef = useRef(false);
+  onCloseRef.current = onClose;
   const maxW = size === 'xl' ? 'max-w-4xl' : 'max-w-lg';
 
   useEffect(() => {
@@ -168,24 +171,33 @@ export function Modal({ open, onClose, title, size = 'md', children }) {
     document.body.style.overflow = 'hidden';
 
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current?.();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = prevOverflow;
-      if (prevFocusRef.current && typeof prevFocusRef.current.focus === 'function') {
-        prevFocusRef.current.focus();
+      const prev = prevFocusRef.current;
+      if (prev && prev.isConnected && typeof prev.focus === 'function') {
+        prev.focus();
       }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/45 p-3 backdrop-blur-[2px] sm:p-4"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        backdropDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (backdropDownRef.current && e.target === e.currentTarget) {
+          onCloseRef.current?.();
+        }
+        backdropDownRef.current = false;
+      }}
       role="presentation"
     >
       <div
