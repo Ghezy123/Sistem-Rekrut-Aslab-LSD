@@ -4,11 +4,8 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 - **Mode Backend Supabase (Aktif di `.env`):** Di-deploy turnkey pada **Supabase Edge Function (`api`)** + **PostgreSQL 17 (3NF)** + **Private Storage (`berkas-pdf`)** — lihat [backend/README.md](backend/README.md). Contoh nilai: `VITE_API_BASE_URL=https://injyvbdekhprgfrtovan.supabase.co/functions/v1/api`.
 - **Mode Mandiri (Frontend-only offline fallback):** Kosongkan `VITE_API_BASE_URL`. Seluruh CRUD disimpan persisten di `localStorage` dan file PDF asli (CV & Transkrip) disimpan di **IndexedDB**.
 
-> **Akun bootstrap awal (mode Supabase & mode mandiri) — semua password `aslab123` (segera ubah sebelum produksi):**
-> - Admin: `admin` / `admin@lsd.ac.id`
-> - Koordinator Lab: `koordinator` (atau `koordinator lab`) / `koordinator@lsd.ac.id`
-> - Kepala Lab: `kepala` (atau `kepala lab`) / `kepalalab@lsd.ac.id`
-> - Mahasiswa: `mahasiswa` / `mahasiswa@lsd.ac.id`
+> **Akun Admin awal (tersimpan ter-hash `PBKDF2-SHA256` di tabel PostgreSQL `public.users`, bukan hardcode — segera ubah passwordnya):**
+> - Admin: `2411522036` / `admin@lsd.ac.id` *(password awal: `aslab123`; akun Koordinator Lab & Kepala Lab dibuat lewat panel Admin, mahasiswa daftar mandiri via `/daftar`)*
 
 ---
 

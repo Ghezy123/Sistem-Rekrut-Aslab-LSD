@@ -46,16 +46,13 @@ backend/
 
 ---
 
-## Akun Bootstrap Awal (Password: `aslab123`)
+## Akun Admin Awal (Database `public.users`)
 
-> **Penting:** Segera ubah kata sandi keempat akun ini lewat menu **Profil** atau panel **Admin → Kelola Akun** sebelum dipakai produksi!
+> **Penting:** Segera ubah kata sandi awal lewat menu **Profil** atau **Admin → Kelola Akun**. Akun Koordinator Lab, Kepala Lab, dan Mahasiswa tambahan dapat dibuat langsung oleh Admin (atau mahasiswa daftar mandiri via `/daftar`).
 
-| Peran | Username / NIM-NIP | Email |
-|---|---|---|
-| Admin | `admin` | `admin@lsd.ac.id` |
-| Koordinator Lab | `koordinator` *(atau `koordinator lab`)* | `koordinator@lsd.ac.id` |
-| Kepala Lab | `kepala` *(atau `kepala lab`)* | `kepalalab@lsd.ac.id` |
-| Mahasiswa | `mahasiswa` | `mahasiswa@lsd.ac.id` |
+| Peran | NIM / NIP | Email | Password Awal |
+|---|---|---|---|
+| Admin | `2411522036` | `admin@lsd.ac.id` | `aslab123` *(ter-hash PBKDF2-SHA256 di DB)* |
 
 ---
 

@@ -51,10 +51,7 @@ const ALLOWED_KONFIRMASI = ['Hadir', 'Reschedule'];
 const ALLOWED_GRADE_FIELDS = ['nilaiWawancara', 'nilaiLatihan', 'nilaiTB', 'statusKelulusan'];
 
 const DEFAULT_SEED_ACCOUNTS = [
-  { id: 'u-admin', nimNip: 'admin', nama: 'Admin', email: 'admin@lsd.ac.id', role: 'admin', salt: 'lsd-adm-2' },
-  { id: 'u-koor', nimNip: 'koordinator', nama: 'Koordinator Lab', email: 'koordinator@lsd.ac.id', role: 'koordinator', salt: 'lsd-koor-2' },
-  { id: 'u-kalab', nimNip: 'kepala', nama: 'Kepala Lab', email: 'kepalalab@lsd.ac.id', role: 'kepala', salt: 'lsd-kalab-2' },
-  { id: 'u-mhs', nimNip: 'mahasiswa', nama: 'Mahasiswa', email: 'mahasiswa@lsd.ac.id', role: 'mahasiswa', salt: 'lsd-mhs-2' },
+  { id: 'u-admin', nimNip: '2411522036', nama: 'Admin', email: 'admin@lsd.ac.id', role: 'admin', salt: 'lsd-adm-3' },
 ];
 
 export function timeToMinutes(t) {
