@@ -28,6 +28,7 @@ import {
   formatTimeDisplay,
   timeToMinutes,
 } from '../../context/AppContext';
+import { formatShortDateId } from '../../utils/security';
 
 const EMPTY_CLASS = {
   id: '',
@@ -540,9 +541,9 @@ export default function DashboardMasterPage() {
                               .filter((a) => a.conflictReason)
                               .map((a) => `${a.nama}: ${a.conflictReason}`)
                               .join(' | ')}
-                            className="mt-1 inline-flex items-center gap-1 rounded-full bg-[var(--status-warn-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--status-warn-fg)]"
+                            className="chip-warn mt-1"
                           >
-                            <AlertTriangle className="h-2.5 w-2.5" />
+                            <AlertTriangle className="h-3 w-3" />
                             {(cls.asisten || []).filter((a) => a.conflictReason).length} override kuliah
                           </span>
                         )}
@@ -608,6 +609,18 @@ export default function DashboardMasterPage() {
                       <p className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
                         {cls.lokasi}
                       </p>
+                      {(cls.asisten || []).some((a) => a.conflictReason) && (
+                        <span
+                          title={(cls.asisten || [])
+                            .filter((a) => a.conflictReason)
+                            .map((a) => `${a.nama}: ${a.conflictReason}`)
+                            .join(' | ')}
+                          className="chip-warn mt-1.5"
+                        >
+                          <AlertTriangle className="h-3 w-3" />
+                          {(cls.asisten || []).filter((a) => a.conflictReason).length} override kuliah
+                        </span>
+                      )}
                     </div>
                     <div className="flex shrink-0 gap-1.5">
                       <button
@@ -741,7 +754,7 @@ export default function DashboardMasterPage() {
               </p>
             )}
           </div>
-          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+          <div className="modal-footer">
             <button
               type="button"
               disabled={saving}
@@ -899,7 +912,7 @@ export default function DashboardMasterPage() {
             </div>
           </div>
 
-          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+          <div className="modal-footer">
             <button
               type="button"
               disabled={saving}
@@ -936,7 +949,7 @@ export default function DashboardMasterPage() {
             <div className="flex items-center justify-between rounded-xl bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs">
               <span className="text-[var(--ink-secondary)]">Tutup saat ini</span>
               <span className="tabular font-bold text-[var(--ink-primary)]">
-                {extendTarget.tanggalTutup}
+                {formatShortDateId(extendTarget.tanggalTutup)}
               </span>
             </div>
 
@@ -991,7 +1004,7 @@ export default function DashboardMasterPage() {
                   type="checkbox"
                   checked={extendReopen}
                   onChange={(e) => setExtendReopen(e.target.checked)}
-                  className="h-4 w-4 rounded border-[var(--border-strong)] accent-[#1D63ED]"
+                  className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--accent-primary)]"
                 />
                 <span>Buka kembali pendaftaran otomatis</span>
               </label>
@@ -1012,7 +1025,7 @@ export default function DashboardMasterPage() {
               />
             </div>
 
-            <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            <div className="modal-footer">
               <button
                 type="button"
                 disabled={saving}

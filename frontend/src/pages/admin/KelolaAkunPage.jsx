@@ -307,7 +307,7 @@ export default function KelolaAkunPage() {
                 setQuery('');
                 setTab('pending');
               }}
-              className="btn-action min-h-[32px] border-[var(--status-warn-border)] text-[var(--status-warn-fg)]"
+              className="btn-action border-[var(--status-warn-border)] text-[var(--status-warn-fg)]"
             >
               Lihat Antrean
             </button>
@@ -328,7 +328,7 @@ export default function KelolaAkunPage() {
             >
               <span>Akun Aktif</span>
               <span
-                className={`tabular rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                className={`tabular rounded-full px-1.5 py-0.5 text-[11px] font-bold ${
                   tab === 'aktif'
                     ? 'bg-white/20 text-white'
                     : 'bg-[var(--bg-subtle)] text-[var(--ink-primary)]'
@@ -348,7 +348,7 @@ export default function KelolaAkunPage() {
             >
               <span>Menunggu Aktivasi</span>
               <span
-                className={`tabular rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                className={`tabular rounded-full px-1.5 py-0.5 text-[11px] font-bold ${
                   tab === 'pending'
                     ? 'bg-white/20 text-white'
                     : pendingUsers.length > 0
@@ -370,7 +370,7 @@ export default function KelolaAkunPage() {
             >
               <span>Nonaktif</span>
               <span
-                className={`tabular rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                className={`tabular rounded-full px-1.5 py-0.5 text-[11px] font-bold ${
                   tab === 'nonaktif'
                     ? 'bg-white/20 text-white'
                     : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
@@ -634,7 +634,7 @@ export default function KelolaAkunPage() {
                             type="button"
                             disabled={Boolean(busyId) || loading}
                             onClick={() => handleApprove(u)}
-                            className="btn-primary min-h-[36px] rounded-lg px-3 py-1.5 text-xs"
+                            className="btn-primary-sm"
                           >
                             <Check className="h-3.5 w-3.5" />
                             {busyId === u.id ? '…' : 'Aktifkan'}
@@ -681,7 +681,7 @@ export default function KelolaAkunPage() {
                         type="button"
                         disabled={Boolean(busyId) || loading}
                         onClick={() => handleApprove(u)}
-                        className="btn-primary min-h-[36px] rounded-lg px-3 py-1.5 text-xs"
+                        className="btn-primary-sm w-full"
                       >
                         <Check className="h-3.5 w-3.5" />
                         {busyId === u.id ? '…' : 'Aktifkan'}
@@ -757,7 +757,7 @@ export default function KelolaAkunPage() {
                             type="button"
                             disabled={Boolean(busyId) || loading}
                             onClick={() => handleReactivate(u)}
-                            className="btn-primary min-h-[34px] rounded-lg px-2.5 py-1 text-xs"
+                            className="btn-primary-sm"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
                             {busyId === u.id ? '…' : 'Aktifkan'}
@@ -811,7 +811,7 @@ export default function KelolaAkunPage() {
                         type="button"
                         disabled={Boolean(busyId) || loading}
                         onClick={() => handleReactivate(u)}
-                        className="btn-primary min-h-[36px] rounded-lg px-2 py-1.5 text-xs"
+                        className="btn-primary-sm w-full"
                       >
                         {busyId === u.id ? '…' : 'Aktifkan'}
                       </button>
@@ -984,7 +984,7 @@ export default function KelolaAkunPage() {
             )}
           </div>
 
-          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+          <div className="modal-footer">
             <button
               type="button"
               disabled={saving}
@@ -1113,7 +1113,7 @@ export default function KelolaAkunPage() {
                 </p>
               )}
             </div>
-            <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            <div className="modal-footer">
               <button
                 type="button"
                 disabled={saving}
@@ -1166,7 +1166,7 @@ export default function KelolaAkunPage() {
               required
             />
           </div>
-          <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
+          <div className="modal-footer">
             <button
               type="button"
               disabled={saving}

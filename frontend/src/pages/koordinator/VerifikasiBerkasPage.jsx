@@ -20,7 +20,7 @@ import { DashboardLayout } from '../../components/Layout';
 import { StatusBadge, Modal, ConfirmModal, Avatar, EmptyState } from '../../components/UI';
 import PdfViewerModal from '../../components/PdfViewerModal';
 import { useApp, formatTimeDisplay, timeToMinutes } from '../../context/AppContext';
-import { formatIsoDateId, getTodayIsoWib, isValidIsoDate, isValidTime24 } from '../../utils/security';
+import { formatIsoDateId, formatShortDateId, getTodayIsoWib, isValidIsoDate, isValidTime24 } from '../../utils/security';
 
 function parseLegacyRange(wawancara) {
   if (isValidTime24(wawancara?.jamMulai) && isValidTime24(wawancara?.jamSelesai)) {
@@ -430,14 +430,14 @@ export default function VerifikasiBerkasPage() {
         )}
 
         {/* PANEL JADWAL UPGRADING MASSAL PERIODE */}
-        <section className="card p-5">
+        <section className="card p-5 sm:p-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-bold text-[var(--ink-primary)]">
                   Jadwal Upgrading &amp; Magang
                 </h2>
-                <span className="tabular rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent-primary)]">
+                <span className="chip-blue tabular">
                   {upgradingSchedules.length} sesi
                 </span>
               </div>
@@ -473,7 +473,7 @@ export default function VerifikasiBerkasPage() {
                       {sesi.overrideReason && (
                         <span
                           title={`Override: ${sesi.overrideReason}`}
-                          className="shrink-0 rounded-full bg-[var(--status-warn-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--status-warn-fg)]"
+                          className="chip-warn"
                         >
                           Override
                         </span>
@@ -487,7 +487,7 @@ export default function VerifikasiBerkasPage() {
                       <p className="text-[11px] text-[var(--ink-secondary)]">{sesi.catatan}</p>
                     )}
                     {sesi.overrideReason && (
-                      <p className="text-[10px] font-medium text-[var(--status-warn-fg)]">
+                      <p className="text-[11px] font-medium text-[var(--status-warn-fg)]">
                         Override: {sesi.overrideReason}
                       </p>
                     )}
@@ -497,18 +497,18 @@ export default function VerifikasiBerkasPage() {
                       type="button"
                       disabled={isPeriodLocked || loading}
                       onClick={() => openUpgradingModal(sesi)}
-                      className="btn-ghost-blue min-h-[30px] px-2.5 py-1 text-[11px]"
+                      className="btn-ghost-blue"
                     >
-                      <Pencil className="h-3 w-3" />
+                      <Pencil className="h-3.5 w-3.5" />
                       Edit
                     </button>
                     <button
                       type="button"
                       disabled={isPeriodLocked || loading}
                       onClick={() => setDeleteUpgTarget(sesi)}
-                      className="btn-danger-outline min-h-[30px] px-2.5 py-1 text-[11px]"
+                      className="btn-danger-outline"
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <Trash2 className="h-3.5 w-3.5" />
                       Hapus
                     </button>
                   </div>
@@ -567,8 +567,8 @@ export default function VerifikasiBerkasPage() {
           <>
             {/* Desktop Table */}
             <section className="card hidden overflow-x-auto lg:block">
-              <div className="min-w-[940px]">
-                <div className="table-head grid grid-cols-[1.35fr_124px_198px_228px_148px] items-center gap-3 px-6 py-3">
+              <div className="min-w-[880px]">
+                <div className="table-head grid grid-cols-[1.35fr_118px_190px_196px_144px] items-center gap-3 px-6 py-3">
                   <span>Pendaftar</span>
                   <span>Status</span>
                   <span>Berkas &amp; Jadwal</span>
@@ -585,7 +585,7 @@ export default function VerifikasiBerkasPage() {
                     return (
                       <div
                         key={item.id}
-                        className="grid grid-cols-[1.35fr_124px_198px_228px_148px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                        className="grid grid-cols-[1.35fr_118px_190px_196px_144px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                       >
                         <div className="flex min-w-0 items-center gap-3">
                           <Avatar name={item.nama} tone="blue" />
@@ -599,9 +599,9 @@ export default function VerifikasiBerkasPage() {
                             {modifiedLate && (
                               <span
                                 title="Jadwal kuliah diubah setelah jadwal upgrading terbit"
-                                className="mt-1 inline-flex items-center gap-1 rounded-full bg-[var(--status-warn-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--status-warn-fg)]"
+                                className="chip-warn mt-1"
                               >
-                                <AlertTriangle className="h-2.5 w-2.5" />
+                                <AlertTriangle className="h-3 w-3" />
                                 Jadwal diubah
                               </span>
                             )}
@@ -666,7 +666,7 @@ export default function VerifikasiBerkasPage() {
                           <button
                             type="button"
                             onClick={() => setCompareModal(item)}
-                            className="btn-action min-h-[32px] px-2 text-xs"
+                            className="btn-action px-2"
                             title="Lihat jadwal kuliah (awal vs aktif)"
                           >
                             <BookOpen className="h-3.5 w-3.5" />
@@ -712,14 +712,14 @@ export default function VerifikasiBerkasPage() {
                                     {busyId === `iv-${item.id}`
                                       ? '…'
                                       : ivPassed
-                                      ? 'Batal Lolos'
-                                      : 'Tandai Lolos'}
+                                      ? 'Batal'
+                                      : 'Lolos'}
                                   </button>
                                 )}
                               </div>
                               {item.wawancara && (
-                                <p className="tabular truncate text-[10px] text-[var(--ink-muted)]" title={`${item.wawancara.tanggal} · ${item.wawancara.jam} · ${item.wawancara.pewawancara || ''}`}>
-                                  {item.wawancara.tanggal} · {item.wawancara.jam}
+                                <p className="tabular truncate text-[11px] text-[var(--ink-muted)]" title={`${formatIsoDateId(item.wawancara.tanggal)} · ${item.wawancara.jam}${item.wawancara.pewawancara ? ` · ${item.wawancara.pewawancara}` : ''}`}>
+                                  {formatShortDateId(item.wawancara.tanggal)} · {item.wawancara.jam}
                                 </p>
                               )}
                             </>
@@ -798,7 +798,7 @@ export default function VerifikasiBerkasPage() {
                         <StatusBadge status="Hadir" />
                       )}
                       {modifiedLate && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-warn-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--status-warn-fg)]">
+                        <span className="chip-warn">
                           <AlertTriangle className="h-3 w-3" />
                           Jadwal diubah
                         </span>
@@ -896,7 +896,7 @@ export default function VerifikasiBerkasPage() {
                         type="button"
                         disabled={isPeriodLocked || loading || Boolean(busyId) || isVerified}
                         onClick={() => handleApproveBerkas(item)}
-                        className="btn-primary min-h-[36px] rounded-lg px-3 py-1.5 text-xs"
+                        className="btn-primary-sm w-full"
                       >
                         <Check className="h-3.5 w-3.5" />
                         {busyId === item.id ? '…' : 'Lolos'}
@@ -949,7 +949,7 @@ export default function VerifikasiBerkasPage() {
 
           <div>
             <label htmlFor="iv-tgl" className="mb-1.5 block text-xs font-semibold">
-              Tanggal *
+              Tanggal
             </label>
             <input
               id="iv-tgl"
@@ -974,7 +974,7 @@ export default function VerifikasiBerkasPage() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="iv-start" className="mb-1.5 block text-xs font-semibold">
-                Jam Mulai *
+                Jam Mulai
               </label>
               <input
                 id="iv-start"
@@ -992,7 +992,7 @@ export default function VerifikasiBerkasPage() {
             </div>
             <div>
               <label htmlFor="iv-end" className="mb-1.5 block text-xs font-semibold">
-                Jam Selesai *
+                Jam Selesai
               </label>
               <input
                 id="iv-end"
@@ -1012,7 +1012,7 @@ export default function VerifikasiBerkasPage() {
 
           <div>
             <label htmlFor="iv-ruang" className="mb-1.5 block text-xs font-semibold">
-              Ruangan / Platform *
+              Ruangan / Platform
             </label>
             <input
               id="iv-ruang"
@@ -1035,7 +1035,7 @@ export default function VerifikasiBerkasPage() {
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
                 <Users className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-                Pewawancara * ({ivForm.pewawancaraIds.length} dipilih)
+                Pewawancara ({ivForm.pewawancaraIds.length} dipilih)
               </span>
             </div>
             {eligibleInterviewersForModal.length === 0 ? (
@@ -1059,13 +1059,13 @@ export default function VerifikasiBerkasPage() {
                           disabled={savingIv}
                           checked={checked}
                           onChange={() => toggleInterviewer(iv.id)}
-                          className="h-4 w-4 rounded border-[var(--border-strong)] text-[var(--accent-primary)]"
+                          className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--accent-primary)]"
                         />
                         <span className="truncate font-semibold text-[var(--ink-primary)]">
                           {iv.nama}
                         </span>
                       </span>
-                      <span className="shrink-0 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
+                      <span className="shrink-0 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)]">
                         {iv.roleLabel}
                       </span>
                     </label>
@@ -1088,7 +1088,7 @@ export default function VerifikasiBerkasPage() {
               </ul>
               <div className="pt-1">
                 <label htmlFor="iv-ovr" className="mb-1 block text-[11px] font-bold">
-                  Alasan Override *
+                  Alasan Override
                 </label>
                 <textarea
                   id="iv-ovr"
@@ -1101,13 +1101,13 @@ export default function VerifikasiBerkasPage() {
                     if (ivErr) setIvErr('');
                   }}
                   placeholder="Mis. kelas ditunda / sudah sepakat (min. 5 karakter)"
-                  className="input-field resize-none bg-white text-xs text-[var(--ink-primary)]"
+                  className="input-field resize-none bg-white text-[var(--ink-primary)]"
                 />
               </div>
             </div>
           )}
 
-          <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
+          <div className="modal-footer">
             <button
               type="button"
               disabled={savingIv}
@@ -1146,7 +1146,7 @@ export default function VerifikasiBerkasPage() {
 
           <div>
             <label htmlFor="upg-judul" className="mb-1.5 block text-xs font-semibold">
-              Judul Sesi *
+              Judul Sesi
             </label>
             <input
               id="upg-judul"
@@ -1166,7 +1166,7 @@ export default function VerifikasiBerkasPage() {
 
           <div>
             <label htmlFor="upg-tgl" className="mb-1.5 block text-xs font-semibold">
-              Tanggal *
+              Tanggal
             </label>
             <input
               id="upg-tgl"
@@ -1190,7 +1190,7 @@ export default function VerifikasiBerkasPage() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="upg-start" className="mb-1.5 block text-xs font-semibold">
-                Jam Mulai *
+                Jam Mulai
               </label>
               <input
                 id="upg-start"
@@ -1207,7 +1207,7 @@ export default function VerifikasiBerkasPage() {
             </div>
             <div>
               <label htmlFor="upg-end" className="mb-1.5 block text-xs font-semibold">
-                Jam Selesai *
+                Jam Selesai
               </label>
               <input
                 id="upg-end"
@@ -1226,7 +1226,7 @@ export default function VerifikasiBerkasPage() {
 
           <div>
             <label htmlFor="upg-ruang" className="mb-1.5 block text-xs font-semibold">
-              Ruangan / Platform *
+              Ruangan / Platform
             </label>
             <input
               id="upg-ruang"
@@ -1287,7 +1287,7 @@ export default function VerifikasiBerkasPage() {
                       <li key={`${c.type}-${i}`}>
                         <span>{c.detail}</span>
                         {c.diubahSetelahTerbit && (
-                          <span className="ml-1.5 inline-flex rounded bg-[var(--status-danger-bg)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--status-danger-fg)]">
+                          <span className="chip-danger ml-1.5">
                             Diubah setelah terbit
                           </span>
                         )}
@@ -1296,7 +1296,7 @@ export default function VerifikasiBerkasPage() {
                   </ul>
                   <div className="pt-1">
                     <label htmlFor="upg-ovr" className="mb-1 block text-[11px] font-bold">
-                      Alasan Override *
+                      Alasan Override
                     </label>
                     <textarea
                       id="upg-ovr"
@@ -1309,7 +1309,7 @@ export default function VerifikasiBerkasPage() {
                         if (upgErr) setUpgErr('');
                       }}
                       placeholder="Mis. mayoritas peserta kosong (min. 5 karakter)"
-                      className="input-field resize-none bg-white text-xs text-[var(--ink-primary)]"
+                      className="input-field resize-none bg-white text-[var(--ink-primary)]"
                     />
                   </div>
                 </div>
@@ -1321,7 +1321,7 @@ export default function VerifikasiBerkasPage() {
             )}
           </div>
 
-          <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
+          <div className="modal-footer">
             <button
               type="button"
               disabled={savingUpg}
@@ -1428,7 +1428,7 @@ export default function VerifikasiBerkasPage() {
                 </ul>
               </div>
             </div>
-            <div className="flex justify-end border-t border-[var(--border-default)] pt-3">
+            <div className="flex justify-end border-t border-[var(--border-default)] pt-4">
               <button type="button" onClick={() => setCompareModal(null)} className="btn-action">
                 Tutup
               </button>
@@ -1499,7 +1499,7 @@ export default function VerifikasiBerkasPage() {
               className="input-field"
             />
           </div>
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <div className="modal-footer">
             <button
               type="button"
               disabled={savingReject}

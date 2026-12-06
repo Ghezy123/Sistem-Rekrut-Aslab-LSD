@@ -263,6 +263,18 @@ export function formatIsoDateId(isoDate) {
   return hari ? `${hari}, ${label}` : label;
 }
 
+export function formatShortDateId(isoDate) {
+  if (!isValidIsoDate(isoDate)) return isoDate || '—';
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(dt);
+}
+
 export function isVirtualRoom(room) {
   return typeof room === 'string' && VIRTUAL_ROOM_RE.test(room.trim());
 }

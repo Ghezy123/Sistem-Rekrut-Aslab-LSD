@@ -95,7 +95,7 @@ export default function PengesahanJadwalPage() {
               setRevErr('');
               setRevModalOpen(true);
             }}
-            className="btn-danger-outline min-h-[40px] rounded-xl px-3.5 text-[13px]"
+            className="btn-danger-outline-lg"
           >
             <RotateCcw className="h-4 w-4" />
             Revisi
@@ -223,7 +223,7 @@ export default function PengesahanJadwalPage() {
                                 {a.conflictReason && (
                                   <span
                                     title={`Override bentrok kuliah: ${a.conflictReason}`}
-                                    className="shrink-0 rounded bg-[var(--status-warn-bg)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--status-warn-fg)]"
+                                    className="chip-warn"
                                   >
                                     Override
                                   </span>
@@ -270,25 +270,27 @@ export default function PengesahanJadwalPage() {
                         </p>
                       </div>
                       <span className="tabular shrink-0 rounded-lg bg-[var(--bg-subtle)] px-2 py-1 text-xs font-bold text-[var(--ink-primary)]">
-                        {asisten.length}/{cls.minAsisten}
+                        {asisten.length} / {cls.minAsisten}
                       </span>
                     </div>
                     <p className="tabular flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)]">
                       <Calendar className="h-3.5 w-3.5 shrink-0" />
-                      {cls.hari} · {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)} WIB
+                      {cls.hari} · {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
                     </p>
                     <div className="space-y-1 break-words rounded-xl bg-[var(--bg-canvas)] p-3 text-xs text-[var(--ink-primary)]">
                       {asisten.length > 0 ? (
                         asisten.map((a) => (
-                          <div key={a.id} className="flex flex-wrap items-center gap-1.5">
-                            <span>{a.nama}</span>
+                          <div key={a.id} className="space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-medium">{a.nama}</span>
+                              {a.conflictReason && (
+                                <span className="chip-warn">Override</span>
+                              )}
+                            </div>
                             {a.conflictReason && (
-                              <span
-                                title={a.conflictReason}
-                                className="rounded bg-[var(--status-warn-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--status-warn-fg)]"
-                              >
-                                Override: {a.conflictReason}
-                              </span>
+                              <p className="break-words text-[11px] text-[var(--status-warn-fg)]">
+                                Alasan: {a.conflictReason}
+                              </p>
                             )}
                           </div>
                         ))
@@ -346,7 +348,7 @@ export default function PengesahanJadwalPage() {
               required
             />
           </div>
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <div className="modal-footer">
             <button
               type="button"
               disabled={savingRev}

@@ -23,6 +23,7 @@ import {
   isTimeOverlap,
 } from '../context/AppContext';
 import {
+  formatShortDateId,
   generateId,
   isValidEmail,
   isValidHumanName,
@@ -243,7 +244,7 @@ export default function PublicPendaftaranPage() {
     return (
       <div className="flex h-full flex-col space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-[var(--ink-primary)]">{label} *</span>
+          <span className="text-xs font-semibold text-[var(--ink-primary)]">{label}</span>
           <span className="text-[11px] font-medium text-[var(--ink-muted)]">PDF · maks 5 MB</span>
         </div>
 
@@ -470,8 +471,8 @@ export default function PublicPendaftaranPage() {
                   Formulir Pendaftaran Asisten
                 </h1>
                 <p className="tabular mt-1 text-[13px] text-[var(--ink-secondary)]">
-                  Periode {publicPeriod.nama} · {publicPeriod.tanggalMulai} s.d.{' '}
-                  {publicPeriod.tanggalTutup}
+                  Periode {publicPeriod.nama} · {formatShortDateId(publicPeriod.tanggalMulai)} s.d.{' '}
+                  {formatShortDateId(publicPeriod.tanggalTutup)}
                 </p>
               </div>
               <StatusBadge status="Dibuka" showDot />
@@ -496,7 +497,7 @@ export default function PublicPendaftaranPage() {
                   <div className="mt-4 grid gap-4 sm:grid-cols-2">
                     <div>
                       <label htmlFor="pub-nim" className="mb-1.5 block text-xs font-semibold">
-                        NIM *
+                        NIM
                       </label>
                       <input
                         id="pub-nim"
@@ -522,7 +523,7 @@ export default function PublicPendaftaranPage() {
                     </div>
                     <div>
                       <label htmlFor="pub-nama" className="mb-1.5 block text-xs font-semibold">
-                        Nama Lengkap *
+                        Nama Lengkap
                       </label>
                       <input
                         id="pub-nama"
@@ -549,7 +550,7 @@ export default function PublicPendaftaranPage() {
 
                   <div className="mt-4">
                     <label htmlFor="pub-email" className="mb-1.5 block text-xs font-semibold">
-                      Email UNAND *
+                      Email UNAND
                     </label>
                     <input
                       id="pub-email"
@@ -577,7 +578,7 @@ export default function PublicPendaftaranPage() {
                   <div className="mt-4 grid gap-4 sm:grid-cols-2">
                     <div>
                       <label htmlFor="pub-pass" className="mb-1.5 block text-xs font-semibold">
-                        Buat Kata Sandi *
+                        Buat Kata Sandi
                       </label>
                       <div className="relative">
                         <input
@@ -613,7 +614,7 @@ export default function PublicPendaftaranPage() {
                     </div>
                     <div>
                       <label htmlFor="pub-pass2" className="mb-1.5 block text-xs font-semibold">
-                        Konfirmasi Kata Sandi *
+                        Konfirmasi Kata Sandi
                       </label>
                       <input
                         id="pub-pass2"
@@ -718,7 +719,7 @@ export default function PublicPendaftaranPage() {
                           type="button"
                           onClick={() => handleDeleteRow(row.id)}
                           disabled={formLocked || jadwalKuliah.length <= 1}
-                          className="focus-ring inline-flex h-10 w-[38px] items-center justify-center rounded-xl text-[var(--status-danger-fg)] transition hover:bg-[var(--status-danger-bg)] disabled:opacity-30"
+                          className="focus-ring inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--status-danger-fg)] transition hover:bg-[var(--status-danger-bg)] disabled:opacity-30"
                           aria-label={`Hapus jadwal ${idx + 1}`}
                         >
                           <Trash2 className="h-4 w-4" />
@@ -742,7 +743,7 @@ export default function PublicPendaftaranPage() {
                             type="button"
                             onClick={() => handleDeleteRow(row.id)}
                             disabled={formLocked || jadwalKuliah.length <= 1}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)] disabled:opacity-30"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)] disabled:opacity-30"
                             aria-label={`Hapus jadwal ${idx + 1}`}
                           >
                             <Trash2 className="h-4 w-4" />

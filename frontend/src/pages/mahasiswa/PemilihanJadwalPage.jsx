@@ -266,8 +266,8 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
               <div className="min-w-0 space-y-3">
                 {/* Desktop Table */}
                 <section className="card hidden overflow-x-auto lg:block">
-                  <div className="min-w-[590px]">
-                    <div className="table-head grid grid-cols-[1.45fr_54px_108px_124px_106px] items-center gap-3 px-4 py-3">
+                  <div className="min-w-[610px]">
+                    <div className="table-head grid grid-cols-[1.45fr_54px_108px_124px_112px] items-center gap-3 px-5 py-3">
                       <span>Mata Kuliah</span>
                       <span className="text-center">Kelas</span>
                       <span>Waktu</span>
@@ -289,7 +289,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                         return (
                           <div
                             key={cls.id}
-                            className="grid grid-cols-[1.45fr_54px_108px_124px_106px] items-center gap-3 px-4 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                            className="grid grid-cols-[1.45fr_54px_108px_124px_112px] items-center gap-3 px-5 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                           >
                             <div className="min-w-0">
                               <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
@@ -344,8 +344,8 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                                   isPicked || isHardBlock
                                     ? 'btn-action w-full'
                                     : overridable
-                                    ? 'focus-ring inline-flex min-h-[36px] w-full items-center justify-center rounded-lg border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--status-warn-fg)] transition hover:brightness-95 disabled:opacity-50'
-                                    : 'btn-primary min-h-[36px] w-full rounded-lg px-2.5 py-1.5 text-xs'
+                                    ? 'btn-warn-sm w-full'
+                                    : 'btn-primary-sm w-full'
                                 }
                               >
                                 {busyId === cls.id
@@ -416,7 +416,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                             isPicked || isHardBlock
                               ? 'btn-action w-full'
                               : overridable
-                              ? 'focus-ring inline-flex min-h-[40px] w-full items-center justify-center rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 text-xs font-semibold text-[var(--status-warn-fg)] disabled:opacity-50'
+                              ? 'btn-warn w-full'
                               : 'btn-primary w-full'
                           }
                         >
@@ -437,11 +437,11 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
               </div>
 
               {/* Jadwal Saya Summary */}
-              <aside className="card flex flex-col justify-between p-5 xl:sticky xl:top-6">
+              <aside className="card flex flex-col justify-between p-5 sm:p-6 xl:sticky xl:top-6">
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-[15px] font-bold text-[var(--ink-primary)]">Jadwal Saya</h2>
-                    <span className="tabular rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--accent-primary)]">
+                    <h2 className="text-sm font-bold text-[var(--ink-primary)]">Jadwal Saya</h2>
+                    <span className="chip-blue tabular">
                       {myTeachingClasses.length} kelas
                     </span>
                   </div>
@@ -468,7 +468,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                                 {reason && (
                                   <span
                                     title={`Alasan override: ${reason}`}
-                                    className="rounded-full bg-[var(--status-warn-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--status-warn-fg)]"
+                                    className="chip-warn"
                                   >
                                     Override
                                   </span>
@@ -479,7 +479,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                                 {cls.lokasi}
                               </p>
                               {reason && (
-                                <p className="mt-1 break-words text-[10px] text-[var(--status-warn-fg)]">
+                                <p className="mt-1 break-words text-[11px] text-[var(--status-warn-fg)]">
                                   Alasan: {reason}
                                 </p>
                               )}
@@ -488,7 +488,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                               type="button"
                               onClick={() => handleCancel(cls.id)}
                               disabled={pengesahan.status === 'Disahkan' || Boolean(busyId)}
-                              className="focus-ring inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)] disabled:opacity-35"
+                              className="focus-ring inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)] disabled:opacity-35"
                               aria-label={`Batalkan ${cls.mataKuliah}`}
                             >
                               <Trash2 className="h-4 w-4" />
@@ -542,7 +542,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
 
             <div>
               <label htmlFor="ovr-reason" className="mb-1.5 block text-xs font-semibold">
-                Alasan *
+                Alasan
               </label>
               <textarea
                 id="ovr-reason"
@@ -555,12 +555,12 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                   if (overrideErr) setOverrideErr('');
                 }}
                 placeholder="Mis. kelas kuliah dipindahkan dosen (min. 5 karakter)"
-                className="input-field resize-none text-xs"
+                className="input-field resize-none"
                 required
               />
             </div>
 
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <div className="modal-footer">
               <button
                 type="button"
                 disabled={Boolean(busyId)}

@@ -247,7 +247,7 @@ export default function RekapHonorariumPage() {
           <form
             onSubmit={handleRecalc}
             noValidate
-            className="card space-y-2.5 p-4 print:hidden"
+            className="card space-y-2.5 p-4 sm:p-5 print:hidden"
           >
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <div className="grid flex-1 grid-cols-1 gap-3 sm:max-w-md sm:grid-cols-2">

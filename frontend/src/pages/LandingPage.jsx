@@ -4,6 +4,7 @@ import { ArrowRight, Calendar } from 'lucide-react';
 import { PublicLayout, LabLogo, ROLE_META } from '../components/Layout';
 import { StatusBadge } from '../components/UI';
 import { useApp } from '../context/AppContext';
+import { formatShortDateId } from '../utils/security';
 
 const STEPS = [
   { num: '01', title: 'Pendaftaran', desc: 'Isi biodata, jadwal kuliah & unggah PDF.' },
@@ -28,7 +29,7 @@ export default function LandingPage() {
 
   return (
     <PublicLayout>
-      <div className="mx-auto max-w-[1120px] px-4 py-6 sm:px-6 sm:py-8">
+      <div className="mx-auto max-w-[1140px] px-4 py-6 sm:px-6 sm:py-8">
         {/* Hero */}
         <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#1E40AF] to-[#1D63ED] p-6 text-white sm:p-10 lg:p-12">
           <div className="relative z-10 grid items-center gap-8 lg:grid-cols-[1.25fr_0.75fr]">
@@ -118,7 +119,7 @@ export default function LandingPage() {
             </div>
             <span className="tabular inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-secondary)]">
               <Calendar className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
-              {publicPeriod.tanggalMulai} s.d. {publicPeriod.tanggalTutup}
+              {formatShortDateId(publicPeriod.tanggalMulai)} s.d. {formatShortDateId(publicPeriod.tanggalTutup)}
             </span>
           </section>
         )}

@@ -33,41 +33,41 @@ export function Avatar({ name, tone = 'blue', size = 'md' }) {
 }
 
 const STATUS_STYLE = {
-  Aktif: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
-  'Aslab Aktif': { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
-  Nonaktif: { pill: 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]', dot: 'bg-[#64748B]' },
-  Override: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
-  Pending: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
-  'Menunggu Aktivasi': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
-  Terverifikasi: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
-  Lolos: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
-  Lulus: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
-  Hadir: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
-  Dibuka: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
-  Tersedia: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
-  Memenuhi: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
-  Disahkan: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
-  Diumumkan: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
-  'Siap Sertifikat': { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
-  'Kepala Laboratorium': { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
-  'Menunggu Verifikasi': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
-  Menunggu: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
-  Reschedule: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
-  'Menunggu Pengesahan': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
-  Ditutup: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
-  'Perlu perhatian': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
-  'Perlu Revisi': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
-  Draf: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
-  'Koordinator Lab': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
-  'Tidak Lolos': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[#DC2626]' },
-  'Tidak Lulus': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[#DC2626]' },
-  'Bentrok kuliah': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[#DC2626]' },
-  'Bentrok jadwal': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[#DC2626]' },
-  'Sudah dipilih': { pill: 'bg-[var(--accent-soft)] text-[var(--accent-ink)]', dot: 'bg-[#1D63ED]' },
-  Dijadwalkan: { pill: 'bg-[var(--accent-soft)] text-[var(--accent-ink)]', dot: 'bg-[#1D63ED]' },
-  'Mahasiswa/Asisten': { pill: 'bg-[var(--accent-soft)] text-[var(--accent-ink)]', dot: 'bg-[#1D63ED]' },
-  Selesai: { pill: 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]', dot: 'bg-[#475569]' },
-  Admin: { pill: 'bg-[var(--bg-subtle)] text-[var(--ink-primary)]', dot: 'bg-[#0F172A]' },
+  Aktif: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
+  'Aslab Aktif': { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
+  Nonaktif: { pill: 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]', dot: 'bg-[var(--ink-muted)]' },
+  Override: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
+  Pending: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
+  'Menunggu Aktivasi': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
+  Terverifikasi: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
+  Lolos: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
+  Lulus: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
+  Hadir: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
+  Dibuka: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
+  Tersedia: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
+  Memenuhi: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
+  Disahkan: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
+  Diumumkan: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
+  'Siap Sertifikat': { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
+  'Kepala Laboratorium': { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
+  'Menunggu Verifikasi': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
+  Menunggu: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
+  Reschedule: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
+  'Menunggu Pengesahan': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
+  Ditutup: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
+  'Perlu perhatian': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
+  'Perlu Revisi': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
+  Draf: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
+  'Koordinator Lab': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
+  'Bentrok kuliah': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
+  'Tidak Lolos': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[var(--status-danger-fg)]' },
+  'Tidak Lulus': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[var(--status-danger-fg)]' },
+  'Bentrok jadwal': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[var(--status-danger-fg)]' },
+  'Sudah dipilih': { pill: 'bg-[var(--accent-soft)] text-[var(--accent-ink)]', dot: 'bg-[var(--accent-primary)]' },
+  Dijadwalkan: { pill: 'bg-[var(--accent-soft)] text-[var(--accent-ink)]', dot: 'bg-[var(--accent-primary)]' },
+  'Mahasiswa/Asisten': { pill: 'bg-[var(--accent-soft)] text-[var(--accent-ink)]', dot: 'bg-[var(--accent-primary)]' },
+  Selesai: { pill: 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]', dot: 'bg-[var(--ink-secondary)]' },
+  Admin: { pill: 'bg-[var(--bg-subtle)] text-[var(--ink-primary)]', dot: 'bg-[var(--ink-primary)]' },
 };
 
 const modalStack = [];
@@ -280,7 +280,7 @@ export function ConfirmModal({
   return (
     <Modal open={open} onClose={busy ? () => {} : onClose} title={title}>
       <p className="text-[13px] leading-relaxed text-[var(--ink-secondary)]">{message}</p>
-      <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+      <div className="modal-footer mt-5">
         <button type="button" onClick={onClose} disabled={busy} className="btn-outline w-full sm:w-auto">
           Batal
         </button>
@@ -324,7 +324,7 @@ export function AuditLogModal({ open, onClose, logs = [] }) {
           ))
         )}
       </div>
-      <div className="mt-4 flex items-center justify-between border-t border-[var(--border-default)] pt-3">
+      <div className="mt-4 flex items-center justify-between border-t border-[var(--border-default)] pt-4">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ink-secondary)]">
           <Shield className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
           Terkunci

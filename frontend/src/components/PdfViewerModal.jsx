@@ -85,7 +85,7 @@ export default function PdfViewerModal({ open, onClose, doc }) {
               <a
                 href={blobUrl}
                 download={fileName}
-                className="btn-primary min-h-[36px] flex-1 rounded-lg px-3 py-1.5 text-xs sm:flex-none"
+                className="btn-primary-sm flex-1 sm:flex-none"
               >
                 <Download className="h-3.5 w-3.5" />
                 Unduh

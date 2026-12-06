@@ -124,7 +124,7 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc, isFirstTime 
     return (
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-xs">
-          <span className="font-semibold text-[var(--ink-primary)]">{label} *</span>
+          <span className="font-semibold text-[var(--ink-primary)]">{label}</span>
           <span className="text-[11px] text-[var(--ink-muted)]">PDF · maks 5 MB</span>
         </div>
         <div
@@ -203,7 +203,7 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc, isFirstTime 
       size="xl"
       title={`${isFirstTime ? 'Pendaftaran' : 'Daftar Ulang'} · ${activePeriod?.nama || ''}`}
     >
-      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         {error && (
           <div
             role="alert"
@@ -292,7 +292,7 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc, isFirstTime 
           {renderUpload('transkrip', 'Transkrip Nilai', transkrip, setTranskrip, 'reapply-transkrip')}
         </div>
 
-        <div className="flex flex-col-reverse gap-2 border-t border-[var(--border-default)] pt-4 sm:flex-row sm:justify-end">
+        <div className="modal-footer">
           <button
             type="button"
             disabled={submitting}

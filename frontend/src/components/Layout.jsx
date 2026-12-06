@@ -115,7 +115,7 @@ function NotificationPanel({ notifications, onClose, className = '' }) {
                   {n.createdAt}
                 </span>
               </div>
-              <p className="mt-0.5 break-words text-[12px] text-[var(--ink-secondary)]">
+              <p className="mt-0.5 break-words text-xs text-[var(--ink-secondary)]">
                 {n.message}
               </p>
             </div>
@@ -161,7 +161,7 @@ export function PublicLayout({ children }) {
       </a>
 
       <header className="sticky top-0 z-30 border-b border-[var(--border-default)] bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-[1120px] items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-16 max-w-[1140px] items-center justify-between gap-3 px-4 sm:px-6">
           <Link to="/" className="focus-ring flex min-w-0 items-center gap-2.5 rounded-xl">
             <BrandMark />
             <div className="min-w-0 leading-tight">
@@ -177,7 +177,7 @@ export function PublicLayout({ children }) {
           <nav aria-label="Navigasi publik" className="hidden items-center gap-2 md:flex">
             <Link
               to="/"
-              className={`focus-ring inline-flex min-h-[38px] items-center rounded-xl px-3.5 text-[13px] font-semibold transition ${
+              className={`focus-ring inline-flex min-h-[40px] items-center rounded-xl px-3.5 text-[13px] font-semibold transition ${
                 isHome
                   ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
                   : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)]'
@@ -188,7 +188,7 @@ export function PublicLayout({ children }) {
             {!currentUser && (
               <Link
                 to="/daftar"
-                className={`focus-ring inline-flex min-h-[38px] items-center rounded-xl px-3.5 text-[13px] font-semibold transition ${
+                className={`focus-ring inline-flex min-h-[40px] items-center rounded-xl px-3.5 text-[13px] font-semibold transition ${
                   isDaftar
                     ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
                     : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)]'
@@ -197,7 +197,7 @@ export function PublicLayout({ children }) {
                 Pendaftaran
               </Link>
             )}
-            <Link to={dashboardPath || '/login'} className="btn-primary min-h-[38px]">
+            <Link to={dashboardPath || '/login'} className="btn-primary">
               {dashboardPath ? 'Dashboard' : 'Masuk'}
             </Link>
           </nav>
@@ -257,7 +257,7 @@ export function PublicLayout({ children }) {
       </main>
 
       <footer className="border-t border-[var(--border-default)] bg-white px-4 py-4">
-        <div className="mx-auto flex max-w-[1120px] flex-wrap items-center justify-center gap-2 text-center text-xs text-[var(--ink-secondary)]">
+        <div className="mx-auto flex max-w-[1140px] flex-wrap items-center justify-center gap-2 text-center text-xs text-[var(--ink-secondary)]">
           <LabLogo className="h-4 w-4 shrink-0" />
           <span>© {new Date().getFullYear()} RekrutAslab · Laboratory of System Development</span>
         </div>
@@ -367,7 +367,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
             </div>
           </Link>
 
-          <p className="mt-7 px-3 text-[10px] font-bold uppercase tracking-[0.1em] text-[var(--ink-muted)]">
+          <p className="mt-7 px-3 text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--ink-muted)]">
             Menu Utama
           </p>
 
@@ -393,36 +393,40 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
             })}
           </nav>
 
-          {canEditPersonalSchedule && (
-            <button
-              type="button"
-              onClick={() => setScheduleOpen(true)}
-              className="focus-ring mt-4 flex min-h-[38px] w-full items-center justify-between rounded-xl px-3 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)]"
-            >
-              <span className="inline-flex items-center gap-2.5">
-                <BookOpen className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
-                Jadwal Kuliah Saya
-              </span>
-              <span className="tabular rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-primary)]">
-                {mySchedules.length}
-              </span>
-            </button>
-          )}
+          {(canEditPersonalSchedule || canReadAudit) && (
+            <div className="mt-4 space-y-1 border-t border-[var(--border-default)] pt-3">
+              {canEditPersonalSchedule && (
+                <button
+                  type="button"
+                  onClick={() => setScheduleOpen(true)}
+                  className="focus-ring flex min-h-[40px] w-full items-center justify-between rounded-xl px-3 text-[13px] font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)]"
+                >
+                  <span className="inline-flex min-w-0 items-center gap-2.5">
+                    <BookOpen className="h-[17px] w-[17px] shrink-0 text-[var(--accent-primary)]" />
+                    <span className="truncate">Jadwal Kuliah Saya</span>
+                  </span>
+                  <span className="tabular shrink-0 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-primary)]">
+                    {mySchedules.length}
+                  </span>
+                </button>
+              )}
 
-          {canReadAudit && (
-            <button
-              type="button"
-              onClick={() => setAuditOpen(true)}
-              className="focus-ring mt-4 flex min-h-[38px] w-full items-center justify-between rounded-xl px-3 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)]"
-            >
-              <span className="inline-flex items-center gap-2.5">
-                <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
-                Audit Log
-              </span>
-              <span className="tabular rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-primary)]">
-                {auditLogs.length}
-              </span>
-            </button>
+              {canReadAudit && (
+                <button
+                  type="button"
+                  onClick={() => setAuditOpen(true)}
+                  className="focus-ring flex min-h-[40px] w-full items-center justify-between rounded-xl px-3 text-[13px] font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)]"
+                >
+                  <span className="inline-flex min-w-0 items-center gap-2.5">
+                    <ShieldCheck className="h-[17px] w-[17px] shrink-0 text-[var(--accent-primary)]" />
+                    <span className="truncate">Audit Log</span>
+                  </span>
+                  <span className="tabular shrink-0 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-primary)]">
+                    {auditLogs.length}
+                  </span>
+                </button>
+              )}
+            </div>
           )}
         </div>
 
@@ -623,7 +627,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
               <button
                 type="button"
                 onClick={() => refreshWorkspace()}
-                className="btn-action min-h-[34px] shrink-0"
+                className="btn-action shrink-0"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 Coba Lagi

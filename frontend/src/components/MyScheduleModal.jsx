@@ -169,7 +169,7 @@ export default function MyScheduleModal({ open, onClose }) {
               type="button"
               disabled={saving || rows.length >= 30}
               onClick={addRow}
-              className="btn-action min-h-[34px] text-xs disabled:opacity-50"
+              className="btn-action disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" />
               Tambah Matkul
@@ -196,7 +196,7 @@ export default function MyScheduleModal({ open, onClose }) {
                       onChange={(e) => updateRow(row.id, 'mataKuliah', e.target.value)}
                       placeholder={`Nama mata kuliah #${idx + 1}`}
                       aria-label={`Mata kuliah baris ${idx + 1}`}
-                      className="input-field bg-white text-xs"
+                      className="input-field bg-white"
                     />
                   </div>
                   <div className="sm:col-span-2">
@@ -205,7 +205,7 @@ export default function MyScheduleModal({ open, onClose }) {
                       value={row.hari}
                       onChange={(e) => updateRow(row.id, 'hari', e.target.value)}
                       aria-label={`Hari baris ${idx + 1}`}
-                      className="input-field bg-white text-xs"
+                      className="input-field bg-white"
                     >
                       {HARI_OPTIONS.map((h) => (
                         <option key={h} value={h}>
@@ -221,7 +221,7 @@ export default function MyScheduleModal({ open, onClose }) {
                       value={row.jamMulai}
                       onChange={(e) => updateRow(row.id, 'jamMulai', e.target.value)}
                       aria-label={`Jam mulai baris ${idx + 1}`}
-                      className="input-field tabular bg-white text-xs"
+                      className="input-field tabular bg-white"
                     />
                     <input
                       type="time"
@@ -229,7 +229,7 @@ export default function MyScheduleModal({ open, onClose }) {
                       value={row.jamSelesai}
                       onChange={(e) => updateRow(row.id, 'jamSelesai', e.target.value)}
                       aria-label={`Jam selesai baris ${idx + 1}`}
-                      className="input-field tabular bg-white text-xs"
+                      className="input-field tabular bg-white"
                     />
                   </div>
                   <div className="flex justify-end sm:col-span-1">
@@ -271,7 +271,7 @@ export default function MyScheduleModal({ open, onClose }) {
             htmlFor="my-sched-reason"
             className="mb-1.5 block text-xs font-semibold text-[var(--ink-primary)]"
           >
-            {conflicts.length > 0 ? 'Alasan Perubahan *' : 'Catatan (Opsional)'}
+            {conflicts.length > 0 ? 'Alasan Perubahan' : 'Catatan (Opsional)'}
           </label>
           <textarea
             id="my-sched-reason"
@@ -288,11 +288,11 @@ export default function MyScheduleModal({ open, onClose }) {
                 ? 'Tulis alasan perubahan (min. 5 karakter)'
                 : 'Mis. update KRS semester baru'
             }
-            className="input-field resize-none text-xs"
+            className="input-field resize-none"
           />
         </div>
 
-        <div className="flex flex-col-reverse gap-2 border-t border-[var(--border-default)] pt-3 sm:flex-row sm:justify-end">
+        <div className="modal-footer">
           <button
             type="button"
             disabled={saving}

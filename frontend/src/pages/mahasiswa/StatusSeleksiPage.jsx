@@ -96,14 +96,14 @@ export default function StatusSeleksiPage() {
           }
         >
           <div className="space-y-5">
-            <section className="card space-y-4 p-6">
+            <section className="card p-5 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-3">
                   <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--status-success-bg)] text-[var(--status-success-fg)]">
                     <CheckCircle2 className="h-5 w-5" />
                   </span>
                   <div>
-                    <h2 className="text-base font-bold text-[var(--ink-primary)]">
+                    <h2 className="text-sm font-bold text-[var(--ink-primary)]">
                       Asisten Lab Aktif
                     </h2>
                     <p className="mt-1 text-xs text-[var(--ink-secondary)]">
@@ -112,20 +112,6 @@ export default function StatusSeleksiPage() {
                   </div>
                 </div>
                 <StatusBadge status="Aslab Aktif" showDot />
-              </div>
-              <div className="flex flex-wrap gap-2 border-t border-[var(--border-default)] pt-4">
-                <Link to="/mahasiswa/jadwal" className="btn-primary">
-                  Buka Jadwal Mengajar
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => setSchedModalOpen(true)}
-                  className="btn-outline"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                  Ubah Jadwal Kuliah ({mySchedules.length})
-                </button>
               </div>
             </section>
 
@@ -330,7 +316,7 @@ export default function StatusSeleksiPage() {
 
         {/* Wawancara, Upgrading Massal & Hasil */}
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          <section className="card flex h-full flex-col justify-between p-5">
+          <section className="card flex h-full flex-col justify-between p-5 sm:p-6">
             <div>
               <div className="flex items-center justify-between gap-2">
                 <h3 className="flex items-center gap-2 text-sm font-bold text-[var(--ink-primary)]">
@@ -387,7 +373,7 @@ export default function StatusSeleksiPage() {
                     type="button"
                     disabled={Boolean(busyChoice) || app.wawancara.konfirmasi === 'Hadir'}
                     onClick={() => handleConfirm('Hadir')}
-                    className="btn-primary min-h-[36px] rounded-lg px-3 py-1.5 text-xs"
+                    className="btn-primary-sm"
                   >
                     {busyChoice === 'Hadir'
                       ? '…'
@@ -411,7 +397,7 @@ export default function StatusSeleksiPage() {
               )}
           </section>
 
-          <section className="card flex h-full flex-col justify-between p-5">
+          <section className="card flex h-full flex-col justify-between p-5 sm:p-6">
             <div>
               <div className="flex items-center justify-between gap-2">
                 <h3 className="flex items-center gap-2 text-sm font-bold text-[var(--ink-primary)]">
@@ -419,7 +405,7 @@ export default function StatusSeleksiPage() {
                   Upgrading &amp; Magang
                 </h3>
                 {hasMassUpgrading ? (
-                  <StatusBadge status={`${upgradingSchedules.length} sesi`} />
+                  <span className="chip-blue tabular">{upgradingSchedules.length} sesi</span>
                 ) : app.upgrading ? (
                   <StatusBadge
                     status={
@@ -443,7 +429,7 @@ export default function StatusSeleksiPage() {
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
                           <p className="font-bold text-[var(--ink-primary)]">{sesi.judul}</p>
                           {hits.length > 0 && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-warn-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--status-warn-fg)]">
+                            <span className="chip-warn">
                               <AlertTriangle className="h-3 w-3" />
                               Bentrok kuliah
                             </span>
@@ -459,14 +445,14 @@ export default function StatusSeleksiPage() {
                           </p>
                         )}
                         {hits.length > 0 && (
-                          <p className="mt-1 text-[10px] font-medium text-[var(--status-warn-fg)]">
+                          <p className="mt-1 text-[11px] font-medium text-[var(--status-warn-fg)]">
                             Kuliah: {hits.map((h) => h.mataKuliah).join(', ')}
                           </p>
                         )}
                       </div>
                     );
                   })}
-                  <p className="pt-1 text-[10px] text-[var(--ink-muted)]">
+                  <p className="pt-1 text-[11px] text-[var(--ink-muted)]">
                     Info bentrok bukan izin tidak hadir — konfirmasi ke Koordinator.
                   </p>
                 </div>
@@ -490,7 +476,7 @@ export default function StatusSeleksiPage() {
           </section>
 
           <section
-            className={`flex h-full flex-col justify-between rounded-2xl border p-5 md:col-span-2 lg:col-span-1 ${
+            className={`flex h-full flex-col justify-between rounded-2xl border p-5 sm:p-6 md:col-span-2 lg:col-span-1 ${
               isLulus
                 ? 'border-[var(--accent-border)] bg-[var(--accent-soft)]'
                 : isTidakLulus
@@ -502,7 +488,7 @@ export default function StatusSeleksiPage() {
               <p className="section-eyebrow">Hasil Akhir</p>
               {isLulus ? (
                 <>
-                  <h3 className="mt-2 text-base font-bold text-[var(--ink-primary)]">
+                  <h3 className="mt-2 text-sm font-bold text-[var(--ink-primary)]">
                     Lolos Seleksi
                   </h3>
                   <p className="mt-1 text-xs text-[var(--accent-ink)]">
@@ -511,7 +497,7 @@ export default function StatusSeleksiPage() {
                 </>
               ) : isTidakLulus ? (
                 <>
-                  <h3 className="mt-2 text-base font-bold text-[var(--status-danger-fg)]">
+                  <h3 className="mt-2 text-sm font-bold text-[var(--status-danger-fg)]">
                     Tidak Lolos
                   </h3>
                   <p className="mt-1 break-words text-xs text-[var(--status-danger-fg)]">
@@ -520,7 +506,7 @@ export default function StatusSeleksiPage() {
                 </>
               ) : (
                 <>
-                  <h3 className="mt-2 text-[15px] font-bold text-[var(--ink-primary)]">
+                  <h3 className="mt-2 text-sm font-bold text-[var(--ink-primary)]">
                     Menunggu Pengumuman
                   </h3>
                   <p className="mt-1 text-xs text-[var(--ink-secondary)]">
@@ -542,9 +528,9 @@ export default function StatusSeleksiPage() {
               <button
                 type="button"
                 onClick={() => setSchedModalOpen(true)}
-                className="btn-ghost-blue min-h-[30px] px-2.5 py-1 text-[11px]"
+                className="btn-ghost-blue"
               >
-                <Pencil className="h-3 w-3" />
+                <Pencil className="h-3.5 w-3.5" />
                 Ubah Jadwal
               </button>
             </div>
