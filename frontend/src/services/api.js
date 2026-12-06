@@ -6,7 +6,7 @@
  *   service-layer RBAC, ownership (IDOR), Mass Assignment, state-machine, and PDF magic-byte guards.
  */
 
-import { http, IS_REMOTE_API, setAuthToken } from './httpClient';
+import { http, IS_REMOTE_API, getAuthToken, setAuthToken } from './httpClient';
 import { savePdfBlob, getPdfRecord, deletePdfBlob } from './fileStorage';
 import {
   VALID_DAYS,
@@ -480,7 +480,10 @@ export const api = {
       fd.append('jadwal_kuliah', JSON.stringify(cleanSchedules));
       fd.append('cv', cvFileObj, verifiedCv.name);
       fd.append('transkrip', transkripFileObj, verifiedTr.name);
-      const res = await http.post('/public/register', fd, { skipAuthHandler: true });
+      const res = await http.post('/public/register', fd, {
+        skipAuthHandler: true,
+        timeout: 60000,
+      });
       return res?.data ?? res;
     }
 
@@ -610,6 +613,7 @@ export const api = {
   /* ---------------- AUTH ---------------- */
   async getSession() {
     if (IS_REMOTE_API) {
+      if (!getAuthToken()) return null;
       try {
         const res = await http.get('/auth/me', { skipAuthHandler: true });
         const user = res?.data ?? res;
@@ -1477,7 +1481,7 @@ export const api = {
       fd.append('jadwal_kuliah', JSON.stringify(cleanSchedules));
       fd.append('cv', cvFileObj, verifiedCv.name);
       fd.append('transkrip', transkripFileObj, verifiedTr.name);
-      const res = await http.post('/applications', fd);
+      const res = await http.post('/applications', fd, { timeout: 60000 });
       return res?.data ?? res;
     }
 

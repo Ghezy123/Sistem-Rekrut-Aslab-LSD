@@ -1,10 +1,10 @@
 # Kontrak REST API — RekrutAslab (Frontend ↔ Backend)
 
 Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js` dan `src/services/httpClient.js`:
-- **Mode Backend (Produksi/Integrasi):** Buat file `.env` dari `.env.example` lalu isi `VITE_API_BASE_URL=http://localhost:8000/api` (sesuaikan host backend).
-- **Mode Mandiri (Frontend-only sebelum backend siap):** Kosongkan `VITE_API_BASE_URL`. Seluruh CRUD disimpan persisten di `localStorage` dan file PDF asli (CV & Transkrip) disimpan di **IndexedDB**.
+- **Mode Backend Supabase (Aktif di `.env`):** Di-deploy turnkey pada **Supabase Edge Function (`api`)** + **PostgreSQL 17 (3NF)** + **Private Storage (`berkas-pdf`)** — lihat [backend/README.md](backend/README.md). Contoh nilai: `VITE_API_BASE_URL=https://injyvbdekhprgfrtovan.supabase.co/functions/v1/api`.
+- **Mode Mandiri (Frontend-only offline fallback):** Kosongkan `VITE_API_BASE_URL`. Seluruh CRUD disimpan persisten di `localStorage` dan file PDF asli (CV & Transkrip) disimpan di **IndexedDB**.
 
-> **Akun dummy sementara mode mandiri (tanpa backend) — semua password `aslab123`:**
+> **Akun bootstrap awal (mode Supabase & mode mandiri) — semua password `aslab123` (segera ubah sebelum produksi):**
 > - Admin: `admin` / `admin@lsd.ac.id`
 > - Koordinator Lab: `koordinator` (atau `koordinator lab`) / `koordinator@lsd.ac.id`
 > - Kepala Lab: `kepala` (atau `kepala lab`) / `kepalalab@lsd.ac.id`
