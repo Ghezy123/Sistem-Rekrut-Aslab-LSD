@@ -425,10 +425,7 @@ export default function VerifikasiBerkasPage() {
         {isPeriodLocked && (
           <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-success-fg)]">
             <Lock className="h-4 w-4 shrink-0" />
-            <span>
-              Verifikasi berkas &amp; penjadwalan seleksi terkunci karena jadwal periode ini sudah
-              disahkan Kepala Lab.
-            </span>
+            <span>Terkunci — jadwal periode ini sudah disahkan.</span>
           </div>
         )}
 
@@ -438,14 +435,14 @@ export default function VerifikasiBerkasPage() {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-bold text-[var(--ink-primary)]">
-                  Jadwal Upgrading &amp; Magang (Semua Pendaftar)
+                  Jadwal Upgrading &amp; Magang
                 </h2>
                 <span className="tabular rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent-primary)]">
                   {upgradingSchedules.length} sesi
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                Berlaku serentak untuk seluruh pendaftar terverifikasi ({verifiedCount} orang). Mendukung akhir pekan (Sabtu/Minggu) maupun hari kerja dengan pengecekan bentrok otomatis.
+                Untuk semua pendaftar terverifikasi ({verifiedCount} orang).
               </p>
             </div>
             <button
@@ -461,7 +458,7 @@ export default function VerifikasiBerkasPage() {
 
           {upgradingSchedules.length === 0 ? (
             <p className="mt-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 py-4 text-center text-xs text-[var(--ink-secondary)]">
-              Belum ada jadwal upgrading diterbitkan untuk periode ini.
+              Belum ada sesi upgrading.
             </p>
           ) : (
             <div className="mt-4 grid gap-3 md:grid-cols-2">
@@ -491,7 +488,7 @@ export default function VerifikasiBerkasPage() {
                     )}
                     {sesi.overrideReason && (
                       <p className="text-[10px] font-medium text-[var(--status-warn-fg)]">
-                        Catatan override: {sesi.overrideReason}
+                        Override: {sesi.overrideReason}
                       </p>
                     )}
                   </div>
@@ -503,7 +500,7 @@ export default function VerifikasiBerkasPage() {
                       className="btn-ghost-blue min-h-[30px] px-2.5 py-1 text-[11px]"
                     >
                       <Pencil className="h-3 w-3" />
-                      Edit / Cek Bentrok
+                      Edit
                     </button>
                     <button
                       type="button"
@@ -519,9 +516,11 @@ export default function VerifikasiBerkasPage() {
               ))}
             </div>
           )}
-          <p className="mt-2.5 text-[11px] text-[var(--ink-muted)]">
-            Penanda bentrok jadwal kuliah bersifat informasi (bukan izin otomatis tidak hadir upgrading).
-          </p>
+          {upgradingSchedules.length > 0 && (
+            <p className="mt-2.5 text-[11px] text-[var(--ink-muted)]">
+              Info bentrok bukan izin otomatis tidak hadir.
+            </p>
+          )}
         </section>
 
         {/* Search & Filter */}
@@ -560,8 +559,8 @@ export default function VerifikasiBerkasPage() {
             title={applicants.length === 0 ? 'Belum ada pendaftar' : 'Pendaftar tidak ditemukan'}
             description={
               applicants.length === 0
-                ? 'Data pendaftar dan berkas PDF asli akan tampil otomatis di sini.'
-                : 'Coba ubah filter atau kata kunci pencarian.'
+                ? 'Belum ada pendaftar di periode ini.'
+                : 'Ubah filter atau kata kunci pencarian.'
             }
           />
         ) : (
@@ -950,7 +949,7 @@ export default function VerifikasiBerkasPage() {
 
           <div>
             <label htmlFor="iv-tgl" className="mb-1.5 block text-xs font-semibold">
-              Tanggal (Senin–Minggu) *
+              Tanggal *
             </label>
             <input
               id="iv-tgl"
@@ -1038,11 +1037,10 @@ export default function VerifikasiBerkasPage() {
                 <Users className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
                 Pewawancara * ({ivForm.pewawancaraIds.length} dipilih)
               </span>
-              <span className="text-[10px] text-[var(--ink-muted)]">Koordinator &amp; Asisten Lab aktif</span>
             </div>
             {eligibleInterviewersForModal.length === 0 ? (
               <p className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-3 text-xs text-[var(--ink-secondary)]">
-                Belum ada akun Koordinator / Asisten Lab aktif yang tersedia.
+                Belum ada pewawancara aktif.
               </p>
             ) : (
               <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-2.5">
@@ -1090,7 +1088,7 @@ export default function VerifikasiBerkasPage() {
               </ul>
               <div className="pt-1">
                 <label htmlFor="iv-ovr" className="mb-1 block text-[11px] font-bold">
-                  Alasan Tetap Menyimpan (Wajib, min. 5 karakter) *
+                  Alasan Override *
                 </label>
                 <textarea
                   id="iv-ovr"
@@ -1102,7 +1100,7 @@ export default function VerifikasiBerkasPage() {
                     setIvForm({ ...ivForm, overrideReason: e.target.value });
                     if (ivErr) setIvErr('');
                   }}
-                  placeholder="Contoh: Kelas kuliah ditunda / peserta & pewawancara sudah sepakat…"
+                  placeholder="Mis. kelas ditunda / sudah sepakat (min. 5 karakter)"
                   className="input-field resize-none bg-white text-xs text-[var(--ink-primary)]"
                 />
               </div>
@@ -1133,7 +1131,7 @@ export default function VerifikasiBerkasPage() {
       <Modal
         open={Boolean(upgModal)}
         onClose={savingUpg ? () => {} : () => setUpgModal(null)}
-        title={upgModal?.mode === 'edit' ? 'Edit Sesi Upgrading' : 'Tambah Sesi Upgrading Massal'}
+        title={upgModal?.mode === 'edit' ? 'Edit Sesi Upgrading' : 'Tambah Sesi Upgrading'}
       >
         <form onSubmit={handleSaveUpgrading} className="space-y-4" noValidate>
           {upgErr && (
@@ -1168,7 +1166,7 @@ export default function VerifikasiBerkasPage() {
 
           <div>
             <label htmlFor="upg-tgl" className="mb-1.5 block text-xs font-semibold">
-              Tanggal (Akhir pekan &amp; hari kerja didukung) *
+              Tanggal *
             </label>
             <input
               id="upg-tgl"
@@ -1267,19 +1265,19 @@ export default function VerifikasiBerkasPage() {
             {upgPreviewLoading ? (
               <p className="inline-flex items-center gap-2 text-[var(--ink-secondary)]">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
-                Mengecek bentrok dengan jadwal pendaftar &amp; ruangan…
+                Mengecek bentrok…
               </p>
             ) : upgPreview ? (
               upgPreview.conflicts.length === 0 ? (
                 <p className="inline-flex items-center gap-1.5 font-semibold text-[var(--status-success-fg)]">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  Aman! Tidak ada bentrok ({upgPreview.totalVerifiedApplicants} pendaftar terverifikasi).
+                  Tidak ada bentrok ({upgPreview.totalVerifiedApplicants} peserta).
                 </p>
               ) : (
                 <div className="space-y-2 text-[var(--status-warn-fg)]">
                   <p className="flex items-center gap-1.5 font-bold">
                     <AlertTriangle className="h-4 w-4 shrink-0" />
-                    Terdeteksi {upgPreview.conflicts.length} potensi bentrok
+                    {upgPreview.conflicts.length} bentrok terdeteksi
                     {upgPreview.modifiedAfterPublishedCount > 0
                       ? ` (${upgPreview.modifiedAfterPublishedCount} diubah setelah terbit)`
                       : ''}
@@ -1298,7 +1296,7 @@ export default function VerifikasiBerkasPage() {
                   </ul>
                   <div className="pt-1">
                     <label htmlFor="upg-ovr" className="mb-1 block text-[11px] font-bold">
-                      Alasan Tetap Menerbitkan (Wajib, min. 5 karakter) *
+                      Alasan Override *
                     </label>
                     <textarea
                       id="upg-ovr"
@@ -1310,7 +1308,7 @@ export default function VerifikasiBerkasPage() {
                         setUpgForm({ ...upgForm, overrideReason: e.target.value });
                         if (upgErr) setUpgErr('');
                       }}
-                      placeholder="Contoh: Mayoritas pendaftar kosong di jam ini; yang bentrok bisa menyusul…"
+                      placeholder="Mis. mayoritas peserta kosong (min. 5 karakter)"
                       className="input-field resize-none bg-white text-xs text-[var(--ink-primary)]"
                     />
                   </div>
@@ -1318,7 +1316,7 @@ export default function VerifikasiBerkasPage() {
               )
             ) : (
               <p className="text-[11px] text-[var(--ink-muted)]">
-                Lengkapi tanggal dan jam untuk mengecek bentrok otomatis.
+                Isi tanggal &amp; jam untuk cek bentrok.
               </p>
             )}
           </div>
@@ -1383,11 +1381,11 @@ export default function VerifikasiBerkasPage() {
             <div className="grid gap-4 md:grid-cols-2">
               <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3.5">
                 <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-                  Jadwal Saat Mendaftar (Awal)
+                  Jadwal Awal
                 </p>
                 <ul className="mt-2.5 space-y-1.5">
                   {(compareModal.jadwalAwal || []).length === 0 ? (
-                    <li className="text-[var(--ink-muted)]">Tidak ada data snapshot awal.</li>
+                    <li className="text-[var(--ink-muted)]">Belum ada data.</li>
                   ) : (
                     compareModal.jadwalAwal.map((j, i) => (
                       <li
@@ -1407,7 +1405,7 @@ export default function VerifikasiBerkasPage() {
               </div>
               <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3.5">
                 <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-                  Jadwal Kuliah Aktif Saat Ini
+                  Jadwal Aktif
                 </p>
                 <ul className="mt-2.5 space-y-1.5">
                   {(compareModal.jadwalKuliah || []).length === 0 ? (
@@ -1473,8 +1471,7 @@ export default function VerifikasiBerkasPage() {
             >
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>
-                Peserta berstatus Lulus. Menolak berkas akan membatalkan kelulusan dan menghapus
-                seluruh pilihan jadwal mengajarnya di periode ini.
+                Peserta ini berstatus Lulus. Menolak berkas akan membatalkan kelulusan dan menghapus jadwal mengajarnya.
               </span>
             </div>
           )}

@@ -326,7 +326,7 @@ export default function DashboardMasterPage() {
     <DashboardLayout
       role="koordinator"
       title="Dashboard"
-      subtitle="Data master periode & kelas praktikum."
+      subtitle={selectedPeriod?.nama ? `Periode ${selectedPeriod.nama}` : undefined}
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -361,9 +361,7 @@ export default function DashboardMasterPage() {
         {isLocked && (
           <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-success-fg)]">
             <Lock className="h-4 w-4 shrink-0" />
-            <span>
-              Jadwal praktikum {selectedPeriod?.nama || ''} telah disahkan Kepala Lab dan terkunci.
-            </span>
+            <span>Jadwal {selectedPeriod?.nama || ''} sudah disahkan dan terkunci.</span>
           </div>
         )}
 
@@ -497,7 +495,7 @@ export default function DashboardMasterPage() {
             title={classes.length === 0 ? 'Belum ada kelas praktikum' : 'Kelas tidak ditemukan'}
             description={
               classes.length === 0
-                ? 'Tambahkan jadwal praktikum agar asisten lulus dapat memilih kelas.'
+                ? 'Tambahkan kelas praktikum untuk periode ini.'
                 : 'Coba ubah kata kunci pencarian.'
             }
             action={

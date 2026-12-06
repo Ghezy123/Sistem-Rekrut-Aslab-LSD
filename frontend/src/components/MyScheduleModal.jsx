@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Plus, Trash2, AlertCircle, AlertTriangle, Info } from 'lucide-react';
+import { Plus, Trash2, AlertCircle, AlertTriangle } from 'lucide-react';
 import { Modal } from './UI';
 import { HARI_OPTIONS, isTimeOverlap, timeToMinutes, useApp } from '../context/AppContext';
 import { generateId } from '../utils/security';
@@ -143,20 +143,6 @@ export default function MyScheduleModal({ open, onClose }) {
   return (
     <Modal open={open} onClose={saving ? () => {} : onClose} title="Jadwal Kuliah Saya" size="xl">
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-        <div className="flex items-start gap-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs text-[var(--ink-secondary)]">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
-          <div className="space-y-0.5">
-            <p className="leading-relaxed">
-              Jadwal ini dipakai untuk mengecek bentrok praktikum, wawancara, dan upgrading. Anda bisa memperbaruinya kapan saja (mis. salah input atau ganti semester). Arsip periode yang sudah disahkan tetap utuh.
-            </p>
-            {lastUpdatedLabel && (
-              <p className="text-[11px] font-medium text-[var(--ink-muted)]">
-                Terakhir diperbarui: {lastUpdatedLabel}
-              </p>
-            )}
-          </div>
-        </div>
-
         {error && (
           <div
             role="alert"
@@ -169,9 +155,16 @@ export default function MyScheduleModal({ open, onClose }) {
 
         <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-bold text-[var(--ink-primary)]">
-              Daftar Mata Kuliah Aktif ({rows.length}/30)
-            </p>
+            <div>
+              <p className="text-xs font-bold text-[var(--ink-primary)]">
+                Mata Kuliah ({rows.length}/30)
+              </p>
+              {lastUpdatedLabel && (
+                <p className="text-[11px] text-[var(--ink-muted)]">
+                  Diperbarui {lastUpdatedLabel}
+                </p>
+              )}
+            </div>
             <button
               type="button"
               disabled={saving || rows.length >= 30}
@@ -185,7 +178,7 @@ export default function MyScheduleModal({ open, onClose }) {
 
           {rows.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 py-6 text-center text-xs text-[var(--ink-secondary)]">
-              Belum ada jadwal kuliah tercatat. Klik <strong>Tambah Matkul</strong> jika ingin memasukkan jadwal kuliah semester ini.
+              Belum ada jadwal kuliah.
             </div>
           ) : (
             <div className="space-y-2">
@@ -260,7 +253,7 @@ export default function MyScheduleModal({ open, onClose }) {
           <div className="space-y-2.5 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] p-3.5 text-xs text-[var(--status-warn-fg)]">
             <div className="flex items-center gap-2 font-bold">
               <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>Terdeteksi {conflicts.length} Bentrok dengan Agenda Lab Aktif</span>
+              <span>Bentrok dengan {conflicts.length} agenda lab</span>
             </div>
             <ul className="list-disc space-y-1 pl-5 text-[11px] leading-relaxed">
               {conflicts.map((c, i) => (
@@ -268,7 +261,7 @@ export default function MyScheduleModal({ open, onClose }) {
               ))}
             </ul>
             <p className="text-[11px] font-medium">
-              Perubahan tetap dapat disimpan dengan menyertakan alasan. Koordinator Lab akan menerima notifikasi otomatis dan perubahan tercatat di Audit Log.
+              Isi alasan di bawah untuk tetap menyimpan (dilaporkan ke Koordinator).
             </p>
           </div>
         )}
@@ -278,7 +271,7 @@ export default function MyScheduleModal({ open, onClose }) {
             htmlFor="my-sched-reason"
             className="mb-1.5 block text-xs font-semibold text-[var(--ink-primary)]"
           >
-            {conflicts.length > 0 ? 'Alasan Perubahan (Wajib)' : 'Catatan Perubahan (Opsional)'}
+            {conflicts.length > 0 ? 'Alasan Perubahan *' : 'Catatan (Opsional)'}
           </label>
           <textarea
             id="my-sched-reason"
@@ -292,8 +285,8 @@ export default function MyScheduleModal({ open, onClose }) {
             }}
             placeholder={
               conflicts.length > 0
-                ? 'Contoh: KRS baru semester ini atau jadwal kelas resmi dipindahkan dosen… (min. 5 karakter)'
-                : 'Contoh: Update KRS semester baru / perbaikan salah input jam…'
+                ? 'Tulis alasan perubahan (min. 5 karakter)'
+                : 'Mis. update KRS semester baru'
             }
             className="input-field resize-none text-xs"
           />
@@ -312,7 +305,7 @@ export default function MyScheduleModal({ open, onClose }) {
             {saving
               ? 'Menyimpan…'
               : conflicts.length > 0
-              ? 'Tetap Simpan & Laporkan'
+              ? 'Tetap Simpan'
               : 'Simpan Jadwal'}
           </button>
         </div>

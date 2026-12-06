@@ -104,10 +104,10 @@ export default function StatusSeleksiPage() {
                   </span>
                   <div>
                     <h2 className="text-base font-bold text-[var(--ink-primary)]">
-                      Status: Asisten Lab Aktif
+                      Asisten Lab Aktif
                     </h2>
-                    <p className="mt-1 text-xs leading-relaxed text-[var(--ink-secondary)]">
-                      Anda tidak perlu mendaftar atau wawancara ulang pada periode baru. Perbarui jadwal kuliah semester ini lalu langsung pilih kelas praktikum yang tersedia.
+                    <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+                      Lanjut otomatis tanpa daftar ulang. Perbarui jadwal kuliah jika berubah.
                     </p>
                   </div>
                 </div>
@@ -145,7 +145,7 @@ export default function StatusSeleksiPage() {
               </div>
               {mySchedules.length === 0 ? (
                 <p className="mt-3 text-xs text-[var(--ink-secondary)]">
-                  Belum ada jadwal kuliah diinput. Masukkan jadwal kuliah agar sistem otomatis mendeteksi bentrok praktikum &amp; tugas wawancara.
+                  Belum ada jadwal kuliah.
                 </p>
               ) : (
                 <ul className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
@@ -187,12 +187,10 @@ export default function StatusSeleksiPage() {
             title="Belum ada pendaftaran di periode ini"
             description={
               canApply
-                ? isFirstTime
-                  ? `Periode ${activePeriod.nama} sedang dibuka. Kirim jadwal kuliah dan berkas PDF langsung dari akun ini.`
-                  : 'Periode baru sedang dibuka. Anda dapat mendaftar ulang dengan akun ini.'
+                ? `Pendaftaran ${activePeriod.nama} sedang dibuka.`
                 : activePeriod
-                ? `Pendaftaran periode ${activePeriod.nama} sedang ditutup.`
-                : 'Saat ini belum ada periode rekrutmen yang dibuka.'
+                ? `Pendaftaran ${activePeriod.nama} sedang ditutup.`
+                : 'Belum ada periode dibuka.'
             }
             action={
               canApply ? (
@@ -468,8 +466,8 @@ export default function StatusSeleksiPage() {
                       </div>
                     );
                   })}
-                  <p className="pt-1 text-[10px] leading-relaxed text-[var(--ink-muted)]">
-                    Catatan: Penanda bentrok bersifat informasi dan bukan izin otomatis untuk tidak hadir. Tetap konfirmasi ke Koordinator Lab.
+                  <p className="pt-1 text-[10px] text-[var(--ink-muted)]">
+                    Info bentrok bukan izin tidak hadir — konfirmasi ke Koordinator.
                   </p>
                 </div>
               ) : app.upgrading ? (

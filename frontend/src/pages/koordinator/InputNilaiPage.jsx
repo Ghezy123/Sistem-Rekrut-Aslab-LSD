@@ -261,7 +261,7 @@ export default function InputNilaiPage() {
     <DashboardLayout
       role="koordinator"
       title="Rekap Nilai"
-      subtitle={`${selectedPeriod?.nama ? `${selectedPeriod.nama} · ` : ''}Rata-rata Wawancara, Latihan & Tugas Besar (0–100).`}
+      subtitle={selectedPeriod?.nama ? `Periode ${selectedPeriod.nama}` : undefined}
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge status={hasilDiumumkan ? 'Diumumkan' : 'Draf'} showDot />
@@ -310,7 +310,7 @@ export default function InputNilaiPage() {
         {isLocked && (
           <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-success-fg)]">
             <Lock className="h-4 w-4 shrink-0" />
-            <span>Penilaian terkunci karena jadwal penempatan sudah disahkan Kepala Lab.</span>
+            <span>Penilaian terkunci — jadwal sudah disahkan.</span>
           </div>
         )}
 
@@ -357,7 +357,7 @@ export default function InputNilaiPage() {
             title={applicants.length === 0 ? 'Belum ada data penilaian' : 'Data tidak ditemukan'}
             description={
               applicants.length === 0
-                ? 'Peserta yang lolos verifikasi berkas dapat dinilai di sini.'
+                ? 'Belum ada peserta untuk dinilai.'
                 : 'Coba ubah filter atau kata kunci pencarian.'
             }
           />
@@ -569,8 +569,8 @@ export default function InputNilaiPage() {
         title="Umumkan Hasil Seleksi"
         message={
           incompleteCount > 0
-            ? `Publikasikan hasil untuk ${pendingAnnounceCount} peserta baru/diperbarui (total ${readyList.length} siap)? (${incompleteCount} peserta belum memiliki 3 komponen nilai lengkap.)`
-            : `Publikasikan hasil seleksi untuk ${pendingAnnounceCount} peserta baru/diperbarui (total ${readyList.length} siap)?`
+            ? `Umumkan hasil untuk ${pendingAnnounceCount} peserta? (${incompleteCount} nilai belum lengkap.)`
+            : `Umumkan hasil untuk ${pendingAnnounceCount} peserta?`
         }
         confirmLabel="Umumkan"
         tone="primary"
@@ -589,7 +589,7 @@ export default function InputNilaiPage() {
           setDemoteTarget(null);
         }}
         title="Ubah Status Peserta Lulus"
-        message={`"${demoteTarget?.app?.nama || ''}" sudah diumumkan Lulus. Mengubah status ke "${demoteTarget?.nextStatus || 'Belum ditetapkan'}" akan mereset status pengumuman peserta ini dan menghapus seluruh jadwal mengajar yang telah dipilihnya pada periode ini.`}
+        message={`Ubah status "${demoteTarget?.app?.nama || ''}" ke "${demoteTarget?.nextStatus || 'Belum ditetapkan'}"? Pengumuman dan jadwal mengajarnya akan direset.`}
         confirmLabel="Ya, Ubah Status"
       />
     </DashboardLayout>

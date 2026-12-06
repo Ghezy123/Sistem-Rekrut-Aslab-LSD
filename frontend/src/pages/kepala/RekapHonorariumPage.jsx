@@ -199,7 +199,7 @@ export default function RekapHonorariumPage() {
                 Jadwal belum disahkan
               </p>
               <p className="mt-0.5 text-xs text-[var(--status-warn-fg)]">
-                Sahkan daftar asisten terlebih dahulu untuk menghitung honorarium.
+                Sahkan jadwal terlebih dahulu.
               </p>
             </div>
           </div>
@@ -294,8 +294,7 @@ export default function RekapHonorariumPage() {
             </div>
             {isDirty && (
               <p className="text-[11px] font-medium text-[var(--status-warn-fg)]">
-                Perubahan tarif/pertemuan belum disimpan — klik &ldquo;Simpan &amp; Hitung&rdquo;
-                sebelum mengekspor CSV atau mencetak PDF.
+                Belum disimpan — klik &ldquo;Simpan &amp; Hitung&rdquo; dulu.
               </p>
             )}
           </form>

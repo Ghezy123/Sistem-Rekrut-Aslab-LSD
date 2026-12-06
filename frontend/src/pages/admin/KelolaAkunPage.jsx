@@ -399,7 +399,7 @@ export default function KelolaAkunPage() {
           (filteredActive.length === 0 ? (
             <EmptyState
               title="Tidak ada akun ditemukan"
-              description="Coba ubah kata kunci pencarian atau tambahkan akun baru."
+              description="Ubah kata kunci atau tambah akun baru."
             />
           ) : (
             <>
@@ -583,8 +583,8 @@ export default function KelolaAkunPage() {
               }
               description={
                 pendingUsers.length === 0
-                  ? 'Pendaftar baru dari formulir publik akan muncul di sini untuk diverifikasi Admin.'
-                  : 'Coba ubah atau kosongkan kata kunci pencarian.'
+                  ? 'Belum ada pendaftar baru.'
+                  : 'Coba ubah kata kunci pencarian.'
               }
             />
           ) : (
@@ -711,8 +711,8 @@ export default function KelolaAkunPage() {
               }
               description={
                 inactiveUsers.length === 0
-                  ? 'Akun asisten/staf yang tidak melanjutkan di periode berikutnya dapat dinonaktifkan tanpa menghapus arsip honorarium.'
-                  : 'Coba ubah atau kosongkan kata kunci pencarian.'
+                  ? 'Belum ada akun yang dinonaktifkan.'
+                  : 'Coba ubah kata kunci pencarian.'
               }
             />
           ) : (
@@ -857,7 +857,7 @@ export default function KelolaAkunPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="add-nim" className="mb-1.5 block text-xs font-semibold">
-                {addIsMhs ? 'NIM (10 Digit)' : 'NIM / NIP'}
+                {addIsMhs ? 'NIM' : 'NIM / NIP'}
               </label>
               <input
                 id="add-nim"
@@ -871,7 +871,7 @@ export default function KelolaAkunPage() {
                   setForm({ ...form, nimNip: e.target.value });
                   if (addError) setAddError('');
                 }}
-                placeholder={addIsMhs ? 'Contoh: 2311521042' : 'NIM atau NIP'}
+                placeholder={addIsMhs ? '2311521042' : 'NIM atau NIP'}
                 className={`input-field tabular ${addNimErr ? 'border-[var(--status-danger-border)]' : ''}`}
               />
               {addNimErr && (
@@ -903,8 +903,8 @@ export default function KelolaAkunPage() {
           </div>
 
           {addIsMhs && (
-            <p className="rounded-xl bg-[var(--bg-canvas)] px-3 py-2 text-[11px] text-[var(--ink-secondary)]">
-              Akun mahasiswa yang dibuat langsung oleh Admin otomatis aktif sebagai asisten lab (bisa langsung memilih jadwal mengajar &amp; menjadi pewawancara tanpa seleksi ulang).
+            <p className="text-[11px] text-[var(--ink-muted)]">
+              Langsung aktif sebagai asisten tanpa seleksi OR.
             </p>
           )}
 
@@ -935,7 +935,7 @@ export default function KelolaAkunPage() {
 
           <div>
             <label htmlFor="add-email" className="mb-1.5 block text-xs font-semibold">
-              {addIsMhs ? 'Email Mahasiswa UNAND' : 'Email'}
+              {addIsMhs ? 'Email UNAND' : 'Email'}
             </label>
             <input
               id="add-email"
@@ -1192,7 +1192,7 @@ export default function KelolaAkunPage() {
           setDeactivateTarget(null);
         }}
         title="Nonaktifkan Akun"
-        message={`Nonaktifkan akun "${deactivateTarget?.nama || ''}" (${deactivateTarget?.nimNip || ''})? Akun tidak bisa login, sesi aktif langsung dicabut, dan pilihan kelas pada periode yang belum disahkan dilepas. Seluruh arsip honorarium periode yang sudah disahkan tetap tersimpan aman dan akun bisa diaktifkan kembali kapan saja.`}
+        message={`Nonaktifkan "${deactivateTarget?.nama || ''}"? Akun tidak bisa login dan jadwal yang belum disahkan dilepas. Arsip tetap aman.`}
         confirmLabel="Nonaktifkan"
       />
 
@@ -1206,7 +1206,7 @@ export default function KelolaAkunPage() {
           setDeleteTarget(null);
         }}
         title="Hapus Akun"
-        message={`Hapus akun "${deleteTarget?.nama || ''}" (${deleteTarget?.nimNip || ''})? Data pendaftaran & berkas terkait yang belum disahkan juga akan dibersihkan.`}
+        message={`Hapus "${deleteTarget?.nama || ''}" (${deleteTarget?.nimNip || ''})? Data yang belum disahkan ikut terhapus.`}
       />
 
       {/* Konfirmasi Tolak Pendaftar Pending */}
@@ -1219,7 +1219,7 @@ export default function KelolaAkunPage() {
           setRejectTarget(null);
         }}
         title="Tolak & Hapus Pendaftar"
-        message={`Tolak pendaftaran "${rejectTarget?.nama || ''}" (${rejectTarget?.nimNip || ''})? Akun Pending, lamaran, dan file PDF akan dihapus agar NIM dapat didaftarkan ulang bila diperlukan.`}
+        message={`Tolak dan hapus pendaftaran "${rejectTarget?.nama || ''}" (${rejectTarget?.nimNip || ''})?`}
         confirmLabel="Tolak & Hapus"
       />
     </DashboardLayout>

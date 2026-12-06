@@ -85,7 +85,7 @@ export default function PengesahanJadwalPage() {
     <DashboardLayout
       role="kepala"
       title="Pengesahan Jadwal"
-      subtitle={`${selectedPeriod?.nama ? `${selectedPeriod.nama} · ` : ''}Syarat sah: setiap kelas memenuhi kuota minimal asisten (≥ 6 orang).`}
+      subtitle={`${selectedPeriod?.nama ? `Periode ${selectedPeriod.nama} · ` : ''}Min. 6 asisten/kelas`}
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -150,10 +150,8 @@ export default function PengesahanJadwalPage() {
           <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-success-fg)]">
             <Lock className="h-4 w-4 shrink-0" />
             <span className="min-w-0 break-words">
-              Daftar asisten resmi disahkan
-              {pengesahan.disahkanOleh ? ` oleh ${pengesahan.disahkanOleh}` : ''}
-              {pengesahan.tanggal ? ` pada ${pengesahan.tanggal}` : ''}. Jadwal &amp; nilai periode
-              ini terkunci.
+              Disahkan{pengesahan.disahkanOleh ? ` oleh ${pengesahan.disahkanOleh}` : ''}
+              {pengesahan.tanggal ? ` (${pengesahan.tanggal})` : ''}. Data periode terkunci.
             </span>
           </div>
         )}
@@ -171,7 +169,7 @@ export default function PengesahanJadwalPage() {
         {classes.length === 0 ? (
           <EmptyState
             title="Daftar penempatan belum tersedia"
-            description="Menunggu Koordinator Lab membuat kelas dan asisten memilih jadwal."
+            description="Belum ada kelas yang diajukan."
           />
         ) : (
           <>
@@ -369,7 +367,7 @@ export default function PengesahanJadwalPage() {
         onClose={() => setConfirmApproveOpen(false)}
         onConfirm={handleApprove}
         title="Sahkan Daftar Asisten"
-        message={`Sahkan daftar asisten untuk periode "${selectedPeriod?.nama || 'aktif'}"? Setelah disahkan, jadwal mengajar, verifikasi, dan nilai terkunci permanen, periode yang masih dibuka akan otomatis ditutup, dan rekap honorarium dibuka.`}
+        message={`Sahkan daftar asisten ${selectedPeriod?.nama || 'periode ini'}? Jadwal & nilai akan terkunci dan periode otomatis ditutup.`}
         confirmLabel="Ya, Sahkan"
         tone="primary"
       />

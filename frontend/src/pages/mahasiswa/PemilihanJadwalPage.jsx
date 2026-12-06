@@ -187,10 +187,10 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
 
   if (!canPickSchedule) {
     return (
-      <DashboardLayout role={role} title="Jadwal Mengajar" subtitle="Pemilihan kelas praktikum.">
+      <DashboardLayout role={role} title="Jadwal Mengajar">
         <EmptyState
           title="Belum berhak memilih jadwal"
-          description="Menu ini terbuka setelah Anda dinyatakan Lulus seleksi asisten lab atau diaktifkan sebagai asisten lab."
+          description="Terbuka setelah lulus seleksi atau diaktifkan sebagai asisten."
         />
       </DashboardLayout>
     );
@@ -200,7 +200,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
     <DashboardLayout
       role={role}
       title="Jadwal Mengajar"
-      subtitle={`${periodView?.nama ? `${periodView.nama} · ` : ''}Bentrok sesama praktikum diblokir; bentrok kuliah bisa diambil dengan alasan.`}
+      subtitle={periodView?.nama ? `Periode ${periodView.nama}` : undefined}
       headerRight={<StatusBadge status={pengesahan.status} showDot />}
     >
       <div className="space-y-5">
@@ -208,8 +208,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
           <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-success-fg)]">
             <Lock className="h-4 w-4 shrink-0" />
             <span>
-              Jadwal praktikum periode ini resmi disahkan
-              {pengesahan.tanggal ? ` pada ${pengesahan.tanggal}` : ''} dan tidak dapat diubah.
+              Jadwal disahkan{pengesahan.tanggal ? ` (${pengesahan.tanggal})` : ''} dan terkunci.
             </span>
           </div>
         )}
@@ -428,7 +427,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                             : isHardBlock
                             ? 'Bentrok Mengajar'
                             : overridable
-                            ? 'Tetap Ambil (Isi Alasan)'
+                            ? 'Ambil (Alasan)'
                             : 'Pilih Jadwal'}
                         </button>
                       </div>
@@ -519,7 +518,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
       <Modal
         open={Boolean(overrideModal)}
         onClose={busyId ? () => {} : () => setOverrideModal(null)}
-        title="Konfirmasi Ambil Jadwal Bentrok"
+        title="Ambil Jadwal Bentrok"
       >
         {overrideModal && (
           <form onSubmit={handleConfirmOverride} className="space-y-4" noValidate>
@@ -529,9 +528,6 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                 {formatTimeDisplay(overrideModal.cls.jamMulai, overrideModal.cls.jamSelesai)})
               </p>
               <p className="mt-1">{overrideModal.detail}</p>
-              <p className="mt-1.5 text-[11px]">
-                Alasan Anda akan dikirim sebagai notifikasi ke Koordinator Lab dan ditampilkan pada halaman Pengesahan Kepala Lab.
-              </p>
             </div>
 
             {overrideErr && (
@@ -546,7 +542,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
 
             <div>
               <label htmlFor="ovr-reason" className="mb-1.5 block text-xs font-semibold">
-                Alasan Tetap Mengambil Jadwal *
+                Alasan *
               </label>
               <textarea
                 id="ovr-reason"
@@ -558,7 +554,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                   setOverrideReason(e.target.value);
                   if (overrideErr) setOverrideErr('');
                 }}
-                placeholder="Contoh: Kelas kuliah tersebut dipindahkan dosen / tidak bentrok tiap pekan (min. 5 karakter)…"
+                placeholder="Mis. kelas kuliah dipindahkan dosen (min. 5 karakter)"
                 className="input-field resize-none text-xs"
                 required
               />

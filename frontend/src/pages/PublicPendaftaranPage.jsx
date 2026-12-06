@@ -11,7 +11,6 @@ import {
   Calendar,
   Plus,
   Eye,
-  Lock,
   RefreshCw,
 } from 'lucide-react';
 import { PublicLayout } from '../components/Layout';
@@ -327,9 +326,6 @@ export default function PublicPendaftaranPage() {
               <span className="mt-2 text-xs font-semibold text-[var(--ink-primary)]">
                 Tarik &amp; lepas PDF atau klik pilih
               </span>
-              <span className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
-                Header %PDF diverifikasi otomatis
-              </span>
             </label>
           )}
 
@@ -370,8 +366,7 @@ export default function PublicPendaftaranPage() {
                 Pendaftaran Terkirim
               </h1>
               <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
-                Data &amp; berkas Anda sedang menunggu verifikasi Admin. Setelah aktif, masuk dengan{' '}
-                <strong>NIM/Email</strong> dan kata sandi yang baru Anda buat.
+                Menunggu aktivasi Admin. Setelah aktif, masuk dengan NIM/email yang didaftarkan.
               </p>
             </div>
 
@@ -401,11 +396,6 @@ export default function PublicPendaftaranPage() {
                 </dd>
               </div>
             </dl>
-
-            <p className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--ink-muted)]">
-              <Lock className="h-3.5 w-3.5 shrink-0" />
-              <span>Kata sandi terenkripsi dan tidak ditampilkan ulang.</span>
-            </p>
 
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-center">
               <Link to="/" className="btn-outline w-full sm:w-auto">
@@ -519,7 +509,7 @@ export default function PublicPendaftaranPage() {
                           setNim(e.target.value);
                           if (formError) setFormError('');
                         }}
-                        placeholder="Contoh: 2311521042"
+                        placeholder="2311521042"
                         disabled={formLocked}
                         className={`input-field tabular ${nimErr ? 'border-[var(--status-danger-border)]' : ''}`}
                         required
@@ -559,7 +549,7 @@ export default function PublicPendaftaranPage() {
 
                   <div className="mt-4">
                     <label htmlFor="pub-email" className="mb-1.5 block text-xs font-semibold">
-                      Email Mahasiswa UNAND *
+                      Email UNAND *
                     </label>
                     <input
                       id="pub-email"
@@ -649,9 +639,8 @@ export default function PublicPendaftaranPage() {
                     </div>
                   </div>
 
-                  <p className="mt-2.5 flex items-center gap-1.5 text-[11px] font-medium text-[var(--ink-muted)]">
-                    <Lock className="h-3.5 w-3.5 shrink-0" />
-                    <span>Kata sandi langsung dienkripsi. Akun dapat login setelah diaktifkan Admin.</span>
+                  <p className="mt-2.5 text-[11px] text-[var(--ink-muted)]">
+                    Akun dapat login setelah diaktifkan Admin.
                   </p>
                 </section>
 
