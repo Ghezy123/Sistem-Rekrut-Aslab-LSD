@@ -18,6 +18,7 @@ export const VALID_ROLES = ['mahasiswa', 'koordinator', 'kepala', 'admin'] as co
 export type UserRole = (typeof VALID_ROLES)[number];
 
 export const VALID_DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as const;
+export const ID_WEEKDAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as const;
 export const VALID_DOC_TYPES = ['cv', 'transkrip'] as const;
 export const ALLOWED_BERKAS_STATUS_INPUT = ['Terverifikasi', 'Tidak Lolos'] as const;
 export const ALLOWED_KELULUSAN = ['', 'Lulus', 'Tidak Lulus'] as const;
@@ -36,6 +37,10 @@ const DANGEROUS_DOUBLE_EXT_RE =
   /\.(php\d?|phtml|x?html?|svgz?|m?js|cjs|exe|bat|cmd|sh|ps1|vbs|dll|msi|jar|py|rb|pl|jsp|aspx?)\.pdf$/i;
 const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 const IPV6_RE = /^[0-9a-f:]{2,45}$/i;
+const HUMAN_NAME_RE = /^(?=(?:.*[\p{L}]){2,})[\p{L}\s.,'-]{2,80}$/u;
+const UNAND_NIM_RE = /^\d{10}$/;
+const VIRTUAL_ROOM_RE =
+  /\b(online|zoom|google\s*meet|gmeet|discord|ms\s*teams|teams|daring|virtual|meet\.google)\b/i;
 
 // Constant-time dummy hash for non-existent accounts (mitigates timing-based enumeration)
 const DUMMY_SALT = '00112233445566778899aabbccddeeff';
@@ -235,6 +240,88 @@ export function isValidNimNip(code: unknown): code is string {
   return typeof code === 'string' && /^[A-Za-z0-9]{4,24}$/.test(code.trim());
 }
 
+export function isValidHumanName(name: unknown): name is string {
+  if (typeof name !== 'string') return false;
+  const clean = name.trim();
+  if (clean.length < 2 || clean.length > 80) return false;
+  return HUMAN_NAME_RE.test(clean);
+}
+
+export function isValidUnandNim(nim: unknown): nim is string {
+  return typeof nim === 'string' && UNAND_NIM_RE.test(nim.trim());
+}
+
+export function isValidUnandStudentEmail(email: unknown): email is string {
+  return isValidEmail(email) && email.trim().toLowerCase().endsWith('@student.unand.ac.id');
+}
+
+export function validateIdentityByRole(
+  role: UserRole,
+  nimNip: string,
+  nama: string,
+  rawEmail: string,
+  cleanEmail: string,
+  opts: { allowLegacyNim?: boolean; allowLegacyEmail?: boolean } = {}
+): string {
+  if (!isValidHumanName(nama)) {
+    return 'Nama lengkap minimal 2 huruf dan hanya boleh berisi huruf, spasi, titik, koma, tanda kutip, atau strip.';
+  }
+  if (role === 'mahasiswa') {
+    if (opts.allowLegacyNim ? !isValidNimNip(nimNip) : !isValidUnandNim(nimNip)) {
+      return opts.allowLegacyNim
+        ? 'NIM harus 4–24 karakter alfanumerik.'
+        : 'NIM mahasiswa wajib tepat 10 digit angka.';
+    }
+    if (!isValidEmail(rawEmail) || !isValidEmail(cleanEmail) || rawEmail.toLowerCase() !== cleanEmail) {
+      return 'Format email tidak valid.';
+    }
+    if (!opts.allowLegacyEmail && !isValidUnandStudentEmail(cleanEmail)) {
+      return 'Email mahasiswa wajib menggunakan domain @student.unand.ac.id.';
+    }
+    return '';
+  }
+  if (!isValidNimNip(nimNip)) {
+    return 'NIM/NIP harus 4–24 karakter alfanumerik.';
+  }
+  if (!isValidEmail(rawEmail) || !isValidEmail(cleanEmail) || rawEmail.toLowerCase() !== cleanEmail) {
+    return 'Format email tidak valid.';
+  }
+  return '';
+}
+
+export function getTodayIsoWib(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const y = parts.find((p) => p.type === 'year')?.value || '2026';
+  const m = parts.find((p) => p.type === 'month')?.value || '01';
+  const d = parts.find((p) => p.type === 'day')?.value || '01';
+  return `${y}-${m}-${d}`;
+}
+
+export function getIndonesianDayFromIso(isoDate: string): string {
+  if (!isValidIsoDate(isoDate)) return '';
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dayIdx = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return ID_WEEKDAYS[dayIdx] || '';
+}
+
+export function isVirtualRoom(room: string): boolean {
+  if (typeof room !== 'string') return false;
+  return VIRTUAL_ROOM_RE.test(room.trim());
+}
+
+export function normalizeRoomKey(room: string): string {
+  return sanitizeText(room, 60).toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function formatJamRangeWib(jamMulai: string, jamSelesai: string): string {
+  return `${jamMulai.replace(':', '.')}–${jamSelesai.replace(':', '.')} WIB`;
+}
+
 export function isValidRole(role: unknown): role is UserRole {
   return typeof role === 'string' && (VALID_ROLES as readonly string[]).includes(role);
 }
@@ -359,27 +446,21 @@ export interface CleanScheduleItem {
   jamSelesai: string;
 }
 
-export function parseAndValidateSchedules(raw: FormDataEntryValue | null): CleanScheduleItem[] {
-  if (typeof raw !== 'string' || !raw.trim()) {
-    throw new HttpError('Minimal 1 jadwal kuliah wajib diisi.', 400);
-  }
-  if (raw.length > 64_000) {
-    throw new HttpError('Data jadwal kuliah terlalu besar.', 400);
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
+export function parseScheduleArray(
+  input: unknown,
+  opts: { allowEmpty?: boolean } = {}
+): CleanScheduleItem[] {
+  if (!Array.isArray(input)) {
     throw new HttpError('Format jadwal kuliah tidak valid.', 400);
   }
-  if (!Array.isArray(parsed) || parsed.length === 0) {
+  if (!opts.allowEmpty && input.length === 0) {
     throw new HttpError('Minimal 1 jadwal kuliah wajib diisi.', 400);
   }
-  if (parsed.length > 30) {
+  if (input.length > 30) {
     throw new HttpError('Maksimal 30 baris jadwal kuliah.', 400);
   }
 
-  const clean: CleanScheduleItem[] = parsed.map((row, idx) => {
+  const clean: CleanScheduleItem[] = input.map((row, idx) => {
     const obj = row && typeof row === 'object' ? (row as Record<string, unknown>) : {};
     const mk = sanitizeText(obj.mataKuliah, 80);
     if (!mk) throw new HttpError(`Mata kuliah baris ${idx + 1} belum diisi.`, 400);
@@ -408,6 +489,22 @@ export function parseAndValidateSchedules(raw: FormDataEntryValue | null): Clean
     }
   }
   return clean;
+}
+
+export function parseAndValidateSchedules(raw: FormDataEntryValue | null): CleanScheduleItem[] {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new HttpError('Minimal 1 jadwal kuliah wajib diisi.', 400);
+  }
+  if (raw.length > 64_000) {
+    throw new HttpError('Data jadwal kuliah terlalu besar.', 400);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new HttpError('Format jadwal kuliah tidak valid.', 400);
+  }
+  return parseScheduleArray(parsed, { allowEmpty: false });
 }
 
 export function formatDateId(date = new Date()): string {
@@ -541,13 +638,21 @@ export class HttpError extends Error {
   status: number;
   details: unknown;
   retryAfter?: number;
+  code?: string;
 
-  constructor(message: string, status = 400, details: unknown = null, retryAfter?: number) {
+  constructor(
+    message: string,
+    status = 400,
+    details: unknown = null,
+    retryAfter?: number,
+    code?: string
+  ) {
     super(message);
     this.name = 'HttpError';
     this.status = status;
     this.details = details;
     this.retryAfter = retryAfter;
+    this.code = code;
   }
 }
 

@@ -20,12 +20,14 @@ import {
   hasValidPdfSignature,
   sanitizeText,
   isValidEmail,
+  isValidHumanName,
   isValidNimNip,
   isValidRole,
   isValidTime24,
   isValidIsoDate,
   isSafeApiPath,
   hasPermission,
+  validateIdentityByRole,
 } from '../utils/security';
 
 const STORAGE_KEY = 'rekrutaslab_db_v2';
@@ -143,7 +145,7 @@ function normalizeDb(raw) {
     )
     .map((u) => ({
       ...u,
-      status: u.status === 'Pending' ? 'Pending' : 'Aktif',
+      status: u.status === 'Pending' ? 'Pending' : u.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif',
     }));
   if (validUsers.length === 0) return null;
 
@@ -445,9 +447,8 @@ export const api = {
     const cleanNim = sanitizeText(nim, 24);
     const cleanNama = sanitizeText(nama, 80);
     const cleanEmail = sanitizeText(email, 100).toLowerCase();
-    if (!isValidNimNip(cleanNim)) throw new Error('NIM harus 4–24 karakter alfanumerik.');
-    if (!cleanNama) throw new Error('Nama lengkap wajib diisi.');
-    if (!isValidEmail(cleanEmail)) throw new Error('Format email tidak valid.');
+    const idErr = validateIdentityByRole('mahasiswa', { nimNip: cleanNim, nama: cleanNama, email });
+    if (idErr) throw new Error(idErr);
     const passErr = validatePasswordStrength(password);
     if (passErr) throw new Error(passErr);
 
@@ -640,7 +641,7 @@ export const api = {
       try {
         const res = await http.get('/auth/me', { skipAuthHandler: true });
         const user = res?.data ?? res;
-        if (!user || !isValidRole(user.role) || user.status === 'Pending') {
+        if (!user || !isValidRole(user.role) || user.status !== 'Aktif') {
           setAuthToken('');
           return null;
         }
@@ -681,6 +682,13 @@ export const api = {
       if (user.status === 'Pending') {
         setAuthToken('');
         throw new ApiError('Akun Anda masih menunggu aktivasi dari Admin.', 403);
+      }
+      if (user.status === 'Nonaktif') {
+        setAuthToken('');
+        throw new ApiError(
+          'Akun Anda sedang dinonaktifkan oleh Admin. Hubungi pengelola lab untuk mengaktifkan kembali.',
+          403
+        );
       }
       if (typeof payload?.token === 'string' && payload.token) {
         setAuthToken(payload.token);
@@ -730,7 +738,11 @@ export const api = {
   async updateProfile({ nama, email, currentPassword, newPassword }) {
     const cleanNama = sanitizeText(nama, 80);
     const cleanEmail = sanitizeText(email, 100).toLowerCase();
-    if (!cleanNama) throw new Error('Nama lengkap wajib diisi.');
+    if (!isValidHumanName(cleanNama)) {
+      throw new Error(
+        'Nama lengkap minimal 2 huruf dan hanya boleh berisi huruf, spasi, titik, koma, tanda kutip, atau strip.'
+      );
+    }
     if (!isValidEmail(cleanEmail)) throw new Error('Format email tidak valid.');
     if (newPassword) {
       if (!currentPassword) throw new Error('Masukkan kata sandi saat ini.');
@@ -787,6 +799,54 @@ export const api = {
     return safe;
   },
 
+  /* ---------------- PERSONAL ACTIVE CLASS SCHEDULES ---------------- */
+  async getMySchedules() {
+    if (IS_REMOTE_API) {
+      const res = await http.get('/auth/schedules');
+      const d = res?.data ?? res;
+      return {
+        schedules: Array.isArray(d?.schedules) ? d.schedules : [],
+        updatedAt: d?.updatedAt || null,
+        changeReason: d?.changeReason || '',
+      };
+    }
+    return { schedules: [], updatedAt: null, changeReason: '' };
+  },
+
+  async saveMySchedules({ schedules, alasan = '' }) {
+    if (!Array.isArray(schedules)) throw new Error('Format jadwal kuliah tidak valid.');
+    if (schedules.length > 30) throw new Error('Maksimal 30 baris jadwal kuliah.');
+    const cleanSchedules = schedules.map((j, idx) => {
+      const mk = sanitizeText(j?.mataKuliah, 80);
+      if (!mk) throw new Error(`Mata kuliah baris ${idx + 1} belum diisi.`);
+      if (!VALID_DAYS.includes(j?.hari)) throw new Error(`Hari baris ${idx + 1} tidak valid.`);
+      if (!isValidTime24(j?.jamMulai) || !isValidTime24(j?.jamSelesai)) {
+        throw new Error(`Format jam baris ${idx + 1} tidak valid.`);
+      }
+      if (timeToMinutes(j.jamMulai) >= timeToMinutes(j.jamSelesai)) {
+        throw new Error(`Jam selesai baris ${idx + 1} harus setelah jam mulai.`);
+      }
+      return { mataKuliah: mk, hari: j.hari, jamMulai: j.jamMulai, jamSelesai: j.jamSelesai };
+    });
+    for (let i = 0; i < cleanSchedules.length; i += 1) {
+      for (let j = i + 1; j < cleanSchedules.length; j += 1) {
+        const a = cleanSchedules[i];
+        const b = cleanSchedules[j];
+        if (a.hari === b.hari && isTimeOverlap(a.jamMulai, a.jamSelesai, b.jamMulai, b.jamSelesai)) {
+          throw new Error(`"${a.mataKuliah}" bentrok dengan "${b.mataKuliah}" (${a.hari}).`);
+        }
+      }
+    }
+    if (IS_REMOTE_API) {
+      const res = await http.put('/auth/schedules', {
+        schedules: cleanSchedules,
+        alasan: sanitizeText(alasan, 200),
+      });
+      return res?.data ?? res;
+    }
+    return { schedules: cleanSchedules, updatedAt: new Date().toISOString(), changeReason: alasan, conflicts: [] };
+  },
+
   /* ---------------- BOOTSTRAP DATA (SCOPED PER PERIOD) ---------------- */
   async fetchWorkspaceState(actor, requestedPeriodId = '') {
     if (IS_REMOTE_API) {
@@ -795,28 +855,45 @@ export const api = {
           ? `?periodeId=${enc(requestedPeriodId)}`
           : '';
       const isAdmin = actor.role === 'admin';
-      const [periodsRes, classesRes, appsRes, approvalRes, honorRes, notifRes, usersRes, auditRes] =
-        await Promise.all([
-          http.get('/periods'),
-          isAdmin ? Promise.resolve([]) : http.get(`/classes${qs}`),
-          actor.role === 'mahasiswa'
-            ? http.get('/applications/me').then((r) => {
-                const d = r?.data ?? r;
-                return d ? (Array.isArray(d) ? d : [d]) : [];
-              })
-            : ['koordinator', 'kepala'].includes(actor.role)
-            ? http.get(`/applications${qs}`)
-            : Promise.resolve([]),
-          isAdmin ? Promise.resolve({ ...DEFAULT_APPROVAL }) : http.get(`/approvals/current${qs}`),
-          actor.role === 'kepala'
-            ? http.get(`/honorarium/config${qs}`)
-            : Promise.resolve({ ...DEFAULT_HONOR }),
-          http.get('/notifications').catch(() => []),
-          isAdmin ? http.get('/users') : Promise.resolve([]),
-          ['admin', 'kepala'].includes(actor.role)
-            ? http.get('/audit-logs').catch(() => [])
-            : Promise.resolve([]),
-        ]);
+      const hasPersonalSchedule = actor.role === 'mahasiswa' || actor.role === 'koordinator';
+      const [
+        periodsRes,
+        classesRes,
+        appsRes,
+        approvalRes,
+        honorRes,
+        notifRes,
+        usersRes,
+        auditRes,
+        mySchedRes,
+        upgradingRes,
+        interviewersRes,
+      ] = await Promise.all([
+        http.get('/periods'),
+        isAdmin ? Promise.resolve([]) : http.get(`/classes${qs}`),
+        actor.role === 'mahasiswa'
+          ? http.get('/applications/me').then((r) => {
+              const d = r?.data ?? r;
+              return d ? (Array.isArray(d) ? d : [d]) : [];
+            })
+          : ['koordinator', 'kepala'].includes(actor.role)
+          ? http.get(`/applications${qs}`)
+          : Promise.resolve([]),
+        isAdmin ? Promise.resolve({ ...DEFAULT_APPROVAL }) : http.get(`/approvals/current${qs}`),
+        actor.role === 'kepala'
+          ? http.get(`/honorarium/config${qs}`)
+          : Promise.resolve({ ...DEFAULT_HONOR }),
+        http.get('/notifications').catch(() => []),
+        isAdmin ? http.get('/users') : Promise.resolve([]),
+        ['admin', 'kepala'].includes(actor.role)
+          ? http.get('/audit-logs').catch(() => [])
+          : Promise.resolve([]),
+        hasPersonalSchedule
+          ? http.get('/auth/schedules').catch(() => ({ schedules: [], updatedAt: null, changeReason: '' }))
+          : Promise.resolve({ schedules: [], updatedAt: null, changeReason: '' }),
+        isAdmin ? Promise.resolve([]) : http.get(`/upgrading-schedules${qs}`).catch(() => []),
+        actor.role === 'koordinator' ? http.get('/interviewers').catch(() => []) : Promise.resolve([]),
+      ]);
 
       const unwrap = (x) => (x && typeof x === 'object' && 'data' in x ? x.data : x);
       const rawPeriods = unwrap(periodsRes);
@@ -842,6 +919,9 @@ export const api = {
       const rawUsers = unwrap(usersRes);
       const rawNotifs = unwrap(notifRes);
       const rawAudit = unwrap(auditRes);
+      const rawMySched = unwrap(mySchedRes);
+      const rawUpgrading = unwrap(upgradingRes);
+      const rawInterviewers = unwrap(interviewersRes);
 
       return {
         resolvedPeriodId,
@@ -850,6 +930,16 @@ export const api = {
         classes,
         applications: scopedApps,
         allApplications: actor.role === 'mahasiswa' ? allAppsArr : [],
+        mySchedules: Array.isArray(rawMySched?.schedules) ? rawMySched.schedules : [],
+        mySchedulesMeta: {
+          updatedAt: rawMySched?.updatedAt || null,
+          changeReason: rawMySched?.changeReason || '',
+        },
+        upgradingSchedules:
+          resolvedPeriodId && Array.isArray(rawUpgrading)
+            ? rawUpgrading.filter((u) => !u.periodeId || u.periodeId === resolvedPeriodId)
+            : [],
+        interviewers: Array.isArray(rawInterviewers) ? rawInterviewers : [],
         pengesahan:
           rawApproval && typeof rawApproval === 'object'
             ? { ...DEFAULT_APPROVAL, ...rawApproval }
@@ -900,6 +990,10 @@ export const api = {
       classes: scopedClasses,
       applications: scopedApps,
       allApplications: allStudentApps,
+      mySchedules: [],
+      mySchedulesMeta: { updatedAt: null, changeReason: '' },
+      upgradingSchedules: [],
+      interviewers: [],
       pengesahan: getPeriodApproval(db, targetPeriodId),
       honorariumConfig:
         realActor.role === 'kepala' ? getPeriodHonor(db, targetPeriodId) : { ...DEFAULT_HONOR },
@@ -919,10 +1013,13 @@ export const api = {
     const cleanNama = sanitizeText(data?.nama, 80);
     const cleanEmail = sanitizeText(data?.email, 100).toLowerCase();
     const role = data?.role;
-    if (!isValidNimNip(cleanNim)) throw new Error('NIM/NIP 4–24 karakter alfanumerik.');
-    if (!cleanNama) throw new Error('Nama lengkap wajib diisi.');
-    if (!isValidEmail(cleanEmail)) throw new Error('Format email tidak valid.');
     if (!isValidRole(role)) throw new Error('Peran akun tidak valid.');
+    const idErr = validateIdentityByRole(role, {
+      nimNip: cleanNim,
+      nama: cleanNama,
+      email: data?.email || '',
+    });
+    if (idErr) throw new Error(idErr);
     const passErr = validatePasswordStrength(data?.password);
     if (passErr) throw new Error(passErr);
 
@@ -970,10 +1067,14 @@ export const api = {
     const cleanNama = sanitizeText(data?.nama, 80);
     const cleanEmail = sanitizeText(data?.email, 100).toLowerCase();
     const role = data?.role;
-    if (!isValidNimNip(cleanNim)) throw new Error('NIM/NIP 4–24 karakter alfanumerik.');
-    if (!cleanNama) throw new Error('Nama lengkap wajib diisi.');
-    if (!isValidEmail(cleanEmail)) throw new Error('Format email tidak valid.');
     if (!isValidRole(role)) throw new Error('Peran akun tidak valid.');
+    if (!isValidHumanName(cleanNama)) {
+      throw new Error(
+        'Nama lengkap minimal 2 huruf dan hanya boleh berisi huruf, spasi, titik, koma, tanda kutip, atau strip.'
+      );
+    }
+    if (!isValidNimNip(cleanNim)) throw new Error('NIM/NIP 4–24 karakter alfanumerik.');
+    if (!isValidEmail(cleanEmail)) throw new Error('Format email tidak valid.');
 
     if (IS_REMOTE_API) {
       const res = await http.patch(`/users/${enc(id)}`, {
@@ -1195,6 +1296,22 @@ export const api = {
     writeLocalDb(db);
 
     await Promise.all(blobIds.map((bid) => deletePdfBlob(bid)));
+  },
+
+  async deactivateUser(id) {
+    if (IS_REMOTE_API) {
+      const res = await http.post(`/users/${enc(id)}/deactivate`);
+      return res?.data ?? res;
+    }
+    throw new Error('Fitur nonaktifkan akun memerlukan server backend aktif.');
+  },
+
+  async reactivateUser(id) {
+    if (IS_REMOTE_API) {
+      const res = await http.post(`/users/${enc(id)}/reactivate`);
+      return res?.data ?? res;
+    }
+    throw new Error('Fitur aktifkan kembali akun memerlukan server backend aktif.');
   },
 
   /* ---------------- KOORDINATOR: PERIODS (FR-13) ---------------- */
@@ -1774,14 +1891,31 @@ export const api = {
 
   async setInterviewSchedule(appId, schedule, actor) {
     const clean = {
-      tanggal: sanitizeText(schedule?.tanggal, 40),
-      jam: sanitizeText(schedule?.jam, 30),
+      tanggal: String(schedule?.tanggal || '').trim(),
+      jamMulai: String(schedule?.jamMulai || '').trim(),
+      jamSelesai: String(schedule?.jamSelesai || '').trim(),
       ruang: sanitizeText(schedule?.ruang, 50),
-      pewawancara: sanitizeText(schedule?.pewawancara || 'Tim Seleksi Lab', 60) || 'Tim Seleksi Lab',
-      status: schedule?.status === 'Lolos' ? 'Lolos' : 'Dijadwalkan',
+      pewawancaraIds: Array.isArray(schedule?.pewawancaraIds)
+        ? schedule.pewawancaraIds.filter(Boolean)
+        : [],
+      overrideReason: sanitizeText(schedule?.overrideReason || '', 200) || undefined,
+      status:
+        schedule?.status === 'Lolos'
+          ? 'Lolos'
+          : schedule?.status === 'Dijadwalkan'
+          ? 'Dijadwalkan'
+          : undefined,
     };
-    if (!clean.tanggal || !clean.jam || !clean.ruang) {
-      throw new Error('Tanggal, waktu, dan ruangan wawancara wajib diisi.');
+    if (!isValidIsoDate(clean.tanggal)) throw new Error('Tanggal wawancara tidak valid.');
+    if (!isValidTime24(clean.jamMulai) || !isValidTime24(clean.jamSelesai)) {
+      throw new Error('Jam mulai dan selesai wawancara wajib diisi (HH:MM).');
+    }
+    if (timeToMinutes(clean.jamMulai) >= timeToMinutes(clean.jamSelesai)) {
+      throw new Error('Jam selesai wawancara harus setelah jam mulai.');
+    }
+    if (!clean.ruang) throw new Error('Ruangan wawancara wajib diisi.');
+    if (clean.pewawancaraIds.length === 0) {
+      throw new Error('Pilih minimal 1 pewawancara.');
     }
 
     if (IS_REMOTE_API) {
@@ -1790,49 +1924,66 @@ export const api = {
     }
 
     const db = await getDb();
-    const realActor = resolveActor(db, actor);
-    assertPerm(realActor, 'berkas:verify');
+    resolveActor(db, actor);
+    throw new Error('Mode lokal tidak mendukung penjadwalan wawancara terstruktur.');
+  },
 
-    const idx = db.applications.findIndex((a) => a.id === appId);
-    if (idx === -1) throw new Error('Data pendaftar tidak ditemukan.');
-    const app = db.applications[idx];
-    assertActiveOwner(db, app.userId);
-    if (isPeriodApproved(db, app.periodeId)) {
-      throw new Error('Jadwal wawancara terkunci setelah jadwal periode ini disahkan.');
+  async setInterviewStatus(appId, status) {
+    if (status !== 'Lolos' && status !== 'Dijadwalkan') {
+      throw new Error('Status wawancara tidak valid.');
     }
-    if (app.statusBerkas !== 'Terverifikasi') {
-      throw new Error('Verifikasi berkas terlebih dahulu sebelum menjadwalkan wawancara.');
+    if (IS_REMOTE_API) {
+      const res = await http.patch(`/applications/${enc(appId)}/interview-status`, { status });
+      return res?.data ?? res;
     }
-    if (app.diumumkan) {
-      throw new Error('Jadwal wawancara tidak dapat diubah setelah hasil diumumkan.');
-    }
+    throw new Error('Fitur ini memerlukan server backend aktif.');
+  },
 
-    const prevW = app.wawancara;
-    const slotUnchanged =
-      prevW && prevW.tanggal === clean.tanggal && prevW.jam === clean.jam && prevW.ruang === clean.ruang;
-    const nextStatus =
-      schedule?.status === 'Lolos'
-        ? 'Lolos'
-        : schedule?.status === 'Dijadwalkan'
-        ? 'Dijadwalkan'
-        : prevW?.status === 'Lolos'
-        ? 'Lolos'
-        : 'Dijadwalkan';
-    app.wawancara = {
-      ...clean,
-      status: nextStatus,
-      konfirmasi: slotUnchanged ? prevW?.konfirmasi || 'Menunggu' : 'Menunggu',
+  async previewUpgradingConflicts({ periodeId, tanggal, jamMulai, jamSelesai, ruang, excludeId }) {
+    if (!IS_REMOTE_API) {
+      return { hari: '', conflicts: [], totalVerifiedApplicants: 0, modifiedAfterPublishedCount: 0 };
+    }
+    const res = await http.post('/upgrading-schedules/preview-conflicts', {
+      periodeId: periodeId || undefined,
+      tanggal: String(tanggal || '').trim(),
+      jamMulai: String(jamMulai || '').trim(),
+      jamSelesai: String(jamSelesai || '').trim(),
+      ruang: sanitizeText(ruang || 'Lab System Development', 50) || 'Lab System Development',
+      excludeId: excludeId || undefined,
+    });
+    return res?.data ?? res;
+  },
+
+  async saveUpgradingSchedule(data, _actor, periodeId = '') {
+    const clean = {
+      periodeId: data?.periodeId || periodeId || undefined,
+      judul: sanitizeText(data?.judul || 'Upgrading & Magang', 80) || 'Upgrading & Magang',
+      tanggal: String(data?.tanggal || '').trim(),
+      jamMulai: String(data?.jamMulai || '').trim(),
+      jamSelesai: String(data?.jamSelesai || '').trim(),
+      ruang: sanitizeText(data?.ruang || 'Lab System Development', 50) || 'Lab System Development',
+      catatan: sanitizeText(data?.catatan || '', 200),
+      overrideReason: sanitizeText(data?.overrideReason || '', 200) || undefined,
     };
-    pushAudit(db, realActor, 'Atur Jadwal Wawancara', app.nama, `${clean.tanggal} ${clean.jam}`);
-    pushNotification(
-      db,
-      app.userId,
-      null,
-      'Jadwal Wawancara',
-      `${clean.tanggal} · ${clean.jam} (${clean.ruang})`
-    );
-    writeLocalDb(db);
-    return app;
+    if (!isValidIsoDate(clean.tanggal)) throw new Error('Tanggal upgrading tidak valid.');
+    if (!isValidTime24(clean.jamMulai) || !isValidTime24(clean.jamSelesai)) {
+      throw new Error('Jam mulai dan selesai wajib diisi (HH:MM).');
+    }
+    if (timeToMinutes(clean.jamMulai) >= timeToMinutes(clean.jamSelesai)) {
+      throw new Error('Jam selesai harus setelah jam mulai.');
+    }
+    if (!IS_REMOTE_API) throw new Error('Fitur jadwal upgrading memerlukan server backend aktif.');
+    if (data?.id) {
+      const res = await http.patch(`/upgrading-schedules/${enc(data.id)}`, clean);
+      return res?.data ?? res;
+    }
+    const res = await http.post('/upgrading-schedules', clean);
+    return res?.data ?? res;
+  },
+
+  async deleteUpgradingSchedule(id) {
+    if (!IS_REMOTE_API) throw new Error('Fitur jadwal upgrading memerlukan server backend aktif.');
+    await http.delete(`/upgrading-schedules/${enc(id)}`);
   },
 
   async setUpgradingSchedule(appId, schedule, actor) {
@@ -2080,9 +2231,13 @@ export const api = {
   },
 
   /* ---------------- ASISTEN: SCHEDULE SELECTION (FR-08, FR-09, PER PERIOD) ---------------- */
-  async selectSchedule(classId, actor) {
+  async selectSchedule(classId, actor, overrideReason = '') {
     if (IS_REMOTE_API) {
-      const res = await http.post('/schedules/select', { classId });
+      const cleanReason = sanitizeText(overrideReason || '', 200);
+      const res = await http.post('/schedules/select', {
+        classId,
+        ...(cleanReason ? { overrideReason: cleanReason } : {}),
+      });
       return res?.data ?? res;
     }
 

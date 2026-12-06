@@ -7,7 +7,15 @@
  */
 
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.95.0';
-import { formatTimeWib, HttpError, isValidUuid, sanitizeText, type UserRole } from './security.ts';
+import {
+  formatJamRangeWib,
+  formatTimeWib,
+  getIndonesianDayFromIso,
+  HttpError,
+  isValidUuid,
+  sanitizeText,
+  type UserRole,
+} from './security.ts';
 
 export const STORAGE_BUCKET = 'berkas-pdf';
 
@@ -29,7 +37,16 @@ export interface AuthUser {
   nama: string;
   email: string;
   role: UserRole;
-  status: 'Aktif' | 'Pending';
+  status: 'Aktif' | 'Pending' | 'Nonaktif';
+  isAslab: boolean;
+}
+
+export interface MappedSchedule {
+  id: string;
+  mataKuliah: string;
+  hari: string;
+  jamMulai: string;
+  jamSelesai: string;
 }
 
 let cachedClient: SupabaseClient | null = null;
@@ -72,7 +89,18 @@ export function throwPgError(err: { code?: string; message?: string } | null): n
   const code = err.code || '';
   const msg = err.message || '';
 
-  if (code === 'P0001') throw new HttpError(msg, 422);
+  if (code === 'P0001') {
+    if (msg.startsWith('[OVERRIDE_REQUIRED]')) {
+      throw new HttpError(
+        msg.slice('[OVERRIDE_REQUIRED]'.length).trim(),
+        422,
+        null,
+        undefined,
+        'OVERRIDE_REASON_REQUIRED'
+      );
+    }
+    throw new HttpError(msg, 422);
+  }
   if (code === 'P0002' || code === 'PGRST116') {
     throw new HttpError(code === 'P0002' ? msg : 'Data tidak ditemukan.', 404);
   }
@@ -137,19 +165,32 @@ export async function enforceRateLimit(
 }
 
 // deno-lint-ignore no-explicit-any
-export function mapUser(row: any): Record<string, unknown> {
+export function mapUser(row: any, aslabIdSet?: Set<string>): Record<string, unknown> {
+  const status =
+    row.status === 'Pending'
+      ? 'Pending'
+      : row.status === 'Nonaktif'
+      ? 'Nonaktif'
+      : 'Aktif';
+  const isAslab = aslabIdSet
+    ? aslabIdSet.has(row.id)
+    : status === 'Aktif' && (row.role === 'koordinator' || Boolean(row.is_direct_aslab));
+
   const out: Record<string, unknown> = {
     id: row.id,
     nimNip: row.nim_nip,
     nama: row.nama,
     email: row.email,
     role: row.role,
-    status: row.status === 'Pending' ? 'Pending' : 'Aktif',
+    status,
+    isAslab,
   };
   if (row.pending_period_id) out.pendingPeriodId = row.pending_period_id;
   const periodObj = Array.isArray(row.pending_period) ? row.pending_period[0] : row.pending_period;
   if (periodObj?.nama) out.pendingPeriodNama = periodObj.nama;
   if (row.tanggal_daftar) out.tanggalDaftar = row.tanggal_daftar;
+  if (row.schedules_updated_at) out.schedulesUpdatedAt = row.schedules_updated_at;
+  if (row.schedules_change_reason) out.schedulesChangeReason = row.schedules_change_reason;
   return out;
 }
 
@@ -193,6 +234,9 @@ export function mapClass(row: any): Record<string, unknown> {
         id: u.id,
         nim: u.nim_nip,
         nama: u.nama,
+        role: u.role || 'mahasiswa',
+        status: u.status || 'Aktif',
+        conflictReason: ca.conflict_reason || '',
       };
     })
     .filter(Boolean);
@@ -214,6 +258,8 @@ export function mapClass(row: any): Record<string, unknown> {
 
 export interface MapApplicationOptions {
   maskUnannounced?: boolean;
+  isApprovedPeriod?: boolean;
+  liveSchedulesByUser?: Map<string, MappedSchedule[]>;
 }
 
 // deno-lint-ignore no-explicit-any
@@ -233,12 +279,31 @@ export function mapApplication(row: any, opts: MapApplicationOptions = {}): Reco
       : ''
     : row.status_kelulusan || '';
 
+  const liveScheds =
+    !opts.isApprovedPeriod && opts.liveSchedulesByUser?.has(row.user_id)
+      ? opts.liveSchedulesByUser.get(row.user_id)!
+      : null;
+
+  const jadwalKuliah = liveScheds
+    ? liveScheds
+    : // deno-lint-ignore no-explicit-any
+      rawSchedules.map((s: any) => ({
+        id: s.id,
+        mataKuliah: s.mata_kuliah,
+        hari: s.hari,
+        jamMulai: s.jam_mulai,
+        jamSelesai: s.jam_selesai,
+      }));
+
+  const rawInitial = Array.isArray(row.initial_schedules) ? row.initial_schedules : [];
+
   return {
     id: row.id,
     userId: row.user_id,
     nim: u?.nim_nip || '',
     nama: u?.nama || '',
     email: u?.email || '',
+    ownerStatus: u?.status || 'Aktif',
     periodeId: row.periode_id,
     periodeNama: p?.nama || '',
     statusBerkas: row.status_berkas,
@@ -257,14 +322,10 @@ export function mapApplication(row: any, opts: MapApplicationOptions = {}): Reco
       mime: 'application/pdf',
       uploadedAt: row.transkrip_uploaded_at,
     },
-    // deno-lint-ignore no-explicit-any
-    jadwalKuliah: rawSchedules.map((s: any) => ({
-      id: s.id,
-      mataKuliah: s.mata_kuliah,
-      hari: s.hari,
-      jamMulai: s.jam_mulai,
-      jamSelesai: s.jam_selesai,
-    })),
+    jadwalKuliah,
+    jadwalAwal: rawInitial,
+    jadwalUpdatedAt: u?.schedules_updated_at || null,
+    jadwalChangeReason: u?.schedules_change_reason || '',
     wawancara: row.wawancara ?? null,
     upgrading: row.upgrading ?? null,
     nilaiWawancara: nilaiOrEmpty(row.nilai_wawancara),
@@ -274,6 +335,28 @@ export function mapApplication(row: any, opts: MapApplicationOptions = {}): Reco
     ...(opts.maskUnannounced ? {} : { lastAnnouncedStatus: row.last_announced_status || '' }),
     diumumkan: announced,
     tanggalDaftar: row.tanggal_daftar,
+  };
+}
+
+// deno-lint-ignore no-explicit-any
+export function mapUpgradingSchedule(row: any): Record<string, unknown> {
+  const tanggal = String(row.tanggal || '').slice(0, 10);
+  const jamMulai = String(row.jam_mulai || '');
+  const jamSelesai = String(row.jam_selesai || '');
+  return {
+    id: row.id,
+    periodeId: row.periode_id,
+    judul: row.judul || 'Upgrading & Magang',
+    tanggal,
+    hari: getIndonesianDayFromIso(tanggal),
+    jamMulai,
+    jamSelesai,
+    jam: jamMulai && jamSelesai ? formatJamRangeWib(jamMulai, jamSelesai) : '',
+    ruang: row.ruang || 'Lab System Development',
+    catatan: row.catatan || '',
+    overrideReason: row.override_reason || '',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -315,20 +398,102 @@ export const CLASS_SELECT = `
   id, periode_id, kode_mk, mata_kuliah, kelas, hari, jam_mulai, jam_selesai, lokasi, min_asisten, created_at,
   class_assistants (
     assigned_at,
-    users ( id, nim_nip, nama )
+    conflict_reason,
+    users ( id, nim_nip, nama, role, status )
   )
 `;
 
 export const APPLICATION_SELECT = `
-  id, user_id, periode_id, status_berkas, catatan_berkas,
+  id, user_id, periode_id, status_berkas, catatan_berkas, initial_schedules,
   cv_file_name, cv_size_label, cv_uploaded_at,
   transkrip_file_name, transkrip_size_label, transkrip_uploaded_at,
   wawancara, upgrading, nilai_wawancara, nilai_latihan, nilai_tb,
   status_kelulusan, last_announced_status, diumumkan, tanggal_daftar, created_at,
-  users!inner ( id, nim_nip, nama, email, role, status ),
+  users!inner ( id, nim_nip, nama, email, role, status, schedules_updated_at, schedules_change_reason ),
   periods ( id, nama ),
   student_schedules ( id, mata_kuliah, hari, jam_mulai, jam_selesai )
 `;
+
+export async function isSingleUserAslab(db: SupabaseClient, userId: string): Promise<boolean> {
+  const { data, error } = await db.rpc('is_user_aslab', { p_user_id: userId });
+  if (error) throwPgError(error);
+  return Boolean(data);
+}
+
+export async function computeAslabIds(
+  db: SupabaseClient,
+  userRows?: Array<{ id: string; role: string; status: string; is_direct_aslab?: boolean }>
+): Promise<Set<string>> {
+  let rows = userRows;
+  if (!rows) {
+    const { data, error } = await db
+      .from('users')
+      .select('id, role, status, is_direct_aslab')
+      .eq('status', 'Aktif')
+      .in('role', ['mahasiswa', 'koordinator'])
+      .limit(1000);
+    if (error) throwPgError(error);
+    rows = data || [];
+  }
+
+  const out = new Set<string>();
+  const checkStudentIds: string[] = [];
+  for (const r of rows) {
+    if (r.status !== 'Aktif') continue;
+    if (r.role === 'koordinator') {
+      out.add(r.id);
+    } else if (r.role === 'mahasiswa') {
+      if (r.is_direct_aslab) out.add(r.id);
+      else checkStudentIds.push(r.id);
+    }
+  }
+
+  if (checkStudentIds.length > 0) {
+    const { data: passedApps, error: pErr } = await db
+      .from('applications')
+      .select('user_id')
+      .in('user_id', checkStudentIds)
+      .eq('status_berkas', 'Terverifikasi')
+      .eq('diumumkan', true)
+      .eq('status_kelulusan', 'Lulus')
+      .limit(1000);
+    if (pErr) throwPgError(pErr);
+    for (const a of passedApps || []) {
+      if (a.user_id) out.add(a.user_id);
+    }
+  }
+  return out;
+}
+
+export async function fetchUserSchedulesMap(
+  db: SupabaseClient,
+  userIds: string[]
+): Promise<Map<string, MappedSchedule[]>> {
+  const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+  const map = new Map<string, MappedSchedule[]>();
+  if (uniqueIds.length === 0) return map;
+
+  const { data, error } = await db
+    .from('user_schedules')
+    .select('id, user_id, mata_kuliah, hari, jam_mulai, jam_selesai')
+    .in('user_id', uniqueIds)
+    .order('jam_mulai', { ascending: true })
+    .limit(5000);
+  if (error) throwPgError(error);
+
+  for (const row of data || []) {
+    const list = map.get(row.user_id) || [];
+    list.push({
+      id: row.id,
+      mataKuliah: row.mata_kuliah,
+      hari: row.hari,
+      jamMulai: row.jam_mulai,
+      jamSelesai: row.jam_selesai,
+    });
+    map.set(row.user_id, list);
+  }
+  return map;
+}
 
 /**
  * Strict period resolution:

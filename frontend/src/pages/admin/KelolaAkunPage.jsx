@@ -9,13 +9,19 @@ import {
   Check,
   X as XIcon,
   UserCheck,
+  UserX,
+  RotateCcw,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import { StatusBadge, Modal, ConfirmModal, Avatar, EmptyState } from '../../components/UI';
 import { useApp } from '../../context/AppContext';
 import {
   isValidEmail,
+  isValidHumanName,
   isValidNimNip,
+  isValidUnandNim,
+  isValidUnandStudentEmail,
+  validateIdentityByRole,
   validatePasswordStrength,
 } from '../../utils/security';
 
@@ -45,20 +51,26 @@ export default function KelolaAkunPage() {
     deleteUser,
     approvePendingUser,
     rejectPendingUser,
+    deactivateUser,
+    reactivateUser,
   } = useApp();
 
-  const [tab, setTab] = useState('aktif'); // 'aktif' | 'pending'
+  const [tab, setTab] = useState('aktif'); // 'aktif' | 'pending' | 'nonaktif'
   const [query, setQuery] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [editingOrig, setEditingOrig] = useState(null);
   const [resetTarget, setResetTarget] = useState(null);
   const [newPassword, setNewPassword] = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deactivateTarget, setDeactivateTarget] = useState(null);
   const [rejectTarget, setRejectTarget] = useState(null);
   const [busyId, setBusyId] = useState('');
   const [addError, setAddError] = useState('');
   const [editError, setEditError] = useState('');
   const [resetError, setResetError] = useState('');
+  const [addTouched, setAddTouched] = useState({ nimNip: false, nama: false, email: false, password: false });
+  const [editTouched, setEditTouched] = useState({ nimNip: false, nama: false, email: false });
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const busyRef = useRef(false);
@@ -69,11 +81,21 @@ export default function KelolaAkunPage() {
     setAddOpen(false);
     setForm(EMPTY_ADD_FORM);
     setAddError('');
+    setAddTouched({ nimNip: false, nama: false, email: false, password: false });
   };
 
   const closeEditModal = () => {
     setEditing(null);
+    setEditingOrig(null);
     setEditError('');
+    setEditTouched({ nimNip: false, nama: false, email: false });
+  };
+
+  const openEditModal = (u) => {
+    setEditError('');
+    setEditTouched({ nimNip: false, nama: false, email: false });
+    setEditing({ ...u });
+    setEditingOrig({ nimNip: u.nimNip, email: u.email, role: u.role });
   };
 
   const closeResetModal = () => {
@@ -82,8 +104,9 @@ export default function KelolaAkunPage() {
     setResetError('');
   };
 
-  const activeUsers = users.filter((u) => u.status !== 'Pending');
+  const activeUsers = users.filter((u) => u.status === 'Aktif');
   const pendingUsers = users.filter((u) => u.status === 'Pending');
+  const inactiveUsers = users.filter((u) => u.status === 'Nonaktif');
 
   const q = query.trim().toLowerCase();
   const matchesQuery = (u) =>
@@ -93,13 +116,71 @@ export default function KelolaAkunPage() {
 
   const filteredActive = activeUsers.filter(matchesQuery);
   const filteredPending = pendingUsers.filter(matchesQuery);
+  const filteredInactive = inactiveUsers.filter(matchesQuery);
+
+  // Touched-only inline validation for Add modal
+  const addIsMhs = form.role === 'mahasiswa';
+  const addNimErr = addTouched.nimNip
+    ? addIsMhs
+      ? !isValidUnandNim(form.nimNip)
+        ? 'NIM mahasiswa wajib tepat 10 digit angka.'
+        : ''
+      : !isValidNimNip(form.nimNip)
+      ? 'NIM/NIP 4–24 karakter alfanumerik.'
+      : ''
+    : '';
+  const addNamaErr =
+    addTouched.nama && !isValidHumanName(form.nama)
+      ? 'Nama lengkap minimal 2 huruf dan tidak boleh mengandung angka.'
+      : '';
+  const addEmailErr = addTouched.email
+    ? !isValidEmail(form.email)
+      ? 'Format email tidak valid.'
+      : addIsMhs && !isValidUnandStudentEmail(form.email)
+      ? 'Email mahasiswa wajib menggunakan @student.unand.ac.id.'
+      : ''
+    : '';
+  const addPassErr = addTouched.password ? validatePasswordStrength(form.password) : '';
+
+  // Touched-only inline validation for Edit modal (allows unchanged legacy mahasiswa NIM/email)
+  const editIsMhs = editing?.role === 'mahasiswa';
+  const editLegacyNim = Boolean(
+    editingOrig?.role === 'mahasiswa' &&
+      editing?.nimNip?.trim().toLowerCase() === String(editingOrig.nimNip || '').trim().toLowerCase()
+  );
+  const editLegacyEmail = Boolean(
+    editingOrig?.role === 'mahasiswa' &&
+      editing?.email?.trim().toLowerCase() === String(editingOrig.email || '').trim().toLowerCase()
+  );
+  const editNimErr =
+    editing && editTouched.nimNip
+      ? editIsMhs && !editLegacyNim
+        ? !isValidUnandNim(editing.nimNip)
+          ? 'NIM mahasiswa wajib tepat 10 digit angka.'
+          : ''
+        : !isValidNimNip(editing.nimNip)
+        ? 'NIM/NIP 4–24 karakter alfanumerik.'
+        : ''
+      : '';
+  const editNamaErr =
+    editing && editTouched.nama && !isValidHumanName(editing.nama)
+      ? 'Nama lengkap minimal 2 huruf dan tidak boleh mengandung angka.'
+      : '';
+  const editEmailErr =
+    editing && editTouched.email
+      ? !isValidEmail(editing.email)
+        ? 'Format email tidak valid.'
+        : editIsMhs && !editLegacyEmail && !isValidUnandStudentEmail(editing.email)
+        ? 'Email mahasiswa wajib menggunakan @student.unand.ac.id.'
+        : ''
+      : '';
 
   const handleSubmitAdd = async (e) => {
     e.preventDefault();
     if (savingRef.current || saving) return;
-    if (!isValidNimNip(form.nimNip)) return setAddError('NIM/NIP 4–24 karakter alfanumerik.');
-    if (!form.nama.trim()) return setAddError('Nama lengkap wajib diisi.');
-    if (!isValidEmail(form.email)) return setAddError('Format email tidak valid.');
+    setAddTouched({ nimNip: true, nama: true, email: true, password: true });
+    const idErr = validateIdentityByRole(form.role, form);
+    if (idErr) return setAddError(idErr);
     const passErr = validatePasswordStrength(form.password);
     if (passErr) return setAddError(passErr);
 
@@ -120,9 +201,12 @@ export default function KelolaAkunPage() {
   const handleSaveEdit = async (e) => {
     e.preventDefault();
     if (!editing || savingRef.current || saving) return;
-    if (!isValidNimNip(editing.nimNip)) return setEditError('NIM/NIP 4–24 karakter alfanumerik.');
-    if (!editing.nama.trim()) return setEditError('Nama wajib diisi.');
-    if (!isValidEmail(editing.email)) return setEditError('Format email tidak valid.');
+    setEditTouched({ nimNip: true, nama: true, email: true });
+    const idErr = validateIdentityByRole(editing.role, editing, {
+      allowLegacyNim: editLegacyNim,
+      allowLegacyEmail: editLegacyEmail,
+    });
+    if (idErr) return setEditError(idErr);
 
     savingRef.current = true;
     setSaving(true);
@@ -139,6 +223,18 @@ export default function KelolaAkunPage() {
     } finally {
       savingRef.current = false;
       setSaving(false);
+    }
+  };
+
+  const handleReactivate = async (u) => {
+    if (busyRef.current || busyId || loading) return;
+    busyRef.current = true;
+    setBusyId(u.id);
+    try {
+      await reactivateUser(u.id);
+    } finally {
+      busyRef.current = false;
+      setBusyId('');
     }
   };
 
@@ -179,7 +275,7 @@ export default function KelolaAkunPage() {
     <DashboardLayout
       role="admin"
       title="Manajemen Akun"
-      subtitle={`${activeUsers.length} akun aktif · ${pendingUsers.length} menunggu aktivasi`}
+      subtitle={`${activeUsers.length} aktif · ${pendingUsers.length} menunggu aktivasi · ${inactiveUsers.length} nonaktif`}
       headerRight={
         <button
           type="button"
@@ -187,6 +283,7 @@ export default function KelolaAkunPage() {
           onClick={() => {
             setForm(EMPTY_ADD_FORM);
             setAddError('');
+            setAddTouched({ nimNip: false, nama: false, email: false, password: false });
             setAddOpen(true);
           }}
           className="btn-primary"
@@ -262,6 +359,26 @@ export default function KelolaAkunPage() {
                 {pendingUsers.length}
               </span>
             </button>
+            <button
+              type="button"
+              onClick={() => setTab('nonaktif')}
+              className={`filter-pill gap-2 ${
+                tab === 'nonaktif'
+                  ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
+                  : 'border-[var(--border-default)] bg-white text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              <span>Nonaktif</span>
+              <span
+                className={`tabular rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                  tab === 'nonaktif'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
+                }`}
+              >
+                {inactiveUsers.length}
+              </span>
+            </button>
           </div>
 
           <div className="relative w-full md:max-w-sm">
@@ -287,8 +404,8 @@ export default function KelolaAkunPage() {
           ) : (
             <>
               <section className="card hidden overflow-x-auto lg:block">
-                <div className="min-w-[780px]">
-                  <div className="table-head grid grid-cols-[1.45fr_1.3fr_168px_184px] items-center gap-3 px-6 py-3">
+                <div className="min-w-[820px]">
+                  <div className="table-head grid grid-cols-[1.45fr_1.25fr_168px_228px] items-center gap-3 px-6 py-3">
                     <span>Nama Lengkap</span>
                     <span>Email</span>
                     <span>Peran</span>
@@ -301,7 +418,7 @@ export default function KelolaAkunPage() {
                       return (
                         <div
                           key={u.id}
-                          className="grid grid-cols-[1.45fr_1.3fr_168px_184px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                          className="grid grid-cols-[1.45fr_1.25fr_168px_228px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                         >
                           <div className="flex min-w-0 items-center gap-3">
                             <Avatar name={u.nama} tone="blue" />
@@ -323,10 +440,7 @@ export default function KelolaAkunPage() {
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               type="button"
-                              onClick={() => {
-                                setEditError('');
-                                setEditing({ ...u });
-                              }}
+                              onClick={() => openEditModal(u)}
                               className="btn-ghost-blue"
                               title="Edit akun"
                             >
@@ -353,10 +467,24 @@ export default function KelolaAkunPage() {
                             </button>
                             <button
                               type="button"
+                              disabled={isSelf || loading}
+                              onClick={() => setDeactivateTarget(u)}
+                              className="btn-action w-9 px-0 text-[var(--status-warn-fg)]"
+                              title={
+                                isSelf
+                                  ? 'Tidak dapat menonaktifkan akun sendiri'
+                                  : 'Nonaktifkan akun (arsip tetap aman)'
+                              }
+                              aria-label={`Nonaktifkan ${u.nama}`}
+                            >
+                              <UserX className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
                               disabled={isSelf}
                               onClick={() => setDeleteTarget(u)}
                               className="btn-danger-outline w-9 px-0"
-                              title={isSelf ? 'Tidak dapat hapus akun sendiri' : 'Hapus akun'}
+                              title={isSelf ? 'Tidak dapat hapus akun sendiri' : 'Hapus permanen'}
                               aria-label={`Hapus ${u.nama}`}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -391,13 +519,10 @@ export default function KelolaAkunPage() {
                         </p>
                         <StatusBadge status={ROLE_LABELS[u.role] || u.role} />
                       </div>
-                      <div className="grid grid-cols-3 gap-2 border-t border-[var(--border-default)] pt-3">
+                      <div className="grid grid-cols-2 gap-2 border-t border-[var(--border-default)] pt-3 sm:grid-cols-4">
                         <button
                           type="button"
-                          onClick={() => {
-                            setEditError('');
-                            setEditing({ ...u });
-                          }}
+                          onClick={() => openEditModal(u)}
                           aria-label={`Edit ${u.nama}`}
                           className="btn-ghost-blue w-full"
                         >
@@ -420,6 +545,15 @@ export default function KelolaAkunPage() {
                           className="btn-action w-full"
                         >
                           Reset
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isSelf || loading}
+                          onClick={() => setDeactivateTarget(u)}
+                          aria-label={`Nonaktifkan ${u.nama}`}
+                          className="btn-action w-full text-[var(--status-warn-fg)]"
+                        >
+                          Nonaktifkan
                         </button>
                         <button
                           type="button"
@@ -567,6 +701,140 @@ export default function KelolaAkunPage() {
               </section>
             </>
           ))}
+
+        {/* TAB 3: AKUN NONAKTIF (ARSIP TERJAGA) */}
+        {tab === 'nonaktif' &&
+          (filteredInactive.length === 0 ? (
+            <EmptyState
+              title={
+                inactiveUsers.length === 0 ? 'Tidak ada akun nonaktif' : 'Akun tidak ditemukan'
+              }
+              description={
+                inactiveUsers.length === 0
+                  ? 'Akun asisten/staf yang tidak melanjutkan di periode berikutnya dapat dinonaktifkan tanpa menghapus arsip honorarium.'
+                  : 'Coba ubah atau kosongkan kata kunci pencarian.'
+              }
+            />
+          ) : (
+            <>
+              <section className="card hidden overflow-x-auto lg:block">
+                <div className="min-w-[820px]">
+                  <div className="table-head grid grid-cols-[1.4fr_1.2fr_160px_100px_210px] items-center gap-3 px-6 py-3">
+                    <span>Nama Lengkap</span>
+                    <span>Email</span>
+                    <span>Peran</span>
+                    <span>Status</span>
+                    <span className="text-right">Aksi</span>
+                  </div>
+                  <div className="divide-y divide-[var(--border-default)]">
+                    {filteredInactive.map((u) => (
+                      <div
+                        key={u.id}
+                        className="grid grid-cols-[1.4fr_1.2fr_160px_100px_210px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <Avatar name={u.nama} tone="slate" />
+                          <div className="min-w-0 leading-tight">
+                            <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
+                              {u.nama}
+                            </p>
+                            <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                              {u.nimNip}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="truncate text-xs text-[var(--ink-secondary)]">
+                          {u.email}
+                        </span>
+                        <div>
+                          <StatusBadge status={ROLE_LABELS[u.role] || u.role} />
+                        </div>
+                        <div>
+                          <StatusBadge status="Nonaktif" showDot />
+                        </div>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={Boolean(busyId) || loading}
+                            onClick={() => handleReactivate(u)}
+                            className="btn-primary min-h-[34px] rounded-lg px-2.5 py-1 text-xs"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            {busyId === u.id ? '…' : 'Aktifkan'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(u)}
+                            className="btn-ghost-blue w-9 px-0"
+                            title="Edit akun"
+                            aria-label={`Edit ${u.nama}`}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(u)}
+                            className="btn-danger-outline w-9 px-0"
+                            title="Hapus permanen (hanya jika tidak tercatat di arsip Disahkan)"
+                            aria-label={`Hapus ${u.nama}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </section>
+
+              <section className="space-y-3 lg:hidden">
+                {filteredInactive.map((u) => (
+                  <div key={u.id} className="card space-y-3 p-4">
+                    <div className="flex items-center gap-3">
+                      <Avatar name={u.nama} tone="slate" size="sm" />
+                      <div className="min-w-0 flex-1 leading-tight">
+                        <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
+                          {u.nama}
+                        </p>
+                        <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                          {u.nimNip}
+                        </p>
+                      </div>
+                      <StatusBadge status="Nonaktif" showDot />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-secondary)]">
+                      <span className="truncate">{u.email}</span>
+                      <StatusBadge status={ROLE_LABELS[u.role] || u.role} />
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 border-t border-[var(--border-default)] pt-3">
+                      <button
+                        type="button"
+                        disabled={Boolean(busyId) || loading}
+                        onClick={() => handleReactivate(u)}
+                        className="btn-primary min-h-[36px] rounded-lg px-2 py-1.5 text-xs"
+                      >
+                        {busyId === u.id ? '…' : 'Aktifkan'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(u)}
+                        className="btn-ghost-blue w-full"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(u)}
+                        className="btn-danger-outline w-full"
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            </>
+          ))}
       </div>
 
       {/* Modal Tambah Akun */}
@@ -589,21 +857,28 @@ export default function KelolaAkunPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="add-nim" className="mb-1.5 block text-xs font-semibold">
-                NIM / NIP
+                {addIsMhs ? 'NIM (10 Digit)' : 'NIM / NIP'}
               </label>
               <input
                 id="add-nim"
                 type="text"
-                maxLength={24}
+                inputMode={addIsMhs ? 'numeric' : 'text'}
+                maxLength={addIsMhs ? 10 : 24}
                 disabled={saving}
                 value={form.nimNip}
+                onBlur={() => setAddTouched((t) => ({ ...t, nimNip: true }))}
                 onChange={(e) => {
                   setForm({ ...form, nimNip: e.target.value });
                   if (addError) setAddError('');
                 }}
-                placeholder="NIM atau NIP"
-                className="input-field tabular"
+                placeholder={addIsMhs ? 'Contoh: 2311521042' : 'NIM atau NIP'}
+                className={`input-field tabular ${addNimErr ? 'border-[var(--status-danger-border)]' : ''}`}
               />
+              {addNimErr && (
+                <p className="mt-1 text-[11px] font-medium text-[var(--status-danger-fg)]">
+                  {addNimErr}
+                </p>
+              )}
             </div>
             <div>
               <label htmlFor="add-role" className="mb-1.5 block text-xs font-semibold">
@@ -627,6 +902,12 @@ export default function KelolaAkunPage() {
             </div>
           </div>
 
+          {addIsMhs && (
+            <p className="rounded-xl bg-[var(--bg-canvas)] px-3 py-2 text-[11px] text-[var(--ink-secondary)]">
+              Akun mahasiswa yang dibuat langsung oleh Admin otomatis aktif sebagai asisten lab (bisa langsung memilih jadwal mengajar &amp; menjadi pewawancara tanpa seleksi ulang).
+            </p>
+          )}
+
           <div>
             <label htmlFor="add-nama" className="mb-1.5 block text-xs font-semibold">
               Nama Lengkap
@@ -637,18 +918,24 @@ export default function KelolaAkunPage() {
               maxLength={80}
               disabled={saving}
               value={form.nama}
+              onBlur={() => setAddTouched((t) => ({ ...t, nama: true }))}
               onChange={(e) => {
                 setForm({ ...form, nama: e.target.value });
                 if (addError) setAddError('');
               }}
               placeholder="Nama lengkap"
-              className="input-field"
+              className={`input-field ${addNamaErr ? 'border-[var(--status-danger-border)]' : ''}`}
             />
+            {addNamaErr && (
+              <p className="mt-1 text-[11px] font-medium text-[var(--status-danger-fg)]">
+                {addNamaErr}
+              </p>
+            )}
           </div>
 
           <div>
             <label htmlFor="add-email" className="mb-1.5 block text-xs font-semibold">
-              Email
+              {addIsMhs ? 'Email Mahasiswa UNAND' : 'Email'}
             </label>
             <input
               id="add-email"
@@ -656,13 +943,19 @@ export default function KelolaAkunPage() {
               maxLength={100}
               disabled={saving}
               value={form.email}
+              onBlur={() => setAddTouched((t) => ({ ...t, email: true }))}
               onChange={(e) => {
                 setForm({ ...form, email: e.target.value });
                 if (addError) setAddError('');
               }}
-              placeholder="nama@lsd.ac.id"
-              className="input-field"
+              placeholder={addIsMhs ? 'nim@student.unand.ac.id' : 'nama@fti.unand.ac.id'}
+              className={`input-field ${addEmailErr ? 'border-[var(--status-danger-border)]' : ''}`}
             />
+            {addEmailErr && (
+              <p className="mt-1 text-[11px] font-medium text-[var(--status-danger-fg)]">
+                {addEmailErr}
+              </p>
+            )}
           </div>
 
           <div>
@@ -676,13 +969,19 @@ export default function KelolaAkunPage() {
               maxLength={128}
               disabled={saving}
               value={form.password}
+              onBlur={() => setAddTouched((t) => ({ ...t, password: true }))}
               onChange={(e) => {
                 setForm({ ...form, password: e.target.value });
                 if (addError) setAddError('');
               }}
               placeholder="Min. 8 karakter (huruf & angka)"
-              className="input-field"
+              className={`input-field ${addPassErr ? 'border-[var(--status-danger-border)]' : ''}`}
             />
+            {addPassErr && (
+              <p className="mt-1 text-[11px] font-medium text-[var(--status-danger-fg)]">
+                {addPassErr}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
@@ -729,12 +1028,18 @@ export default function KelolaAkunPage() {
                   maxLength={24}
                   disabled={saving}
                   value={editing.nimNip}
+                  onBlur={() => setEditTouched((t) => ({ ...t, nimNip: true }))}
                   onChange={(e) => {
                     setEditing({ ...editing, nimNip: e.target.value });
                     if (editError) setEditError('');
                   }}
-                  className="input-field tabular"
+                  className={`input-field tabular ${editNimErr ? 'border-[var(--status-danger-border)]' : ''}`}
                 />
+                {editNimErr && (
+                  <p className="mt-1 text-[11px] font-medium text-[var(--status-danger-fg)]">
+                    {editNimErr}
+                  </p>
+                )}
               </div>
               <div>
                 <label htmlFor="edit-role" className="mb-1.5 block text-xs font-semibold">
@@ -772,12 +1077,18 @@ export default function KelolaAkunPage() {
                 maxLength={80}
                 disabled={saving}
                 value={editing.nama}
+                onBlur={() => setEditTouched((t) => ({ ...t, nama: true }))}
                 onChange={(e) => {
                   setEditing({ ...editing, nama: e.target.value });
                   if (editError) setEditError('');
                 }}
-                className="input-field"
+                className={`input-field ${editNamaErr ? 'border-[var(--status-danger-border)]' : ''}`}
               />
+              {editNamaErr && (
+                <p className="mt-1 text-[11px] font-medium text-[var(--status-danger-fg)]">
+                  {editNamaErr}
+                </p>
+              )}
             </div>
             <div>
               <label htmlFor="edit-email" className="mb-1.5 block text-xs font-semibold">
@@ -789,12 +1100,18 @@ export default function KelolaAkunPage() {
                 maxLength={100}
                 disabled={saving}
                 value={editing.email}
+                onBlur={() => setEditTouched((t) => ({ ...t, email: true }))}
                 onChange={(e) => {
                   setEditing({ ...editing, email: e.target.value });
                   if (editError) setEditError('');
                 }}
-                className="input-field"
+                className={`input-field ${editEmailErr ? 'border-[var(--status-danger-border)]' : ''}`}
               />
+              {editEmailErr && (
+                <p className="mt-1 text-[11px] font-medium text-[var(--status-danger-fg)]">
+                  {editEmailErr}
+                </p>
+              )}
             </div>
             <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
               <button
@@ -865,7 +1182,21 @@ export default function KelolaAkunPage() {
         </form>
       </Modal>
 
-      {/* Konfirmasi Hapus Akun Aktif */}
+      {/* Konfirmasi Nonaktifkan Akun */}
+      <ConfirmModal
+        open={Boolean(deactivateTarget)}
+        onClose={() => setDeactivateTarget(null)}
+        onConfirm={async () => {
+          const target = deactivateTarget;
+          if (target) await deactivateUser(target.id);
+          setDeactivateTarget(null);
+        }}
+        title="Nonaktifkan Akun"
+        message={`Nonaktifkan akun "${deactivateTarget?.nama || ''}" (${deactivateTarget?.nimNip || ''})? Akun tidak bisa login, sesi aktif langsung dicabut, dan pilihan kelas pada periode yang belum disahkan dilepas. Seluruh arsip honorarium periode yang sudah disahkan tetap tersimpan aman dan akun bisa diaktifkan kembali kapan saja.`}
+        confirmLabel="Nonaktifkan"
+      />
+
+      {/* Konfirmasi Hapus Akun */}
       <ConfirmModal
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}

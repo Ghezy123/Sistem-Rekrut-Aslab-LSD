@@ -2,7 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { Modal } from './UI';
 import { useApp } from '../context/AppContext';
-import { isValidEmail, validatePasswordStrength } from '../utils/security';
+import {
+  isValidEmail,
+  isValidHumanName,
+  isValidUnandStudentEmail,
+  validatePasswordStrength,
+} from '../utils/security';
 
 export default function ProfileModal({ open, onClose }) {
   const { currentUser, updateProfile } = useApp();
@@ -12,8 +17,25 @@ export default function ProfileModal({ open, onClose }) {
   const [newPassword, setNewPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [touched, setTouched] = useState({ nama: false, email: false, newPassword: false });
   const wasOpenRef = useRef(false);
   const savingRef = useRef(false);
+
+  const isMahasiswa = currentUser?.role === 'mahasiswa';
+  const emailChanged =
+    email.trim().toLowerCase() !== String(currentUser?.email || '').trim().toLowerCase();
+
+  const namaErr = touched.nama && !isValidHumanName(nama)
+    ? 'Nama lengkap minimal 2 huruf (tanpa angka atau simbol aneh).'
+    : '';
+  const emailErr = touched.email
+    ? !isValidEmail(email)
+      ? 'Format email tidak valid.'
+      : isMahasiswa && emailChanged && !isValidUnandStudentEmail(email)
+      ? 'Email mahasiswa wajib menggunakan @student.unand.ac.id.'
+      : ''
+    : '';
+  const passFieldErr = touched.newPassword && newPassword ? validatePasswordStrength(newPassword) : '';
 
   useEffect(() => {
     if (open && !wasOpenRef.current && currentUser) {
@@ -22,10 +44,12 @@ export default function ProfileModal({ open, onClose }) {
       setCurrentPassword('');
       setNewPassword('');
       setError('');
+      setTouched({ nama: false, email: false, newPassword: false });
     } else if (!open && wasOpenRef.current) {
       setCurrentPassword('');
       setNewPassword('');
       setError('');
+      setTouched({ nama: false, email: false, newPassword: false });
       savingRef.current = false;
       setSaving(false);
     }
@@ -35,8 +59,14 @@ export default function ProfileModal({ open, onClose }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (savingRef.current || saving) return;
-    if (!nama.trim()) return setError('Nama lengkap wajib diisi.');
+    setTouched({ nama: true, email: true, newPassword: Boolean(newPassword) });
+    if (!isValidHumanName(nama)) {
+      return setError('Nama lengkap minimal 2 huruf (tanpa angka atau simbol aneh).');
+    }
     if (!isValidEmail(email)) return setError('Format email tidak valid.');
+    if (isMahasiswa && emailChanged && !isValidUnandStudentEmail(email)) {
+      return setError('Email mahasiswa wajib menggunakan @student.unand.ac.id.');
+    }
     if (newPassword) {
       if (!currentPassword) return setError('Masukkan kata sandi saat ini.');
       const passErr = validatePasswordStrength(newPassword);
@@ -100,12 +130,14 @@ export default function ProfileModal({ open, onClose }) {
             maxLength={80}
             disabled={saving}
             value={nama}
+            onBlur={() => setTouched((t) => ({ ...t, nama: true }))}
             onChange={(e) => {
               setNama(e.target.value);
               if (error) setError('');
             }}
-            className="input-field"
+            className={`input-field ${namaErr ? 'border-[var(--status-danger-border)]' : ''}`}
           />
+          {namaErr && <p className="mt-1 text-[11px] font-medium text-[var(--status-danger-fg)]">{namaErr}</p>}
         </div>
 
         <div>
@@ -118,12 +150,14 @@ export default function ProfileModal({ open, onClose }) {
             maxLength={100}
             disabled={saving}
             value={email}
+            onBlur={() => setTouched((t) => ({ ...t, email: true }))}
             onChange={(e) => {
               setEmail(e.target.value);
               if (error) setError('');
             }}
-            className="input-field"
+            className={`input-field ${emailErr ? 'border-[var(--status-danger-border)]' : ''}`}
           />
+          {emailErr && <p className="mt-1 text-[11px] font-medium text-[var(--status-danger-fg)]">{emailErr}</p>}
         </div>
 
         <div className="space-y-3 border-t border-[var(--border-default)] pt-4">
@@ -158,13 +192,17 @@ export default function ProfileModal({ open, onClose }) {
               disabled={saving}
               autoComplete="new-password"
               value={newPassword}
+              onBlur={() => setTouched((t) => ({ ...t, newPassword: true }))}
               onChange={(e) => {
                 setNewPassword(e.target.value);
                 if (error) setError('');
               }}
               placeholder="Min. 8 karakter (huruf & angka)"
-              className="input-field"
+              className={`input-field ${passFieldErr ? 'border-[var(--status-danger-border)]' : ''}`}
             />
+            {passFieldErr && (
+              <p className="mt-1 text-[11px] font-medium text-[var(--status-danger-fg)]">{passFieldErr}</p>
+            )}
           </div>
         </div>
 

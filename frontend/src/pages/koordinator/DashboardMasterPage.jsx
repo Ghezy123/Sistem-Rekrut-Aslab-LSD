@@ -82,6 +82,7 @@ const EMPTY_PERIOD = {
 export default function DashboardMasterPage() {
   const {
     applicants,
+    upgradingSchedules,
     periods,
     selectedPeriod,
     selectedPeriodId,
@@ -124,9 +125,11 @@ export default function DashboardMasterPage() {
 
   const isLocked = pengesahan.status === 'Disahkan';
   const waitingCount = applicants.filter((a) => a.statusBerkas === 'Menunggu Verifikasi').length;
-  const magangCount = applicants.filter(
-    (a) => a.statusBerkas === 'Terverifikasi' && Boolean(a.upgrading)
-  ).length;
+  const verifiedCount = applicants.filter((a) => a.statusBerkas === 'Terverifikasi').length;
+  const magangCount =
+    upgradingSchedules.length > 0
+      ? verifiedCount
+      : applicants.filter((a) => a.statusBerkas === 'Terverifikasi' && Boolean(a.upgrading)).length;
   const underMinCount = classes.filter((c) => (c.asisten || []).length < c.minAsisten).length;
 
   const q = query.trim().toLowerCase();
@@ -298,7 +301,10 @@ export default function DashboardMasterPage() {
     {
       label: 'Peserta Magang',
       value: magangCount,
-      hint: 'Tahap upgrading',
+      hint:
+        upgradingSchedules.length > 0
+          ? `${upgradingSchedules.length} sesi upgrading`
+          : 'Tahap upgrading',
       icon: GraduationCap,
       tone: 'bg-[#E9F9EF] text-[#157347]',
     },
@@ -530,6 +536,18 @@ export default function DashboardMasterPage() {
                         <p className="mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
                           {cls.lokasi}
                         </p>
+                        {(cls.asisten || []).some((a) => a.conflictReason) && (
+                          <span
+                            title={(cls.asisten || [])
+                              .filter((a) => a.conflictReason)
+                              .map((a) => `${a.nama}: ${a.conflictReason}`)
+                              .join(' | ')}
+                            className="mt-1 inline-flex items-center gap-1 rounded-full bg-[var(--status-warn-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--status-warn-fg)]"
+                          >
+                            <AlertTriangle className="h-2.5 w-2.5" />
+                            {(cls.asisten || []).filter((a) => a.conflictReason).length} override kuliah
+                          </span>
+                        )}
                       </div>
                       <div className="flex justify-center">
                         <span className="tabular inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--bg-subtle)] text-xs font-bold text-[var(--ink-primary)]">

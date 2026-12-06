@@ -14,10 +14,12 @@ import {
   Users,
   Bell,
   RefreshCw,
+  BookOpen,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { AuditLogModal, Avatar } from './UI';
 import ProfileModal from './ProfileModal';
+import MyScheduleModal from './MyScheduleModal';
 import { hasPermission } from '../utils/security';
 
 export const ROLE_META = {
@@ -38,6 +40,7 @@ export const ROLE_META = {
       { to: '/koordinator/dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { to: '/koordinator/verifikasi', label: 'Verifikasi Berkas', icon: FileCheck2 },
       { to: '/koordinator/nilai', label: 'Rekap Nilai', icon: Award },
+      { to: '/koordinator/jadwal', label: 'Jadwal Mengajar', icon: CalendarCheck },
     ],
   },
   kepala: {
@@ -267,6 +270,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const logoutRef = useRef(false);
@@ -278,6 +282,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
     periods,
     selectedPeriod,
     selectPeriod,
+    mySchedules,
     auditLogs,
     notifications,
     unreadNotifCount,
@@ -293,6 +298,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
       ? ROLE_META[role]
       : ROLE_META.mahasiswa;
   const canReadAudit = hasPermission(currentUser, 'audit:read');
+  const canEditPersonalSchedule = role === 'mahasiswa' || role === 'koordinator';
   const showPeriodSwitcher =
     (role === 'koordinator' || role === 'kepala') && periods.length > 1;
 
@@ -386,6 +392,22 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
               );
             })}
           </nav>
+
+          {canEditPersonalSchedule && (
+            <button
+              type="button"
+              onClick={() => setScheduleOpen(true)}
+              className="focus-ring mt-4 flex min-h-[38px] w-full items-center justify-between rounded-xl px-3 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)]"
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <BookOpen className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
+                Jadwal Kuliah Saya
+              </span>
+              <span className="tabular rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-primary)]">
+                {mySchedules.length}
+              </span>
+            </button>
+          )}
 
           {canReadAudit && (
             <button
@@ -500,6 +522,25 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
                   </NavLink>
                 );
               })}
+
+              {canEditPersonalSchedule && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    setScheduleOpen(true);
+                  }}
+                  className="flex min-h-[42px] w-full items-center justify-between rounded-xl px-3 text-[13px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]"
+                >
+                  <span className="inline-flex items-center gap-3">
+                    <BookOpen className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
+                    Jadwal Kuliah Saya
+                  </span>
+                  <span className="tabular rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold">
+                    {mySchedules.length}
+                  </span>
+                </button>
+              )}
 
               {canReadAudit && (
                 <button
@@ -650,6 +691,9 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
       </div>
 
       <ProfileModal open={profileOpen} onClose={() => setProfileOpen(false)} />
+      {canEditPersonalSchedule && (
+        <MyScheduleModal open={scheduleOpen} onClose={() => setScheduleOpen(false)} />
+      )}
       {canReadAudit && (
         <AuditLogModal open={auditOpen} onClose={() => setAuditOpen(false)} logs={auditLogs} />
       )}

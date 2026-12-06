@@ -9,7 +9,13 @@
 export const MAX_PDF_BYTES = 5 * 1024 * 1024; // 5 MB
 export const VALID_ROLES = ['mahasiswa', 'koordinator', 'kepala', 'admin'];
 export const VALID_DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+export const ID_WEEKDAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 export const VALID_DOC_TYPES = ['cv', 'transkrip'];
+
+const HUMAN_NAME_RE = /^(?=(?:.*[\p{L}]){2,})[\p{L}\s.,'-]{2,80}$/u;
+const UNAND_NIM_RE = /^\d{10}$/;
+const VIRTUAL_ROOM_RE =
+  /\b(online|zoom|google\s*meet|gmeet|discord|ms\s*teams|teams|daring|virtual|meet\.google)\b/i;
 
 const WINDOWS_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\s*\.|\s*$)/i;
 
@@ -172,6 +178,100 @@ export function isValidNimNip(code) {
   return /^[A-Za-z0-9]{4,24}$/.test(code.trim());
 }
 
+export function isValidHumanName(name) {
+  if (typeof name !== 'string') return false;
+  const clean = name.trim();
+  if (clean.length < 2 || clean.length > 80) return false;
+  return HUMAN_NAME_RE.test(clean);
+}
+
+export function isValidUnandNim(nim) {
+  return typeof nim === 'string' && UNAND_NIM_RE.test(nim.trim());
+}
+
+export function isValidUnandStudentEmail(email) {
+  return isValidEmail(email) && email.trim().toLowerCase().endsWith('@student.unand.ac.id');
+}
+
+export function validateIdentityByRole(role, { nimNip = '', nama = '', email = '' }, opts = {}) {
+  const cleanNama = sanitizeText(nama, 80);
+  const cleanNim = sanitizeText(nimNip, 24);
+  const rawEmail = typeof email === 'string' ? email.trim() : '';
+  const cleanEmail = sanitizeText(rawEmail, 100).toLowerCase();
+
+  if (!isValidHumanName(cleanNama)) {
+    return 'Nama lengkap minimal 2 huruf dan hanya boleh berisi huruf, spasi, titik, koma, tanda kutip, atau strip.';
+  }
+  if (role === 'mahasiswa') {
+    if (opts.allowLegacyNim ? !isValidNimNip(cleanNim) : !isValidUnandNim(cleanNim)) {
+      return opts.allowLegacyNim
+        ? 'NIM harus 4–24 karakter alfanumerik.'
+        : 'NIM mahasiswa wajib tepat 10 digit angka.';
+    }
+    if (!isValidEmail(rawEmail) || !isValidEmail(cleanEmail) || rawEmail.toLowerCase() !== cleanEmail) {
+      return 'Format email tidak valid.';
+    }
+    if (!opts.allowLegacyEmail && !isValidUnandStudentEmail(cleanEmail)) {
+      return 'Email mahasiswa wajib menggunakan domain @student.unand.ac.id.';
+    }
+    return '';
+  }
+  if (!isValidNimNip(cleanNim)) {
+    return 'NIM/NIP harus 4–24 karakter alfanumerik.';
+  }
+  if (!isValidEmail(rawEmail) || !isValidEmail(cleanEmail) || rawEmail.toLowerCase() !== cleanEmail) {
+    return 'Format email tidak valid.';
+  }
+  return '';
+}
+
+export function getTodayIsoWib(now = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(now);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // Fallback below
+  }
+  return now.toISOString().slice(0, 10);
+}
+
+export function getIndonesianDayFromIso(isoDate) {
+  if (!isValidIsoDate(isoDate)) return '';
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return ID_WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] || '';
+}
+
+export function formatIsoDateId(isoDate) {
+  if (!isValidIsoDate(isoDate)) return isoDate || '—';
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const hari = ID_WEEKDAYS[dt.getUTCDay()] || '';
+  const label = new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(dt);
+  return hari ? `${hari}, ${label}` : label;
+}
+
+export function isVirtualRoom(room) {
+  return typeof room === 'string' && VIRTUAL_ROOM_RE.test(room.trim());
+}
+
+export function formatJamRangeWib(jamMulai, jamSelesai) {
+  if (!jamMulai || !jamSelesai) return '';
+  return `${jamMulai.replace(':', '.')}–${jamSelesai.replace(':', '.')} WIB`;
+}
+
 export function isValidRole(role) {
   return VALID_ROLES.includes(role);
 }
@@ -290,7 +390,7 @@ export function downloadCsvFile(filename, csvLines) {
  */
 export const ROLE_PERMISSIONS = {
   mahasiswa: ['pendaftaran:submit', 'wawancara:confirm', 'jadwal:select'],
-  koordinator: ['master:manage', 'berkas:verify', 'nilai:manage'],
+  koordinator: ['master:manage', 'berkas:verify', 'nilai:manage', 'jadwal:select'],
   kepala: ['pengesahan:manage', 'honorarium:manage', 'audit:read'],
   admin: ['users:manage', 'audit:read'],
 };

@@ -26,7 +26,9 @@ import {
 import {
   generateId,
   isValidEmail,
-  isValidNimNip,
+  isValidHumanName,
+  isValidUnandNim,
+  isValidUnandStudentEmail,
   validatePasswordStrength,
   validatePdfFile,
 } from '../utils/security';
@@ -62,7 +64,33 @@ export default function PublicPendaftaranPage() {
   const [formError, setFormError] = useState('');
   const [previewDoc, setPreviewDoc] = useState(null);
   const [receipt, setReceipt] = useState(null);
+  const [touched, setTouched] = useState({
+    nim: false,
+    nama: false,
+    email: false,
+    password: false,
+    confirmPassword: false,
+  });
   const formLocked = !isPeriodOpen || submitting;
+
+  const nimErr = touched.nim && !isValidUnandNim(nim)
+    ? 'NIM wajib tepat 10 digit angka (contoh: 2311521001).'
+    : '';
+  const namaErr = touched.nama && !isValidHumanName(nama)
+    ? 'Nama lengkap minimal 2 huruf dan tidak boleh mengandung angka.'
+    : '';
+  const emailErr = touched.email
+    ? !isValidEmail(email)
+      ? 'Format email tidak valid.'
+      : !isValidUnandStudentEmail(email)
+      ? 'Email pendaftaran wajib menggunakan @student.unand.ac.id.'
+      : ''
+    : '';
+  const passFieldErr = touched.password ? validatePasswordStrength(password) : '';
+  const confirmErr =
+    touched.confirmPassword && password !== confirmPassword
+      ? 'Konfirmasi kata sandi tidak cocok.'
+      : '';
 
   const validateSchedules = (rows) => {
     if (!rows.length) return 'Minimal 1 jadwal kuliah wajib diisi.';
@@ -138,9 +166,21 @@ export default function PublicPendaftaranPage() {
     if (!isPeriodOpen || !publicPeriod) {
       return setFormError('Periode pendaftaran sedang ditutup.');
     }
-    if (!isValidNimNip(nim)) return setFormError('NIM harus 4–24 karakter alfanumerik.');
-    if (!nama.trim()) return setFormError('Nama lengkap wajib diisi.');
+    setTouched({
+      nim: true,
+      nama: true,
+      email: true,
+      password: true,
+      confirmPassword: true,
+    });
+    if (!isValidUnandNim(nim)) return setFormError('NIM mahasiswa wajib tepat 10 digit angka.');
+    if (!isValidHumanName(nama)) {
+      return setFormError('Nama lengkap minimal 2 huruf dan tidak boleh mengandung angka.');
+    }
     if (!isValidEmail(email)) return setFormError('Format email tidak valid.');
+    if (!isValidUnandStudentEmail(email)) {
+      return setFormError('Email mahasiswa wajib menggunakan domain @student.unand.ac.id.');
+    }
     const passErr = validatePasswordStrength(password);
     if (passErr) return setFormError(passErr);
     if (password !== confirmPassword) {
@@ -183,6 +223,7 @@ export default function PublicPendaftaranPage() {
       setPassword('');
       setConfirmPassword('');
       setShowPass(false);
+      setTouched({ nim: false, nama: false, email: false, password: false, confirmPassword: false });
       setCv({ fileObj: null, meta: null });
       setTranskrip({ fileObj: null, meta: null });
       setPreviewDoc(null);
@@ -470,17 +511,24 @@ export default function PublicPendaftaranPage() {
                       <input
                         id="pub-nim"
                         type="text"
-                        maxLength={24}
+                        inputMode="numeric"
+                        maxLength={10}
                         value={nim}
+                        onBlur={() => setTouched((t) => ({ ...t, nim: true }))}
                         onChange={(e) => {
                           setNim(e.target.value);
                           if (formError) setFormError('');
                         }}
-                        placeholder="Contoh: 2310511042"
+                        placeholder="Contoh: 2311521042"
                         disabled={formLocked}
-                        className="input-field tabular"
+                        className={`input-field tabular ${nimErr ? 'border-[var(--status-danger-border)]' : ''}`}
                         required
                       />
+                      {nimErr && (
+                        <p className="mt-1 text-[11px] font-medium text-[var(--status-danger-fg)]">
+                          {nimErr}
+                        </p>
+                      )}
                     </div>
                     <div>
                       <label htmlFor="pub-nama" className="mb-1.5 block text-xs font-semibold">
@@ -491,21 +539,27 @@ export default function PublicPendaftaranPage() {
                         type="text"
                         maxLength={80}
                         value={nama}
+                        onBlur={() => setTouched((t) => ({ ...t, nama: true }))}
                         onChange={(e) => {
                           setNama(e.target.value);
                           if (formError) setFormError('');
                         }}
                         placeholder="Nama sesuai KTM"
                         disabled={formLocked}
-                        className="input-field"
+                        className={`input-field ${namaErr ? 'border-[var(--status-danger-border)]' : ''}`}
                         required
                       />
+                      {namaErr && (
+                        <p className="mt-1 text-[11px] font-medium text-[var(--status-danger-fg)]">
+                          {namaErr}
+                        </p>
+                      )}
                     </div>
                   </div>
 
                   <div className="mt-4">
                     <label htmlFor="pub-email" className="mb-1.5 block text-xs font-semibold">
-                      Email Aktif *
+                      Email Mahasiswa UNAND *
                     </label>
                     <input
                       id="pub-email"
@@ -513,15 +567,21 @@ export default function PublicPendaftaranPage() {
                       autoComplete="email"
                       maxLength={100}
                       value={email}
+                      onBlur={() => setTouched((t) => ({ ...t, email: true }))}
                       onChange={(e) => {
                         setEmail(e.target.value);
                         if (formError) setFormError('');
                       }}
-                      placeholder="nama@student.ac.id"
+                      placeholder="nim@student.unand.ac.id"
                       disabled={formLocked}
-                      className="input-field"
+                      className={`input-field ${emailErr ? 'border-[var(--status-danger-border)]' : ''}`}
                       required
                     />
+                    {emailErr && (
+                      <p className="mt-1 text-[11px] font-medium text-[var(--status-danger-fg)]">
+                        {emailErr}
+                      </p>
+                    )}
                   </div>
 
                   <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -536,13 +596,14 @@ export default function PublicPendaftaranPage() {
                           autoComplete="new-password"
                           maxLength={128}
                           value={password}
+                          onBlur={() => setTouched((t) => ({ ...t, password: true }))}
                           onChange={(e) => {
                             setPassword(e.target.value);
                             if (formError) setFormError('');
                           }}
                           placeholder="Min. 8 karakter (huruf & angka)"
                           disabled={formLocked}
-                          className="input-field pr-16"
+                          className={`input-field pr-16 ${passFieldErr ? 'border-[var(--status-danger-border)]' : ''}`}
                           required
                         />
                         <button
@@ -554,6 +615,11 @@ export default function PublicPendaftaranPage() {
                           {showPass ? 'Tutup' : 'Lihat'}
                         </button>
                       </div>
+                      {passFieldErr && (
+                        <p className="mt-1 text-[11px] font-medium text-[var(--status-danger-fg)]">
+                          {passFieldErr}
+                        </p>
+                      )}
                     </div>
                     <div>
                       <label htmlFor="pub-pass2" className="mb-1.5 block text-xs font-semibold">
@@ -565,15 +631,21 @@ export default function PublicPendaftaranPage() {
                         autoComplete="new-password"
                         maxLength={128}
                         value={confirmPassword}
+                        onBlur={() => setTouched((t) => ({ ...t, confirmPassword: true }))}
                         onChange={(e) => {
                           setConfirmPassword(e.target.value);
                           if (formError) setFormError('');
                         }}
                         placeholder="Ulangi kata sandi"
                         disabled={formLocked}
-                        className="input-field"
+                        className={`input-field ${confirmErr ? 'border-[var(--status-danger-border)]' : ''}`}
                         required
                       />
+                      {confirmErr && (
+                        <p className="mt-1 text-[11px] font-medium text-[var(--status-danger-fg)]">
+                          {confirmErr}
+                        </p>
+                      )}
                     </div>
                   </div>
 

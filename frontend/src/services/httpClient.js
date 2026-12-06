@@ -62,11 +62,12 @@ export function setAuthToken(token) {
 }
 
 export class ApiError extends Error {
-  constructor(message, status = 0, details = null) {
+  constructor(message, status = 0, details = null, code = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.details = details;
+    this.code = code;
   }
 }
 
@@ -74,7 +75,7 @@ async function parseErrorMessage(res) {
   try {
     const text = await res.text();
     if (!text) {
-      return { message: `Permintaan gagal (${res.status}).`, details: null };
+      return { message: `Permintaan gagal (${res.status}).`, details: null, code: null };
     }
     const data = JSON.parse(text);
     const msg =
@@ -86,9 +87,14 @@ async function parseErrorMessage(res) {
     return {
       message: msg,
       details: data?.errors || data?.details || null,
+      code: typeof data?.code === 'string' ? data.code : null,
     };
   } catch {
-    return { message: `Permintaan gagal (${res.status} ${res.statusText || ''}).`.trim(), details: null };
+    return {
+      message: `Permintaan gagal (${res.status} ${res.statusText || ''}).`.trim(),
+      details: null,
+      code: null,
+    };
   }
 }
 
@@ -152,7 +158,7 @@ export async function request(path, options = {}) {
 
     if (!res.ok) {
       const err = await parseErrorMessage(res);
-      throw new ApiError(err.message, res.status, err.details);
+      throw new ApiError(err.message, res.status, err.details, err.code);
     }
 
     if (res.status === 204) return null;

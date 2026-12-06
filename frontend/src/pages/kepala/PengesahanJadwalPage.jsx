@@ -220,8 +220,16 @@ export default function PengesahanJadwalPage() {
                         <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-[var(--ink-primary)]">
                           {asisten.length > 0 ? (
                             asisten.map((a) => (
-                              <span key={a.id} className="truncate">
-                                {a.nama}
+                              <span key={a.id} className="inline-flex min-w-0 items-center gap-1">
+                                <span className="truncate">{a.nama}</span>
+                                {a.conflictReason && (
+                                  <span
+                                    title={`Override bentrok kuliah: ${a.conflictReason}`}
+                                    className="shrink-0 rounded bg-[var(--status-warn-bg)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--status-warn-fg)]"
+                                  >
+                                    Override
+                                  </span>
+                                )}
                               </span>
                             ))
                           ) : (
@@ -271,8 +279,24 @@ export default function PengesahanJadwalPage() {
                       <Calendar className="h-3.5 w-3.5 shrink-0" />
                       {cls.hari} · {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)} WIB
                     </p>
-                    <div className="break-words rounded-xl bg-[var(--bg-canvas)] p-3 text-xs text-[var(--ink-primary)]">
-                      {asisten.map((a) => a.nama).join(', ') || 'Belum ada asisten'}
+                    <div className="space-y-1 break-words rounded-xl bg-[var(--bg-canvas)] p-3 text-xs text-[var(--ink-primary)]">
+                      {asisten.length > 0 ? (
+                        asisten.map((a) => (
+                          <div key={a.id} className="flex flex-wrap items-center gap-1.5">
+                            <span>{a.nama}</span>
+                            {a.conflictReason && (
+                              <span
+                                title={a.conflictReason}
+                                className="rounded bg-[var(--status-warn-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--status-warn-fg)]"
+                              >
+                                Override: {a.conflictReason}
+                              </span>
+                            )}
+                          </div>
+                        ))
+                      ) : (
+                        <span className="text-[var(--ink-muted)]">Belum ada asisten</span>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <StatusBadge status={getRowStatus(ok)} />

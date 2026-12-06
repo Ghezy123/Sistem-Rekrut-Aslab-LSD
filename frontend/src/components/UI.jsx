@@ -34,6 +34,9 @@ export function Avatar({ name, tone = 'blue', size = 'md' }) {
 
 const STATUS_STYLE = {
   Aktif: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
+  'Aslab Aktif': { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },
+  Nonaktif: { pill: 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]', dot: 'bg-[#64748B]' },
+  Override: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
   Pending: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
   'Menunggu Aktivasi': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[#C27803]' },
   Terverifikasi: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[#157347]' },

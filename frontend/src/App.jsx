@@ -123,6 +123,14 @@ function AppRoutes() {
             </RequireRole>
           }
         />
+        <Route
+          path="/koordinator/jadwal"
+          element={
+            <RequireRole role="koordinator">
+              <PemilihanJadwalPage role="koordinator" />
+            </RequireRole>
+          }
+        />
 
         {/* Kepala Laboratorium */}
         <Route

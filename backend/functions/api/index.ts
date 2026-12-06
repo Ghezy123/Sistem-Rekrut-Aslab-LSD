@@ -8,20 +8,24 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
   APPLICATION_SELECT,
   CLASS_SELECT,
+  computeAslabIds,
   DEFAULT_APPROVAL,
   DEFAULT_HONOR,
   enforceRateLimit,
   fetchApplicationById,
   fetchClassById,
   fetchPeriodById,
+  fetchUserSchedulesMap,
   getAdminClient,
   isPeriodApproved,
+  isSingleUserAslab,
   mapApplication,
   mapApproval,
   mapAuditLog,
   mapClass,
   mapHonor,
   mapPeriod,
+  mapUpgradingSchedule,
   mapUser,
   pushAudit,
   pushNotification,
@@ -30,6 +34,7 @@ import {
   STORAGE_BUCKET,
   throwPgError,
   type AuthUser,
+  type MappedSchedule,
 } from './db.ts';
 import {
   ALLOWED_BERKAS_STATUS_INPUT,
@@ -40,23 +45,32 @@ import {
   buildCorsAndSecurityHeaders,
   dummyPasswordVerify,
   formatDateId,
+  formatJamRangeWib,
   formatTimeWib,
   generateSaltHex,
   generateSessionToken,
   getClientIp,
+  getIndonesianDayFromIso,
+  getTodayIsoWib,
   hashPasswordPbkdf2,
   hasValidPdfBytes,
   HttpError,
   isAllowedOrigin,
+  isTimeOverlap,
   isValidDay,
   isValidEmail,
+  isValidHumanName,
   isValidIsoDate,
   isValidNimNip,
   isValidRole,
   isValidTime24,
+  isValidUnandStudentEmail,
   isValidUuid,
+  isVirtualRoom,
   MAX_MULTIPART_BYTES,
+  normalizeRoomKey,
   parseAndValidateSchedules,
+  parseScheduleArray,
   parseStrictInt,
   readBoundedBytes,
   readJsonBody,
@@ -66,9 +80,11 @@ import {
   timeToMinutes,
   toHeaderSafeFilename,
   VALID_DOC_TYPES,
+  validateIdentityByRole,
   validatePasswordStrength,
   validateUploadedPdf,
   verifyPasswordPbkdf2,
+  type CleanScheduleItem,
   type UserRole,
 } from './security.ts';
 
@@ -133,7 +149,9 @@ async function requireAuth(req: Request, allowedRoles?: UserRole[]): Promise<{
 
   const { data, error } = await db
     .from('user_sessions')
-    .select('token_hash, expires_at, users!inner ( id, nim_nip, nama, email, role, status )')
+    .select(
+      'token_hash, expires_at, users!inner ( id, nim_nip, nama, email, role, status, is_direct_aslab )'
+    )
     .eq('token_hash', tokenHash)
     .gt('expires_at', new Date().toISOString())
     .maybeSingle();
@@ -150,8 +168,17 @@ async function requireAuth(req: Request, allowedRoles?: UserRole[]): Promise<{
   const u = Array.isArray((data as any).users) ? (data as any).users[0] : (data as any).users;
   if (!u || !isValidRole(u.role) || u.status !== 'Aktif') {
     await db.from('user_sessions').delete().eq('token_hash', tokenHash);
-    throw new HttpError('Akun tidak aktif atau telah dihapus.', 401);
+    throw new HttpError('Akun tidak aktif atau telah dinonaktifkan.', 401);
   }
+
+  const isAslab =
+    u.role === 'koordinator'
+      ? true
+      : u.role === 'mahasiswa'
+      ? u.is_direct_aslab
+        ? true
+        : await isSingleUserAslab(db, u.id)
+      : false;
 
   const user: AuthUser = {
     id: u.id,
@@ -160,6 +187,7 @@ async function requireAuth(req: Request, allowedRoles?: UserRole[]): Promise<{
     email: u.email,
     role: u.role,
     status: 'Aktif',
+    isAslab,
   };
 
   if (allowedRoles && !allowedRoles.includes(user.role)) {
@@ -285,11 +313,8 @@ async function handleRequest(req: Request): Promise<Response> {
     const rawPassword = fd.get('password');
     const periodeIdRaw = String(fd.get('periode_id') || '').trim();
 
-    if (!isValidNimNip(cleanNim)) throw new HttpError('NIM harus 4–24 karakter alfanumerik.', 400);
-    if (!cleanNama) throw new HttpError('Nama lengkap wajib diisi.', 400);
-    if (!isValidEmail(rawEmail) || !isValidEmail(cleanEmail) || rawEmail.toLowerCase() !== cleanEmail) {
-      throw new HttpError('Format email tidak valid.', 400);
-    }
+    const idErr = validateIdentityByRole('mahasiswa', cleanNim, cleanNama, rawEmail, cleanEmail);
+    if (idErr) throw new HttpError(idErr, 400);
     const passErr = validatePasswordStrength(rawPassword);
     if (passErr) throw new HttpError(passErr, 400);
     if (!isValidUuid(periodeIdRaw)) throw new HttpError('Periode pendaftaran tidak valid.', 400);
@@ -421,12 +446,16 @@ async function handleRequest(req: Request): Promise<Response> {
     const { data: userRow, error } = isEmailLookup
       ? await db
           .from('users')
-          .select('id, nim_nip, nama, email, role, status, password_salt, password_hash')
+          .select(
+            'id, nim_nip, nama, email, role, status, is_direct_aslab, password_salt, password_hash'
+          )
           .eq('email', clean)
           .maybeSingle()
       : await db
           .from('users')
-          .select('id, nim_nip, nama, email, role, status, password_salt, password_hash')
+          .select(
+            'id, nim_nip, nama, email, role, status, is_direct_aslab, password_salt, password_hash'
+          )
           .ilike('nim_nip', clean)
           .maybeSingle();
     if (error) throwPgError(error);
@@ -436,13 +465,19 @@ async function handleRequest(req: Request): Promise<Response> {
       throw new HttpError('NIM/Email atau kata sandi salah.', 401);
     }
 
-    // Verify password hash FIRST before revealing Pending status (anti-enumeration)
+    // Verify password hash FIRST before revealing Pending/Nonaktif status (anti-enumeration)
     const valid = await verifyPasswordPbkdf2(password, userRow.password_hash, userRow.password_salt);
     if (!valid) {
       throw new HttpError('NIM/Email atau kata sandi salah.', 401);
     }
     if (userRow.status === 'Pending') {
       throw new HttpError('Akun Anda masih menunggu aktivasi dari Admin.', 403);
+    }
+    if (userRow.status === 'Nonaktif') {
+      throw new HttpError(
+        'Akun Anda sedang dinonaktifkan oleh Admin. Hubungi pengelola lab untuk mengaktifkan kembali.',
+        403
+      );
     }
 
     const token = generateSessionToken();
@@ -456,6 +491,15 @@ async function handleRequest(req: Request): Promise<Response> {
     });
     if (sessErr) throwPgError(sessErr);
 
+    const isAslab =
+      userRow.role === 'koordinator'
+        ? true
+        : userRow.role === 'mahasiswa'
+        ? userRow.is_direct_aslab
+          ? true
+          : await isSingleUserAslab(db, userRow.id)
+        : false;
+
     scheduleCleanup(db);
 
     return jsonResponse(origin, {
@@ -467,6 +511,7 @@ async function handleRequest(req: Request): Promise<Response> {
         email: userRow.email,
         role: userRow.role,
         status: 'Aktif',
+        isAslab,
       },
     });
   }
@@ -495,7 +540,12 @@ async function handleRequest(req: Request): Promise<Response> {
     const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
     const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
 
-    if (!cleanNama) throw new HttpError('Nama lengkap wajib diisi.', 400);
+    if (!isValidHumanName(cleanNama)) {
+      throw new HttpError(
+        'Nama lengkap minimal 2 huruf dan hanya boleh berisi huruf, spasi, titik, koma, tanda kutip, atau strip.',
+        400
+      );
+    }
     if (!isValidEmail(rawEmail) || !isValidEmail(cleanEmail) || rawEmail.toLowerCase() !== cleanEmail) {
       throw new HttpError('Format email tidak valid.', 400);
     }
@@ -519,11 +569,19 @@ async function handleRequest(req: Request): Promise<Response> {
 
     const { data: prev, error: prevErr } = await db
       .from('users')
-      .select('id, nim_nip, nama, email, role, status, password_salt, password_hash')
+      .select('id, nim_nip, nama, email, role, status, is_direct_aslab, password_salt, password_hash')
       .eq('id', actor.id)
       .maybeSingle();
     if (prevErr) throwPgError(prevErr);
     if (!prev) throw new HttpError('Akun tidak ditemukan.', 404);
+
+    if (
+      prev.role === 'mahasiswa' &&
+      cleanEmail !== prev.email &&
+      !isValidUnandStudentEmail(cleanEmail)
+    ) {
+      throw new HttpError('Email mahasiswa wajib menggunakan domain @student.unand.ac.id.', 400);
+    }
 
     const { data: dupEmail, error: dupErr } = await db
       .from('users')
@@ -575,7 +633,186 @@ async function handleRequest(req: Request): Promise<Response> {
       );
     }
 
-    return jsonResponse(origin, mapUser(updated));
+    return jsonResponse(
+      origin,
+      mapUser(updated, actor.isAslab ? new Set([actor.id]) : new Set())
+    );
+  }
+
+  /* 1B. PERSONAL ACTIVE CLASS SCHEDULES (mahasiswa & koordinator ONLY; NOT admin/kepala) */
+  if (method === 'GET' && path === '/auth/schedules') {
+    const { user: actor } = await requireAuth(req, ['mahasiswa', 'koordinator']);
+    const [schedMap, { data: meta, error: metaErr }] = await Promise.all([
+      fetchUserSchedulesMap(db, [actor.id]),
+      db
+        .from('users')
+        .select('schedules_updated_at, schedules_change_reason')
+        .eq('id', actor.id)
+        .maybeSingle(),
+    ]);
+    if (metaErr) throwPgError(metaErr);
+    return jsonResponse(origin, {
+      schedules: schedMap.get(actor.id) || [],
+      updatedAt: meta?.schedules_updated_at || null,
+      changeReason: meta?.schedules_change_reason || '',
+    });
+  }
+
+  if (method === 'PUT' && path === '/auth/schedules') {
+    const { user: actor } = await requireAuth(req, ['mahasiswa', 'koordinator']);
+    await enforceRateLimit(
+      db,
+      `sched:u:${actor.id}`,
+      10,
+      60,
+      'Terlalu banyak perubahan jadwal kuliah. Coba sesaat lagi.'
+    );
+
+    const body = await readJsonBody(req);
+    const alasan = sanitizeText(body.alasan || '', 200);
+
+    const approvedIds = await fetchApprovedPeriodIdSet(db);
+
+    const { data: myApps, error: myAppErr } = await db
+      .from('applications')
+      .select('id, periode_id, status_berkas, wawancara, diumumkan')
+      .eq('user_id', actor.id);
+    if (myAppErr) throwPgError(myAppErr);
+
+    const unapprovedApps = (myApps || []).filter((a) => !approvedIds.has(a.periode_id));
+    const requireAtLeastOne = actor.role === 'mahasiswa' && unapprovedApps.length > 0;
+    const cleanSchedules = parseScheduleArray(body.schedules, { allowEmpty: !requireAtLeastOne });
+
+    const { conflicts, conflictingClassIds, conflictingCandidateAppIds, allMyUnapprovedClassIds } =
+      await detectPersonalScheduleConflicts(db, actor.id, cleanSchedules, approvedIds, unapprovedApps);
+
+    if (conflicts.length > 0 && alasan.length < 5) {
+      throw new HttpError(
+        'Perubahan jadwal kuliah bentrok dengan agenda lab aktif. Masukkan alasan perubahan minimal 5 karakter.',
+        422,
+        conflicts,
+        undefined,
+        'CONFLICT_REASON_REQUIRED'
+      );
+    }
+
+    const { data: prevSchedRows, error: prevSchedErr } = await db
+      .from('user_schedules')
+      .select('mata_kuliah, hari, jam_mulai, jam_selesai')
+      .eq('user_id', actor.id);
+    if (prevSchedErr) throwPgError(prevSchedErr);
+
+    const { error: delErr } = await db.from('user_schedules').delete().eq('user_id', actor.id);
+    if (delErr) throwPgError(delErr);
+
+    if (cleanSchedules.length > 0) {
+      const insertRows = cleanSchedules.map((s) => ({
+        user_id: actor.id,
+        mata_kuliah: s.mataKuliah,
+        hari: s.hari,
+        jam_mulai: s.jamMulai,
+        jam_selesai: s.jamSelesai,
+      }));
+      const { error: insErr } = await db.from('user_schedules').insert(insertRows);
+      if (insErr) {
+        if (prevSchedRows && prevSchedRows.length > 0) {
+          await db.from('user_schedules').insert(
+            prevSchedRows.map((r) => ({ ...r, user_id: actor.id }))
+          );
+        }
+        throwPgError(insErr);
+      }
+    }
+
+    const updatedAt = new Date().toISOString();
+    const { error: userUpdErr } = await db
+      .from('users')
+      .update({
+        schedules_updated_at: updatedAt,
+        schedules_change_reason: alasan,
+      })
+      .eq('id', actor.id);
+    if (userUpdErr) throwPgError(userUpdErr);
+
+    // Sync student_schedules on UNAPPROVED applications only (never mutate Disahkan archives)
+    for (const app of unapprovedApps) {
+      const { error: delSsErr } = await db
+        .from('student_schedules')
+        .delete()
+        .eq('application_id', app.id);
+      if (delSsErr) throwPgError(delSsErr);
+      if (cleanSchedules.length > 0) {
+        const { error: insSsErr } = await db.from('student_schedules').insert(
+          cleanSchedules.map((s) => ({
+            application_id: app.id,
+            mata_kuliah: s.mataKuliah,
+            hari: s.hari,
+            jam_mulai: s.jamMulai,
+            jam_selesai: s.jamSelesai,
+          }))
+        );
+        if (insSsErr) throwPgError(insSsErr);
+      }
+    }
+
+    if (allMyUnapprovedClassIds.length > 0) {
+      const nonConflicting = allMyUnapprovedClassIds.filter((cid) => !conflictingClassIds.has(cid));
+      if (nonConflicting.length > 0) {
+        await db
+          .from('class_assistants')
+          .update({ conflict_reason: '' })
+          .eq('user_id', actor.id)
+          .in('class_id', nonConflicting);
+      }
+      if (conflictingClassIds.size > 0) {
+        await db
+          .from('class_assistants')
+          .update({ conflict_reason: alasan })
+          .eq('user_id', actor.id)
+          .in('class_id', Array.from(conflictingClassIds));
+      }
+    }
+
+    for (const app of unapprovedApps) {
+      if (conflictingCandidateAppIds.has(app.id) && app.wawancara && typeof app.wawancara === 'object') {
+        const nextW = {
+          ...(app.wawancara as Record<string, unknown>),
+          konfirmasi: 'Reschedule',
+          rescheduleReason: alasan,
+        };
+        await db.from('applications').update({ wawancara: nextW }).eq('id', app.id);
+      }
+    }
+
+    const prevCount = prevSchedRows?.length || 0;
+    const summaryNew =
+      conflicts.length > 0
+        ? `${cleanSchedules.length} matkul (${conflicts.length} bentrok) — Alasan: ${alasan}`
+        : `${cleanSchedules.length} matkul${alasan ? ` — ${alasan}` : ''}`;
+    await pushAudit(db, actor, 'Ubah Jadwal Kuliah', `${prevCount} matkul`, summaryNew);
+
+    if (conflicts.length > 0) {
+      const topLabels = conflicts
+        .slice(0, 2)
+        .map((c) => c.label)
+        .join(', ');
+      const extraCnt = conflicts.length > 2 ? ` (+${conflicts.length - 2} lainnya)` : '';
+      await pushNotification(
+        db,
+        null,
+        'koordinator',
+        'Perubahan Jadwal Kuliah (Bentrok)',
+        `${actor.nama} ubah jadwal kuliah (bentrok: ${topLabels}${extraCnt}). Alasan: ${alasan}`
+      );
+    }
+
+    const freshMap = await fetchUserSchedulesMap(db, [actor.id]);
+    return jsonResponse(origin, {
+      schedules: freshMap.get(actor.id) || [],
+      updatedAt,
+      changeReason: alasan,
+      conflicts,
+    });
   }
 
   /* 2. ADMIN: USERS & ACTIVATION */
@@ -584,12 +821,13 @@ async function handleRequest(req: Request): Promise<Response> {
     const { data, error } = await db
       .from('users')
       .select(
-        'id, nim_nip, nama, email, role, status, pending_period_id, tanggal_daftar, created_at, pending_period:periods!pending_period_id ( nama )'
+        'id, nim_nip, nama, email, role, status, is_direct_aslab, pending_period_id, tanggal_daftar, schedules_updated_at, schedules_change_reason, created_at, pending_period:periods!pending_period_id ( nama )'
       )
       .order('created_at', { ascending: false })
       .limit(500);
     if (error) throwPgError(error);
-    return jsonResponse(origin, (data || []).map(mapUser));
+    const aslabIds = await computeAslabIds(db, data || []);
+    return jsonResponse(origin, (data || []).map((row) => mapUser(row, aslabIds)));
   }
 
   if (method === 'POST' && path === '/users') {
@@ -602,12 +840,9 @@ async function handleRequest(req: Request): Promise<Response> {
     const role = body.role;
     const password = body.password;
 
-    if (!isValidNimNip(cleanNim)) throw new HttpError('NIM/NIP 4–24 karakter alfanumerik.', 400);
-    if (!cleanNama) throw new HttpError('Nama lengkap wajib diisi.', 400);
-    if (!isValidEmail(rawEmail) || !isValidEmail(cleanEmail) || rawEmail.toLowerCase() !== cleanEmail) {
-      throw new HttpError('Format email tidak valid.', 400);
-    }
     if (!isValidRole(role)) throw new HttpError('Peran akun tidak valid.', 400);
+    const idErr = validateIdentityByRole(role, cleanNim, cleanNama, rawEmail, cleanEmail);
+    if (idErr) throw new HttpError(idErr, 400);
     const passErr = validatePasswordStrength(password);
     if (passErr) throw new HttpError(passErr, 400);
 
@@ -622,6 +857,7 @@ async function handleRequest(req: Request): Promise<Response> {
     const saltHex = generateSaltHex(16);
     const passwordHash = await hashPasswordPbkdf2(password as string, saltHex);
 
+    // Option A: Admin-created mahasiswa is directly eligible as active Aslab (no OR needed)
     const { data: created, error } = await db
       .from('users')
       .insert({
@@ -630,10 +866,11 @@ async function handleRequest(req: Request): Promise<Response> {
         email: cleanEmail,
         role,
         status: 'Aktif',
+        is_direct_aslab: role === 'mahasiswa',
         password_salt: saltHex,
         password_hash: passwordHash,
       })
-      .select('id, nim_nip, nama, email, role, status')
+      .select('id, nim_nip, nama, email, role, status, is_direct_aslab')
       .single();
     if (error || !created) throwPgError(error);
 
@@ -641,14 +878,15 @@ async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse(origin, mapUser(created), 201);
   }
 
-  const userActionMatch = path.match(/^\/users\/([^/]+)\/(reset-password|approve|reject)$/);
+  const userActionMatch = path.match(
+    /^\/users\/([^/]+)\/(reset-password|approve|reject|deactivate|reactivate)$/
+  );
   if (userActionMatch && method === 'POST') {
     const { user: actor } = await requireAuth(req, ['admin']);
     const targetId = assertUuidParam(userActionMatch[1], 'ID akun');
     const action = userActionMatch[2];
 
     if (action === 'approve') {
-      // Atomic RPC: locks user FOR UPDATE + checks period_approvals FOR SHARE (C-02, H-11)
       const { data: activated, error: rpcErr } = await db.rpc('approve_pending_user_atomic', {
         p_target_id: targetId,
         p_actor_id: actor.id,
@@ -656,15 +894,84 @@ async function handleRequest(req: Request): Promise<Response> {
         p_actor_role: actor.role,
       });
       if (rpcErr) throwPgError(rpcErr);
-      return jsonResponse(origin, activated);
+      return jsonResponse(origin, { ...activated, isAslab: false });
     }
 
     const { data: target, error: targetErr } = await db
       .from('users')
-      .select('id, nim_nip, nama, email, role, status')
+      .select('id, nim_nip, nama, email, role, status, is_direct_aslab, tanggal_daftar')
       .eq('id', targetId)
       .maybeSingle();
     if (targetErr) throwPgError(targetErr);
+
+    if (action === 'deactivate') {
+      if (!target) throw new HttpError('Akun tidak ditemukan.', 404);
+      if (targetId === actor.id) {
+        throw new HttpError('Tidak dapat menonaktifkan akun yang sedang Anda pakai.', 422);
+      }
+      if (target.status === 'Pending') {
+        throw new HttpError(
+          'Akun Pending belum aktif. Gunakan tombol Tolak di antrean aktivasi jika ingin membatalkan.',
+          422
+        );
+      }
+      if (target.status === 'Nonaktif') {
+        return jsonResponse(origin, mapUser(target, new Set()));
+      }
+
+      const { data: updated, error: updErr } = await db
+        .from('users')
+        .update({ status: 'Nonaktif' })
+        .eq('id', targetId)
+        .eq('status', 'Aktif')
+        .select('id, nim_nip, nama, email, role, status, is_direct_aslab, tanggal_daftar')
+        .maybeSingle();
+      if (updErr) throwPgError(updErr);
+      if (!updated) throw new HttpError('Akun tidak ditemukan atau sudah dinonaktifkan.', 409);
+
+      const { error: revErr } = await db.from('user_sessions').delete().eq('user_id', targetId);
+      if (revErr) throwPgError(revErr);
+      await removeUserFromUnapprovedClasses(db, targetId);
+
+      await pushAudit(
+        db,
+        actor,
+        'Nonaktifkan Akun',
+        `${target.nama} (${target.role}): Aktif`,
+        'Nonaktif'
+      );
+      return jsonResponse(origin, mapUser(updated, new Set()));
+    }
+
+    if (action === 'reactivate') {
+      if (!target) throw new HttpError('Akun tidak ditemukan.', 404);
+      if (target.status !== 'Nonaktif') {
+        throw new HttpError('Hanya akun berstatus Nonaktif yang dapat diaktifkan kembali.', 422);
+      }
+
+      const { data: updated, error: updErr } = await db
+        .from('users')
+        .update({ status: 'Aktif' })
+        .eq('id', targetId)
+        .eq('status', 'Nonaktif')
+        .select('id, nim_nip, nama, email, role, status, is_direct_aslab, tanggal_daftar')
+        .maybeSingle();
+      if (updErr) throwPgError(updErr);
+      if (!updated) throw new HttpError('Akun tidak ditemukan atau sudah aktif.', 409);
+
+      const isAslab = await isSingleUserAslab(db, targetId);
+      await pushAudit(
+        db,
+        actor,
+        'Aktifkan Kembali Akun',
+        `${target.nama} (${target.role}): Nonaktif`,
+        'Aktif'
+      );
+      return jsonResponse(
+        origin,
+        mapUser(updated, isAslab ? new Set([targetId]) : new Set())
+      );
+    }
 
     if (action === 'reset-password') {
       if (!target) throw new HttpError('Akun tidak ditemukan.', 404);
@@ -687,7 +994,7 @@ async function handleRequest(req: Request): Promise<Response> {
         .from('users')
         .update({ password_salt: nextSalt, password_hash: nextHash })
         .eq('id', targetId)
-        .eq('status', 'Aktif')
+        .in('status', ['Aktif', 'Nonaktif'])
         .select('id');
       if (updErr) throwPgError(updErr);
       if (!updated || updated.length === 0) throw new HttpError('Akun tidak ditemukan.', 404);
@@ -745,16 +1052,11 @@ async function handleRequest(req: Request): Promise<Response> {
     const cleanEmail = sanitizeText(rawEmail, 100).toLowerCase();
     const role = body.role;
 
-    if (!isValidNimNip(cleanNim)) throw new HttpError('NIM/NIP 4–24 karakter alfanumerik.', 400);
-    if (!cleanNama) throw new HttpError('Nama lengkap wajib diisi.', 400);
-    if (!isValidEmail(rawEmail) || !isValidEmail(cleanEmail) || rawEmail.toLowerCase() !== cleanEmail) {
-      throw new HttpError('Format email tidak valid.', 400);
-    }
     if (!isValidRole(role)) throw new HttpError('Peran akun tidak valid.', 400);
 
     const { data: prev, error: prevErr } = await db
       .from('users')
-      .select('id, nim_nip, nama, email, role, status')
+      .select('id, nim_nip, nama, email, role, status, is_direct_aslab')
       .eq('id', targetId)
       .maybeSingle();
     if (prevErr) throwPgError(prevErr);
@@ -763,16 +1065,24 @@ async function handleRequest(req: Request): Promise<Response> {
       throw new HttpError('Aktifkan akun pendaftar terlebih dahulu sebelum mengubah data.', 422);
     }
 
+    const idErr = validateIdentityByRole(role, cleanNim, cleanNama, rawEmail, cleanEmail, {
+      allowLegacyNim:
+        prev.role === 'mahasiswa' && cleanNim.toLowerCase() === String(prev.nim_nip).toLowerCase(),
+      allowLegacyEmail: prev.role === 'mahasiswa' && cleanEmail === String(prev.email).toLowerCase(),
+    });
+    if (idErr) throw new HttpError(idErr, 400);
+
     if (prev.role === 'admin' && role !== 'admin' && targetId === actor.id) {
       throw new HttpError('Tidak dapat mengubah peran akun Admin yang sedang dipakai.', 422);
     }
 
-    // H-10: Prevent changing role of a mahasiswa assigned in any Disahkan period
-    if (prev.role === 'mahasiswa' && role !== 'mahasiswa') {
+    const wasTeachingRole = prev.role === 'mahasiswa' || prev.role === 'koordinator';
+    const isTeachingRole = role === 'mahasiswa' || role === 'koordinator';
+    if (wasTeachingRole && !isTeachingRole) {
       await assertNotAssignedInApprovedPeriod(
         db,
         targetId,
-        'Tidak dapat mengubah peran asisten yang tercatat pada jadwal periode yang sudah disahkan.'
+        'Tidak dapat mengubah peran asisten/koordinator yang tercatat pada jadwal periode yang sudah disahkan.'
       );
     }
 
@@ -784,20 +1094,27 @@ async function handleRequest(req: Request): Promise<Response> {
     if (e2) throwPgError(e2);
     if (dupNim || dupEmail) throw new HttpError('NIM/NIP atau email sudah dipakai akun lain.', 409);
 
-    // Note: DB trigger trg_guard_last_active_admin atomically guards the last active admin (H-08)
+    const userUpdatePayload: Record<string, unknown> = {
+      nim_nip: cleanNim,
+      nama: cleanNama,
+      email: cleanEmail,
+      role,
+    };
+    if (prev.role === 'koordinator' && role === 'mahasiswa') {
+      userUpdatePayload.is_direct_aslab = true;
+    }
+
     const { data: updated, error: updErr } = await db
       .from('users')
-      .update({ nim_nip: cleanNim, nama: cleanNama, email: cleanEmail, role })
+      .update(userUpdatePayload)
       .eq('id', targetId)
-      .select('id, nim_nip, nama, email, role, status')
+      .select('id, nim_nip, nama, email, role, status, is_direct_aslab')
       .maybeSingle();
     if (updErr) throwPgError(updErr);
     if (!updated) throw new HttpError('Akun tidak ditemukan.', 404);
 
-    if (prev.role === 'mahasiswa' && role !== 'mahasiswa') {
-      // Remove unapproved teaching assignments when demoted/promoted out of mahasiswa role
-      const { error: rmErr } = await db.from('class_assistants').delete().eq('user_id', targetId);
-      if (rmErr) throwPgError(rmErr);
+    if (wasTeachingRole && !isTeachingRole) {
+      await removeUserFromUnapprovedClasses(db, targetId);
     }
 
     if (prev.role !== role && targetId !== actor.id) {
@@ -805,8 +1122,12 @@ async function handleRequest(req: Request): Promise<Response> {
       if (revErr) throwPgError(revErr);
     }
 
+    const isAslab = updated.status === 'Aktif' ? await isSingleUserAslab(db, targetId) : false;
     await pushAudit(db, actor, 'Edit Akun', `${prev.nama} (${prev.role})`, `${cleanNama} (${role})`);
-    return jsonResponse(origin, mapUser(updated));
+    return jsonResponse(
+      origin,
+      mapUser(updated, isAslab ? new Set([targetId]) : new Set())
+    );
   }
 
   if (userIdMatch && method === 'DELETE') {
@@ -851,7 +1172,7 @@ async function handleRequest(req: Request): Promise<Response> {
       .from('users')
       .delete()
       .eq('id', targetId)
-      .eq('status', 'Aktif')
+      .in('status', ['Aktif', 'Nonaktif'])
       .select('id');
     if (delErr) throwPgError(delErr);
     if (!deleted || deleted.length === 0) throw new HttpError('Akun tidak ditemukan.', 404);
@@ -997,7 +1318,7 @@ async function handleRequest(req: Request): Promise<Response> {
           .from('applications')
           .select('id, users!inner(id)', { count: 'exact', head: true })
           .eq('periode_id', periodId)
-          .eq('users.status', 'Aktif'),
+          .in('users.status', ['Aktif', 'Nonaktif']),
         db
           .from('applications')
           .select('id, users!inner(id)', { count: 'exact', head: true })
@@ -1144,20 +1465,343 @@ async function handleRequest(req: Request): Promise<Response> {
     return noContentResponse(origin);
   }
 
+  /* 3B. INTERVIEWERS & MASS PERIOD UPGRADING SCHEDULES */
+  if (method === 'GET' && path === '/interviewers') {
+    await requireAuth(req, ['koordinator']);
+    const { data: rows, error } = await db
+      .from('users')
+      .select('id, nama, role, status, is_direct_aslab')
+      .eq('status', 'Aktif')
+      .in('role', ['koordinator', 'mahasiswa'])
+      .order('nama', { ascending: true })
+      .limit(500);
+    if (error) throwPgError(error);
+    const aslabIds = await computeAslabIds(db, rows || []);
+    const list = (rows || [])
+      .filter((r) => aslabIds.has(r.id))
+      .map((r) => ({
+        id: r.id,
+        nama: r.nama,
+        role: r.role,
+        roleLabel: r.role === 'koordinator' ? 'Koordinator Lab' : 'Asisten Lab',
+      }))
+      .sort((a, b) => {
+        if (a.role !== b.role) return a.role === 'koordinator' ? -1 : 1;
+        return a.nama.localeCompare(b.nama, 'id');
+      });
+    return jsonResponse(origin, list);
+  }
+
+  if (method === 'GET' && path === '/upgrading-schedules') {
+    const { user: actor } = await requireAuth(req, ['mahasiswa', 'koordinator', 'kepala']);
+    const targetPid = await resolvePeriodId(
+      db,
+      url.searchParams.get('periodeId'),
+      actor.role === 'mahasiswa'
+    );
+    if (!targetPid) return jsonResponse(origin, []);
+
+    const { data, error } = await db
+      .from('period_upgrading_schedules')
+      .select('*')
+      .eq('periode_id', targetPid)
+      .order('tanggal', { ascending: true })
+      .order('jam_mulai', { ascending: true })
+      .limit(100);
+    if (error) throwPgError(error);
+    return jsonResponse(origin, (data || []).map(mapUpgradingSchedule));
+  }
+
+  if (method === 'POST' && path === '/upgrading-schedules/preview-conflicts') {
+    await requireAuth(req, ['koordinator']);
+    const body = await readJsonBody(req);
+    const targetPid = await resolvePeriodId(
+      db,
+      body.periodeId === undefined || body.periodeId === null ? null : String(body.periodeId)
+    );
+    if (!targetPid) throw new HttpError('Periode tidak ditemukan.', 404);
+    const tanggal = String(body.tanggal || '').trim();
+    const jamMulai = String(body.jamMulai || '').trim();
+    const jamSelesai = String(body.jamSelesai || '').trim();
+    const ruang = sanitizeText(body.ruang || 'Lab System Development', 50) || 'Lab System Development';
+    const excludeId = body.excludeId ? assertUuidParam(String(body.excludeId), 'ID sesi') : null;
+
+    if (!isValidIsoDate(tanggal)) throw new HttpError('Format tanggal tidak valid (YYYY-MM-DD).', 400);
+    if (!isValidTime24(jamMulai) || !isValidTime24(jamSelesai)) {
+      throw new HttpError('Format jam tidak valid (HH:MM).', 400);
+    }
+    if (timeToMinutes(jamMulai) >= timeToMinutes(jamSelesai)) {
+      throw new HttpError('Jam selesai harus setelah jam mulai.', 400);
+    }
+
+    let publishedAt: string | null = null;
+    if (excludeId) {
+      const { data: existingRow } = await db
+        .from('period_upgrading_schedules')
+        .select('created_at')
+        .eq('id', excludeId)
+        .maybeSingle();
+      publishedAt = existingRow?.created_at || null;
+    }
+
+    const preview = await checkUpgradingConflicts(db, {
+      periodeId: targetPid,
+      tanggal,
+      jamMulai,
+      jamSelesai,
+      ruang,
+      excludeId,
+      publishedAt,
+    });
+    return jsonResponse(origin, preview);
+  }
+
+  if (method === 'POST' && path === '/upgrading-schedules') {
+    const { user: actor } = await requireAuth(req, ['koordinator']);
+    const body = await readJsonBody(req);
+    const targetPid = await resolvePeriodId(
+      db,
+      body.periodeId === undefined || body.periodeId === null ? null : String(body.periodeId)
+    );
+    if (!targetPid) {
+      throw new HttpError('Buat periode rekrutmen terlebih dahulu sebelum menjadwalkan upgrading.', 422);
+    }
+    if (await isPeriodApproved(db, targetPid)) {
+      throw new HttpError('Jadwal upgrading terkunci setelah periode ini disahkan Kepala Lab.', 422);
+    }
+
+    const judul = sanitizeText(body.judul || 'Upgrading & Magang', 80) || 'Upgrading & Magang';
+    const tanggal = String(body.tanggal || '').trim();
+    const jamMulai = String(body.jamMulai || '').trim();
+    const jamSelesai = String(body.jamSelesai || '').trim();
+    const ruang = sanitizeText(body.ruang || 'Lab System Development', 50) || 'Lab System Development';
+    const catatan = sanitizeText(body.catatan || '', 200);
+    const overrideReason = sanitizeText(body.overrideReason || '', 200);
+
+    if (!isValidIsoDate(tanggal)) throw new HttpError('Format tanggal tidak valid (YYYY-MM-DD).', 400);
+    const todayWib = getTodayIsoWib();
+    if (tanggal < todayWib) {
+      throw new HttpError(`Tanggal upgrading tidak boleh sebelum hari ini (${todayWib}).`, 400);
+    }
+    if (!isValidTime24(jamMulai) || !isValidTime24(jamSelesai)) {
+      throw new HttpError('Format jam tidak valid (HH:MM).', 400);
+    }
+    if (timeToMinutes(jamMulai) >= timeToMinutes(jamSelesai)) {
+      throw new HttpError('Jam selesai harus setelah jam mulai.', 400);
+    }
+
+    const check = await checkUpgradingConflicts(db, {
+      periodeId: targetPid,
+      tanggal,
+      jamMulai,
+      jamSelesai,
+      ruang,
+      excludeId: null,
+      publishedAt: null,
+    });
+    if (check.conflicts.length > 0 && overrideReason.length < 5) {
+      throw new HttpError(
+        `Terdeteksi ${check.conflicts.length} potensi bentrok pada slot ini. Masukkan alasan override minimal 5 karakter jika tetap ingin menerbitkan.`,
+        422,
+        check.conflicts,
+        undefined,
+        'OVERRIDE_REASON_REQUIRED'
+      );
+    }
+
+    const { data: created, error } = await db
+      .from('period_upgrading_schedules')
+      .insert({
+        periode_id: targetPid,
+        judul,
+        tanggal,
+        jam_mulai: jamMulai,
+        jam_selesai: jamSelesai,
+        ruang,
+        catatan,
+        override_reason: check.conflicts.length > 0 ? overrideReason : '',
+        created_by: actor.id,
+      })
+      .select('*')
+      .single();
+    if (error || !created) throwPgError(error);
+
+    const jamLabel = formatJamRangeWib(jamMulai, jamSelesai);
+    const hariLabel = getIndonesianDayFromIso(tanggal);
+    await pushAudit(
+      db,
+      actor,
+      check.conflicts.length > 0 ? 'Tambah Jadwal Upgrading (Override)' : 'Tambah Jadwal Upgrading',
+      '—',
+      `${judul} · ${hariLabel}, ${tanggal} ${jamLabel} (${ruang})${
+        check.conflicts.length > 0 ? ` — Alasan: ${overrideReason}` : ''
+      }`
+    );
+    await pushNotification(
+      db,
+      null,
+      'mahasiswa',
+      `Jadwal Upgrading: ${judul}`,
+      `${hariLabel}, ${tanggal} · ${jamLabel} (${ruang})`
+    );
+    return jsonResponse(origin, mapUpgradingSchedule(created), 201);
+  }
+
+  const upgradingIdMatch = path.match(/^\/upgrading-schedules\/([^/]+)$/);
+  if (upgradingIdMatch && method === 'PATCH') {
+    const { user: actor } = await requireAuth(req, ['koordinator']);
+    const upgId = assertUuidParam(upgradingIdMatch[1], 'ID jadwal upgrading');
+    const body = await readJsonBody(req);
+
+    const { data: prev, error: prevErr } = await db
+      .from('period_upgrading_schedules')
+      .select('*')
+      .eq('id', upgId)
+      .maybeSingle();
+    if (prevErr) throwPgError(prevErr);
+    if (!prev) throw new HttpError('Jadwal upgrading tidak ditemukan.', 404);
+    if (await isPeriodApproved(db, prev.periode_id)) {
+      throw new HttpError('Jadwal upgrading terkunci setelah periode ini disahkan Kepala Lab.', 422);
+    }
+
+    const judul = sanitizeText(body.judul || prev.judul || 'Upgrading & Magang', 80) || 'Upgrading & Magang';
+    const tanggal = String(body.tanggal || prev.tanggal || '').slice(0, 10).trim();
+    const jamMulai = String(body.jamMulai || prev.jam_mulai || '').trim();
+    const jamSelesai = String(body.jamSelesai || prev.jam_selesai || '').trim();
+    const ruang = sanitizeText(body.ruang || prev.ruang || 'Lab System Development', 50) || 'Lab System Development';
+    const catatan = sanitizeText(body.catatan !== undefined ? body.catatan : prev.catatan || '', 200);
+    const overrideReason = sanitizeText(body.overrideReason || '', 200);
+
+    if (!isValidIsoDate(tanggal)) throw new HttpError('Format tanggal tidak valid (YYYY-MM-DD).', 400);
+    const prevTanggal = String(prev.tanggal || '').slice(0, 10);
+    const todayWib = getTodayIsoWib();
+    if (tanggal !== prevTanggal && tanggal < todayWib) {
+      throw new HttpError(`Tanggal upgrading tidak boleh sebelum hari ini (${todayWib}).`, 400);
+    }
+    if (!isValidTime24(jamMulai) || !isValidTime24(jamSelesai)) {
+      throw new HttpError('Format jam tidak valid (HH:MM).', 400);
+    }
+    if (timeToMinutes(jamMulai) >= timeToMinutes(jamSelesai)) {
+      throw new HttpError('Jam selesai harus setelah jam mulai.', 400);
+    }
+
+    const check = await checkUpgradingConflicts(db, {
+      periodeId: prev.periode_id,
+      tanggal,
+      jamMulai,
+      jamSelesai,
+      ruang,
+      excludeId: upgId,
+      publishedAt: prev.created_at,
+    });
+    const effectiveOverride =
+      overrideReason ||
+      (tanggal === prevTanggal &&
+      jamMulai === prev.jam_mulai &&
+      jamSelesai === prev.jam_selesai &&
+      normalizeRoomKey(ruang) === normalizeRoomKey(prev.ruang)
+        ? String(prev.override_reason || '')
+        : '');
+
+    if (check.conflicts.length > 0 && effectiveOverride.length < 5) {
+      throw new HttpError(
+        `Terdeteksi ${check.conflicts.length} potensi bentrok pada slot ini. Masukkan alasan override minimal 5 karakter jika tetap ingin menyimpan.`,
+        422,
+        check.conflicts,
+        undefined,
+        'OVERRIDE_REASON_REQUIRED'
+      );
+    }
+
+    const { data: updated, error: updErr } = await db
+      .from('period_upgrading_schedules')
+      .update({
+        judul,
+        tanggal,
+        jam_mulai: jamMulai,
+        jam_selesai: jamSelesai,
+        ruang,
+        catatan,
+        override_reason: check.conflicts.length > 0 ? effectiveOverride : '',
+      })
+      .eq('id', upgId)
+      .select('*')
+      .single();
+    if (updErr || !updated) throwPgError(updErr);
+
+    const jamLabel = formatJamRangeWib(jamMulai, jamSelesai);
+    const hariLabel = getIndonesianDayFromIso(tanggal);
+    await pushAudit(
+      db,
+      actor,
+      'Ubah Jadwal Upgrading',
+      `${prev.judul} (${prevTanggal})`,
+      `${judul} · ${hariLabel}, ${tanggal} ${jamLabel} (${ruang})`
+    );
+    await pushNotification(
+      db,
+      null,
+      'mahasiswa',
+      `Perubahan Upgrading: ${judul}`,
+      `${hariLabel}, ${tanggal} · ${jamLabel} (${ruang})`
+    );
+    return jsonResponse(origin, mapUpgradingSchedule(updated));
+  }
+
+  if (upgradingIdMatch && method === 'DELETE') {
+    const { user: actor } = await requireAuth(req, ['koordinator']);
+    const upgId = assertUuidParam(upgradingIdMatch[1], 'ID jadwal upgrading');
+
+    const { data: prev, error: prevErr } = await db
+      .from('period_upgrading_schedules')
+      .select('id, periode_id, judul, tanggal')
+      .eq('id', upgId)
+      .maybeSingle();
+    if (prevErr) throwPgError(prevErr);
+    if (!prev) throw new HttpError('Jadwal upgrading tidak ditemukan.', 404);
+    if (await isPeriodApproved(db, prev.periode_id)) {
+      throw new HttpError('Jadwal upgrading terkunci setelah periode ini disahkan Kepala Lab.', 422);
+    }
+
+    const { error: delErr } = await db
+      .from('period_upgrading_schedules')
+      .delete()
+      .eq('id', upgId);
+    if (delErr) throwPgError(delErr);
+
+    await pushAudit(
+      db,
+      actor,
+      'Hapus Jadwal Upgrading',
+      `${prev.judul} (${String(prev.tanggal).slice(0, 10)})`,
+      'Dihapus'
+    );
+    return noContentResponse(origin);
+  }
+
   /* 4. APPLICATIONS & PDF STREAMING */
   if (method === 'GET' && path === '/applications/me') {
     const { user: actor } = await requireAuth(req, ['mahasiswa']);
-    const { data, error } = await db
-      .from('applications')
-      .select(APPLICATION_SELECT)
-      .eq('user_id', actor.id)
-      .order('created_at', { ascending: false })
-      .limit(100);
+    const [{ data, error }, liveMap, approvedIds] = await Promise.all([
+      db
+        .from('applications')
+        .select(APPLICATION_SELECT)
+        .eq('user_id', actor.id)
+        .order('created_at', { ascending: false })
+        .limit(100),
+      fetchUserSchedulesMap(db, [actor.id]),
+      fetchApprovedPeriodIdSet(db),
+    ]);
     if (error) throwPgError(error);
-    // Mask unannounced draft grades & statusKelulusan (OWASP API3 / M-02)
     return jsonResponse(
       origin,
-      (data || []).map((row) => mapApplication(row, { maskUnannounced: true }))
+      (data || []).map((row) =>
+        mapApplication(row, {
+          maskUnannounced: true,
+          isApprovedPeriod: approvedIds.has(row.periode_id),
+          liveSchedulesByUser: liveMap,
+        })
+      )
     );
   }
 
@@ -1167,16 +1811,36 @@ async function handleRequest(req: Request): Promise<Response> {
     const targetPid = await resolvePeriodId(db, requestedPid);
     if (!targetPid) return jsonResponse(origin, []);
 
-    const { data, error } = await db
+    const approved = await isPeriodApproved(db, targetPid);
+    const query = db
       .from('applications')
       .select(APPLICATION_SELECT)
       .eq('periode_id', targetPid)
-      .eq('users.status', 'Aktif')
       .eq('users.role', 'mahasiswa')
       .order('created_at', { ascending: false })
       .limit(500);
+
+    const { data, error } = approved
+      ? await query.in('users.status', ['Aktif', 'Nonaktif'])
+      : await query.eq('users.status', 'Aktif');
     if (error) throwPgError(error);
-    return jsonResponse(origin, (data || []).map((row) => mapApplication(row)));
+
+    const rows = data || [];
+    const liveMap = approved
+      ? undefined
+      : await fetchUserSchedulesMap(
+          db,
+          rows.map((r) => r.user_id)
+        );
+    return jsonResponse(
+      origin,
+      rows.map((row) =>
+        mapApplication(row, {
+          isApprovedPeriod: approved,
+          liveSchedulesByUser: liveMap,
+        })
+      )
+    );
   }
 
   if (method === 'POST' && path === '/applications') {
@@ -1197,7 +1861,14 @@ async function handleRequest(req: Request): Promise<Response> {
 
     const cleanSchedules = parseAndValidateSchedules(fd.get('jadwal_kuliah'));
 
-    // Pre-check period & duplicate BEFORE buffering PDF bytes (L-06)
+    // Pre-check Option A eligibility, period & duplicate BEFORE buffering PDF bytes (L-06)
+    if (actor.isAslab) {
+      throw new HttpError(
+        'Anda sudah berstatus Aslab aktif dan otomatis dapat memilih jadwal mengajar tanpa mendaftar ulang.',
+        422
+      );
+    }
+
     const { data: periodRow, error: perErr } = await db
       .from('periods')
       .select('id, status')
@@ -1260,7 +1931,7 @@ async function handleRequest(req: Request): Promise<Response> {
       });
       if (rpcErr) throwPgError(rpcErr);
 
-      // Committed — clear rollback list BEFORE post-commit read (M-05)
+      // Committed — clear rollback list BEFORE post-commit sync & read (M-05)
       uploaded.length = 0;
       createdAppId = appId;
     } catch (err) {
@@ -1268,9 +1939,27 @@ async function handleRequest(req: Request): Promise<Response> {
       throw err;
     }
 
+    await db.from('user_schedules').delete().eq('user_id', actor.id);
+    if (cleanSchedules.length > 0) {
+      await db.from('user_schedules').insert(
+        cleanSchedules.map((s) => ({
+          user_id: actor.id,
+          mata_kuliah: s.mataKuliah,
+          hari: s.hari,
+          jam_mulai: s.jamMulai,
+          jam_selesai: s.jamSelesai,
+        }))
+      );
+    }
+
+    const liveMap = await fetchUserSchedulesMap(db, [actor.id]);
     return jsonResponse(
       origin,
-      await fetchApplicationById(db, createdAppId, { maskUnannounced: true }),
+      await fetchApplicationById(db, createdAppId, {
+        maskUnannounced: true,
+        isApprovedPeriod: false,
+        liveSchedulesByUser: liveMap,
+      }),
       201
     );
   }
@@ -1329,7 +2018,7 @@ async function handleRequest(req: Request): Promise<Response> {
 
     // deno-lint-ignore no-explicit-any
     const owner = Array.isArray((appRow as any).users) ? (appRow as any).users[0] : (appRow as any).users;
-    if (!owner || owner.status !== 'Aktif') {
+    if (!owner || owner.status === 'Pending') {
       throw new HttpError('Akun pendaftar belum diaktifkan Admin.', 422);
     }
 
@@ -1358,7 +2047,7 @@ async function handleRequest(req: Request): Promise<Response> {
   }
 
   const appActionMatch = path.match(
-    /^\/applications\/([^/]+)\/(verify|interview-schedule|upgrading-schedule|interview-confirm|grades)$/
+    /^\/applications\/([^/]+)\/(verify|interview-schedule|interview-status|upgrading-schedule|interview-confirm|grades)$/
   );
   if (appActionMatch && method === 'PATCH') {
     const appId = assertUuidParam(appActionMatch[1], 'ID pendaftaran');
@@ -1448,7 +2137,12 @@ async function handleRequest(req: Request): Promise<Response> {
     // deno-lint-ignore no-explicit-any
     const owner = Array.isArray((prev as any).users) ? (prev as any).users[0] : (prev as any).users;
     if (!owner || owner.status !== 'Aktif') {
-      throw new HttpError('Akun pendaftar belum diaktifkan Admin.', 422);
+      throw new HttpError(
+        owner?.status === 'Nonaktif'
+          ? 'Akun pendaftar sedang dinonaktifkan oleh Admin.'
+          : 'Akun pendaftar belum diaktifkan Admin.',
+        422
+      );
     }
 
     const approved = await isPeriodApproved(db, prev.periode_id);
@@ -1538,19 +2232,112 @@ async function handleRequest(req: Request): Promise<Response> {
       if (prev.diumumkan) {
         throw new HttpError('Jadwal wawancara tidak dapat diubah setelah hasil diumumkan.', 422);
       }
-      const tanggal = sanitizeText(body.tanggal, 40);
-      const jam = sanitizeText(body.jam, 30);
-      const ruang = sanitizeText(body.ruang, 50);
-      const pewawancara = sanitizeText(body.pewawancara || 'Tim Seleksi Lab', 60) || 'Tim Seleksi Lab';
-      if (!tanggal || !jam || !ruang) {
-        throw new HttpError('Tanggal, waktu, dan ruangan wawancara wajib diisi.', 400);
-      }
 
       const prevW = (prev.wawancara && typeof prev.wawancara === 'object'
         ? prev.wawancara
-        : null) as Record<string, string> | null;
+        : null) as Record<string, unknown> | null;
+
+      const tanggal = String(body.tanggal || '').trim();
+      const jamMulai = String(body.jamMulai || '').trim();
+      const jamSelesai = String(body.jamSelesai || '').trim();
+      const ruang = sanitizeText(body.ruang, 50);
+      const overrideReason = sanitizeText(body.overrideReason || '', 200);
+
+      if (!isValidIsoDate(tanggal)) {
+        throw new HttpError('Format tanggal wawancara tidak valid (YYYY-MM-DD).', 400);
+      }
+      const prevTanggal = typeof prevW?.tanggal === 'string' ? prevW.tanggal.slice(0, 10) : '';
+      const todayWib = getTodayIsoWib();
+      if (tanggal !== prevTanggal && tanggal < todayWib) {
+        throw new HttpError(`Tanggal wawancara tidak boleh sebelum hari ini (${todayWib}).`, 400);
+      }
+      if (!isValidTime24(jamMulai) || !isValidTime24(jamSelesai)) {
+        throw new HttpError('Format jam mulai/selesai wawancara tidak valid (HH:MM).', 400);
+      }
+      if (timeToMinutes(jamMulai) >= timeToMinutes(jamSelesai)) {
+        throw new HttpError('Jam selesai wawancara harus setelah jam mulai.', 400);
+      }
+      if (!ruang) {
+        throw new HttpError('Ruangan wawancara wajib diisi.', 400);
+      }
+
+      const rawIds: unknown[] = Array.isArray(body.pewawancaraIds) ? body.pewawancaraIds : [];
+      const pewawancaraIds = Array.from(
+        new Set(rawIds.map((v: unknown) => String(v || '').trim()).filter(Boolean))
+      );
+      if (pewawancaraIds.length === 0) {
+        throw new HttpError('Pilih minimal 1 pewawancara (Koordinator Lab atau Asisten Lab aktif).', 400);
+      }
+      if (pewawancaraIds.length > 10) {
+        throw new HttpError('Maksimal 10 pewawancara per sesi wawancara.', 400);
+      }
+      for (const pid of pewawancaraIds) {
+        if (!isValidUuid(pid)) throw new HttpError('ID pewawancara tidak valid.', 400);
+        if (pid === prev.user_id) {
+          throw new HttpError('Peserta tidak dapat menjadi pewawancara bagi dirinya sendiri.', 422);
+        }
+      }
+
+      const { data: intRows, error: intErr } = await db
+        .from('users')
+        .select('id, nama, role, status, is_direct_aslab')
+        .in('id', pewawancaraIds);
+      if (intErr) throwPgError(intErr);
+
+      const eligibleAslabIds = await computeAslabIds(db, intRows || []);
+      const validById = new Map<string, { id: string; nama: string; role: string }>();
+      for (const r of intRows || []) {
+        if (
+          r.status === 'Aktif' &&
+          (r.role === 'koordinator' || r.role === 'mahasiswa') &&
+          eligibleAslabIds.has(r.id)
+        ) {
+          validById.set(r.id, r);
+        }
+      }
+      if (validById.size !== pewawancaraIds.length) {
+        throw new HttpError(
+          'Salah satu pewawancara tidak aktif atau bukan Koordinator/Asisten Lab.',
+          422
+        );
+      }
+      const orderedInterviewers = pewawancaraIds.map((id) => validById.get(id)!);
+
+      const conflicts = await checkInterviewConflicts(db, {
+        appId,
+        candidateUserId: prev.user_id,
+        candidateName: owner.nama,
+        periodeId: prev.periode_id,
+        tanggal,
+        jamMulai,
+        jamSelesai,
+        ruang,
+        interviewers: orderedInterviewers,
+      });
+
+      const jam = formatJamRangeWib(jamMulai, jamSelesai);
+      const hari = getIndonesianDayFromIso(tanggal);
       const slotUnchanged =
-        prevW && prevW.tanggal === tanggal && prevW.jam === jam && prevW.ruang === ruang;
+        prevW &&
+        prevW.tanggal === tanggal &&
+        prevW.jamMulai === jamMulai &&
+        prevW.jamSelesai === jamSelesai &&
+        normalizeRoomKey(String(prevW.ruang || '')) === normalizeRoomKey(ruang);
+
+      const effectiveOverride =
+        overrideReason ||
+        (slotUnchanged && typeof prevW?.overrideReason === 'string' ? prevW.overrideReason : '');
+
+      if (conflicts.length > 0 && effectiveOverride.length < 5) {
+        throw new HttpError(
+          `Terdeteksi ${conflicts.length} bentrok jadwal wawancara. Masukkan alasan override minimal 5 karakter jika tetap ingin menyimpan.`,
+          422,
+          conflicts,
+          undefined,
+          'OVERRIDE_REASON_REQUIRED'
+        );
+      }
+
       const status =
         body.status === 'Lolos'
           ? 'Lolos'
@@ -1559,24 +2346,120 @@ async function handleRequest(req: Request): Promise<Response> {
           : prevW?.status === 'Lolos'
           ? 'Lolos'
           : 'Dijadwalkan';
-      const konfirmasi = slotUnchanged ? prevW?.konfirmasi || 'Menunggu' : 'Menunggu';
+      const konfirmasi = slotUnchanged ? String(prevW?.konfirmasi || 'Menunggu') : 'Menunggu';
+      const pewawancara = orderedInterviewers.map((x) => x.nama).join(', ');
 
-      const wawancara = { tanggal, jam, ruang, pewawancara, status, konfirmasi };
+      const wawancara: Record<string, unknown> = {
+        tanggal,
+        hari,
+        jamMulai,
+        jamSelesai,
+        jam,
+        ruang,
+        pewawancaraIds,
+        pewawancara,
+        status,
+        konfirmasi,
+        overrideReason: conflicts.length > 0 ? effectiveOverride : '',
+        conflictsSummary: conflicts.map((c) => c.detail),
+      };
+      if (slotUnchanged && typeof prevW?.rescheduleReason === 'string' && prevW.rescheduleReason) {
+        wawancara.rescheduleReason = prevW.rescheduleReason;
+      }
+
       const { error: updErr } = await db
         .from('applications')
         .update({ wawancara })
         .eq('id', appId);
       if (updErr) throwPgError(updErr);
 
-      await pushAudit(db, actor, 'Atur Jadwal Wawancara', owner.nama, `${tanggal} ${jam}`);
+      await pushAudit(
+        db,
+        actor,
+        conflicts.length > 0 ? 'Atur Jadwal Wawancara (Override)' : 'Atur Jadwal Wawancara',
+        owner.nama,
+        `${hari}, ${tanggal} ${jam} (${pewawancara})${
+          conflicts.length > 0 ? ` — Alasan: ${effectiveOverride}` : ''
+        }`
+      );
       await pushNotification(
         db,
         prev.user_id,
         null,
         'Jadwal Wawancara',
-        `${tanggal} · ${jam} (${ruang})`
+        `${hari}, ${tanggal} · ${jam} (${ruang})`
       );
-      return jsonResponse(origin, await fetchApplicationById(db, appId));
+      for (const iv of orderedInterviewers) {
+        if (iv.id !== actor.id) {
+          await pushNotification(
+            db,
+            iv.id,
+            null,
+            'Tugas Pewawancara',
+            `Wawancara ${owner.nama}: ${hari}, ${tanggal} · ${jam} (${ruang})`
+          );
+        }
+      }
+
+      const liveMap = await fetchUserSchedulesMap(db, [prev.user_id]);
+      return jsonResponse(
+        origin,
+        await fetchApplicationById(db, appId, { isApprovedPeriod: false, liveSchedulesByUser: liveMap })
+      );
+    }
+
+    if (action === 'interview-status') {
+      if (approved) {
+        throw new HttpError('Status wawancara terkunci setelah jadwal periode ini disahkan.', 422);
+      }
+      if (prev.status_berkas !== 'Terverifikasi') {
+        throw new HttpError('Verifikasi berkas terlebih dahulu.', 422);
+      }
+      if (prev.diumumkan) {
+        throw new HttpError('Status wawancara tidak dapat diubah setelah hasil diumumkan.', 422);
+      }
+      if (!prev.wawancara || typeof prev.wawancara !== 'object') {
+        throw new HttpError(
+          'Atur jadwal wawancara terlebih dahulu sebelum menandai kelulusan wawancara.',
+          422
+        );
+      }
+      const nextStatus = body.status;
+      if (nextStatus !== 'Lolos' && nextStatus !== 'Dijadwalkan') {
+        throw new HttpError('Status wawancara harus Dijadwalkan atau Lolos.', 400);
+      }
+      const prevW = prev.wawancara as Record<string, unknown>;
+      const prevStatus = String(prevW.status || 'Dijadwalkan');
+      if (prevStatus === nextStatus) {
+        const liveMap = await fetchUserSchedulesMap(db, [prev.user_id]);
+        return jsonResponse(
+          origin,
+          await fetchApplicationById(db, appId, { isApprovedPeriod: false, liveSchedulesByUser: liveMap })
+        );
+      }
+
+      const nextW = { ...prevW, status: nextStatus };
+      const { error: updErr } = await db
+        .from('applications')
+        .update({ wawancara: nextW })
+        .eq('id', appId);
+      if (updErr) throwPgError(updErr);
+
+      await pushAudit(db, actor, 'Status Wawancara', `${owner.nama}: ${prevStatus}`, nextStatus);
+      if (nextStatus === 'Lolos') {
+        await pushNotification(
+          db,
+          prev.user_id,
+          null,
+          'Lolos Wawancara',
+          'Selamat! Anda dinyatakan lolos tahap wawancara. Pantau jadwal upgrading di Status Seleksi.'
+        );
+      }
+      const liveMap = await fetchUserSchedulesMap(db, [prev.user_id]);
+      return jsonResponse(
+        origin,
+        await fetchApplicationById(db, appId, { isApprovedPeriod: false, liveSchedulesByUser: liveMap })
+      );
     }
 
     if (action === 'upgrading-schedule') {
@@ -1609,12 +2492,7 @@ async function handleRequest(req: Request): Promise<Response> {
           : 'Dijadwalkan';
 
       const upgrading = { tanggal, jam, ruang, status };
-      const updateObj: Record<string, unknown> = { upgrading };
-      if (prev.wawancara && (prev.wawancara as Record<string, string>).status === 'Dijadwalkan') {
-        updateObj.wawancara = { ...(prev.wawancara as Record<string, unknown>), status: 'Lolos' };
-      }
-
-      const { error: updErr } = await db.from('applications').update(updateObj).eq('id', appId);
+      const { error: updErr } = await db.from('applications').update({ upgrading }).eq('id', appId);
       if (updErr) throwPgError(updErr);
 
       await pushAudit(db, actor, 'Atur Jadwal Upgrading', owner.nama, `${tanggal} ${jam}`);
@@ -1625,7 +2503,11 @@ async function handleRequest(req: Request): Promise<Response> {
         'Jadwal Upgrading',
         `${tanggal} · ${jam} (${ruang})`
       );
-      return jsonResponse(origin, await fetchApplicationById(db, appId));
+      const liveMap = await fetchUserSchedulesMap(db, [prev.user_id]);
+      return jsonResponse(
+        origin,
+        await fetchApplicationById(db, appId, { isApprovedPeriod: false, liveSchedulesByUser: liveMap })
+      );
     }
 
     // action === 'grades'
@@ -1709,15 +2591,17 @@ async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse(origin, await fetchApplicationById(db, appId));
   }
 
-  /* 5. SCHEDULES */
+  /* 5. SCHEDULES (mahasiswa aslab & koordinator) */
   if (method === 'POST' && path === '/schedules/select') {
-    const { user: actor } = await requireAuth(req, ['mahasiswa']);
+    const { user: actor } = await requireAuth(req, ['mahasiswa', 'koordinator']);
     const body = await readJsonBody(req);
     const classId = assertUuidParam(String(body.classId || ''), 'ID kelas');
+    const overrideReason = sanitizeText(body.overrideReason || '', 200);
 
     const { data: selectedClassId, error } = await db.rpc('select_teaching_schedule', {
       p_class_id: classId,
       p_user_id: actor.id,
+      p_override_reason: overrideReason,
     });
     if (error) throwPgError(error);
     return jsonResponse(origin, await fetchClassById(db, selectedClassId));
@@ -1725,7 +2609,7 @@ async function handleRequest(req: Request): Promise<Response> {
 
   const schedMatch = path.match(/^\/schedules\/([^/]+)$/);
   if (schedMatch && method === 'DELETE') {
-    const { user: actor } = await requireAuth(req, ['mahasiswa']);
+    const { user: actor } = await requireAuth(req, ['mahasiswa', 'koordinator']);
     const classId = assertUuidParam(schedMatch[1], 'ID kelas');
 
     const { data: cls, error: clsErr } = await db
@@ -2050,6 +2934,521 @@ async function removeUserFromPeriodClasses(db: any, userId: string, periodeId: s
   }
 }
 
+// deno-lint-ignore no-explicit-any
+async function fetchApprovedPeriodIdSet(db: any): Promise<Set<string>> {
+  const { data, error } = await db
+    .from('period_approvals')
+    .select('periode_id')
+    .eq('status', 'Disahkan');
+  if (error) throwPgError(error);
+  return new Set((data || []).map((r: { periode_id: string }) => r.periode_id));
+}
+
+// deno-lint-ignore no-explicit-any
+async function removeUserFromUnapprovedClasses(db: any, userId: string) {
+  const [{ data: assignments, error: aErr }, approvedIds] = await Promise.all([
+    db.from('class_assistants').select('class_id, classes!inner ( periode_id )').eq('user_id', userId),
+    fetchApprovedPeriodIdSet(db),
+  ]);
+  if (aErr) throwPgError(aErr);
+  const removableClassIds = (assignments || [])
+    // deno-lint-ignore no-explicit-any
+    .filter((r: any) => {
+      const c = Array.isArray(r.classes) ? r.classes[0] : r.classes;
+      return c?.periode_id && !approvedIds.has(c.periode_id);
+    })
+    // deno-lint-ignore no-explicit-any
+    .map((r: any) => r.class_id);
+  if (removableClassIds.length > 0) {
+    const { error: delErr } = await db
+      .from('class_assistants')
+      .delete()
+      .eq('user_id', userId)
+      .in('class_id', removableClassIds);
+    if (delErr) throwPgError(delErr);
+  }
+}
+
+interface ConflictDetail {
+  type: string;
+  label: string;
+  detail: string;
+  userId?: string;
+  userName?: string;
+  diubahSetelahTerbit?: boolean;
+  jadwalUpdatedAt?: string | null;
+  jadwalChangeReason?: string;
+}
+
+function extractInterviewTimeRange(
+  w: Record<string, unknown> | null | undefined
+): { tanggal: string; jamMulai: string; jamSelesai: string } | null {
+  if (!w || typeof w !== 'object') return null;
+  const tanggal = typeof w.tanggal === 'string' ? w.tanggal.slice(0, 10).trim() : '';
+  if (!isValidIsoDate(tanggal)) return null;
+  if (isValidTime24(w.jamMulai) && isValidTime24(w.jamSelesai)) {
+    return { tanggal, jamMulai: w.jamMulai, jamSelesai: w.jamSelesai };
+  }
+  const rawJam = typeof w.jam === 'string' ? w.jam : '';
+  const m = rawJam.match(/(\d{1,2})[.:](\d{2})\s*[–\-]\s*(\d{1,2})[.:](\d{2})/);
+  if (!m) return null;
+  const s = `${m[1].padStart(2, '0')}:${m[2]}`;
+  const e = `${m[3].padStart(2, '0')}:${m[4]}`;
+  if (isValidTime24(s) && isValidTime24(e) && s < e) {
+    return { tanggal, jamMulai: s, jamSelesai: e };
+  }
+  return null;
+}
+
+async function detectPersonalScheduleConflicts(
+  // deno-lint-ignore no-explicit-any
+  db: any,
+  userId: string,
+  newSchedules: CleanScheduleItem[],
+  approvedIds: Set<string>,
+  // deno-lint-ignore no-explicit-any
+  unapprovedApps: any[]
+) {
+  const conflicts: ConflictDetail[] = [];
+  const conflictingClassIds = new Set<string>();
+  const conflictingCandidateAppIds = new Set<string>();
+  const allMyUnapprovedClassIds: string[] = [];
+
+  // 1. Overlapping unapproved class_assistants (teaching schedules)
+  const { data: myCa, error: caErr } = await db
+    .from('class_assistants')
+    .select('class_id, classes!inner ( id, periode_id, mata_kuliah, kelas, hari, jam_mulai, jam_selesai )')
+    .eq('user_id', userId);
+  if (caErr) throwPgError(caErr);
+
+  for (const row of myCa || []) {
+    const c = Array.isArray(row.classes) ? row.classes[0] : row.classes;
+    if (!c || approvedIds.has(c.periode_id)) continue;
+    allMyUnapprovedClassIds.push(c.id);
+    for (const s of newSchedules) {
+      if (s.hari === c.hari && isTimeOverlap(s.jamMulai, s.jamSelesai, c.jam_mulai, c.jam_selesai)) {
+        conflictingClassIds.add(c.id);
+        conflicts.push({
+          type: 'praktikum',
+          label: `Mengajar ${c.mata_kuliah} ${c.kelas}`,
+          detail: `Kuliah "${s.mataKuliah}" (${s.hari} ${s.jamMulai}–${s.jamSelesai}) bentrok dengan jadwal mengajar ${c.mata_kuliah} Kelas ${c.kelas} (${c.jam_mulai}–${c.jam_selesai}).`,
+        });
+      }
+    }
+  }
+
+  // 2. Overlapping Dijadwalkan interviews as candidate
+  for (const app of unapprovedApps) {
+    if (app.status_berkas !== 'Terverifikasi' || app.diumumkan || !app.wawancara) continue;
+    const w = app.wawancara as Record<string, unknown>;
+    if (w.status !== 'Dijadwalkan') continue;
+    const range = extractInterviewTimeRange(w);
+    if (!range) continue;
+    const hari = getIndonesianDayFromIso(range.tanggal);
+    if (!hari || hari === 'Minggu') continue;
+    for (const s of newSchedules) {
+      if (s.hari === hari && isTimeOverlap(s.jamMulai, s.jamSelesai, range.jamMulai, range.jamSelesai)) {
+        conflictingCandidateAppIds.add(app.id);
+        conflicts.push({
+          type: 'wawancara_peserta',
+          label: `Wawancara (${range.tanggal})`,
+          detail: `Kuliah "${s.mataKuliah}" (${s.hari} ${s.jamMulai}–${s.jamSelesai}) bentrok dengan jadwal wawancara Anda (${hari}, ${range.tanggal} ${range.jamMulai}–${range.jamSelesai}). Status wawancara akan otomatis ditandai Reschedule.`,
+        });
+      }
+    }
+  }
+
+  // 3. Overlapping Dijadwalkan interviews as interviewer
+  const { data: activeApps, error: actErr } = await db
+    .from('applications')
+    .select('id, periode_id, wawancara, users!inner ( nama, status )')
+    .eq('status_berkas', 'Terverifikasi')
+    .eq('diumumkan', false)
+    .eq('users.status', 'Aktif')
+    .not('wawancara', 'is', null)
+    .limit(500);
+  if (actErr) throwPgError(actErr);
+
+  for (const app of activeApps || []) {
+    if (approvedIds.has(app.periode_id)) continue;
+    const w = app.wawancara as Record<string, unknown>;
+    if (!w || w.status !== 'Dijadwalkan') continue;
+    const ids = Array.isArray(w.pewawancaraIds) ? w.pewawancaraIds : [];
+    if (!ids.includes(userId)) continue;
+    const range = extractInterviewTimeRange(w);
+    if (!range) continue;
+    const hari = getIndonesianDayFromIso(range.tanggal);
+    if (!hari || hari === 'Minggu') continue;
+    const cand = Array.isArray(app.users) ? app.users[0] : app.users;
+    for (const s of newSchedules) {
+      if (s.hari === hari && isTimeOverlap(s.jamMulai, s.jamSelesai, range.jamMulai, range.jamSelesai)) {
+        conflicts.push({
+          type: 'wawancara_pewawancara',
+          label: `Pewawancara ${cand?.nama || 'Peserta'} (${range.tanggal})`,
+          detail: `Kuliah "${s.mataKuliah}" (${s.hari} ${s.jamMulai}–${s.jamSelesai}) bentrok dengan tugas mewawancarai ${cand?.nama || 'peserta'} (${hari}, ${range.tanggal} ${range.jamMulai}–${range.jamSelesai}).`,
+        });
+      }
+    }
+  }
+
+  // 4. Overlapping published period_upgrading_schedules (for verified unannounced applicants)
+  const verifiedUnannouncedPids = Array.from(
+    new Set(
+      unapprovedApps
+        .filter((a) => a.status_berkas === 'Terverifikasi' && !a.diumumkan)
+        .map((a) => a.periode_id)
+    )
+  );
+  if (verifiedUnannouncedPids.length > 0) {
+    const { data: upgRows, error: upgErr } = await db
+      .from('period_upgrading_schedules')
+      .select('id, judul, tanggal, jam_mulai, jam_selesai, ruang')
+      .in('periode_id', verifiedUnannouncedPids);
+    if (upgErr) throwPgError(upgErr);
+
+    for (const upg of upgRows || []) {
+      const tgl = String(upg.tanggal || '').slice(0, 10);
+      const hari = getIndonesianDayFromIso(tgl);
+      if (!hari || hari === 'Minggu') continue;
+      for (const s of newSchedules) {
+        if (s.hari === hari && isTimeOverlap(s.jamMulai, s.jamSelesai, upg.jam_mulai, upg.jam_selesai)) {
+          conflicts.push({
+            type: 'upgrading',
+            label: `Upgrading ${upg.judul} (${tgl})`,
+            detail: `Kuliah "${s.mataKuliah}" (${s.hari} ${s.jamMulai}–${s.jamSelesai}) bentrok dengan ${upg.judul} (${hari}, ${tgl} ${upg.jam_mulai}–${upg.jam_selesai}).`,
+          });
+        }
+      }
+    }
+  }
+
+  return { conflicts, conflictingClassIds, conflictingCandidateAppIds, allMyUnapprovedClassIds };
+}
+
+async function checkInterviewConflicts(
+  // deno-lint-ignore no-explicit-any
+  db: any,
+  params: {
+    appId: string;
+    candidateUserId: string;
+    candidateName: string;
+    periodeId: string;
+    tanggal: string;
+    jamMulai: string;
+    jamSelesai: string;
+    ruang: string;
+    interviewers: Array<{ id: string; nama: string; role: string }>;
+  }
+): Promise<ConflictDetail[]> {
+  const conflicts: ConflictDetail[] = [];
+  const hari = getIndonesianDayFromIso(params.tanggal);
+  const isSunday = hari === 'Minggu';
+  const virtual = isVirtualRoom(params.ruang);
+  const roomKey = normalizeRoomKey(params.ruang);
+  const allUserIds = [params.candidateUserId, ...params.interviewers.map((i) => i.id)];
+
+  const [
+    schedMap,
+    approvedIds,
+    { data: candSs },
+    { data: ivClasses },
+    { data: otherApps },
+    { data: upgRows },
+    { data: periodClasses },
+  ] = await Promise.all([
+    isSunday
+      ? Promise.resolve(new Map<string, MappedSchedule[]>())
+      : fetchUserSchedulesMap(db, allUserIds),
+    fetchApprovedPeriodIdSet(db),
+    isSunday
+      ? Promise.resolve({ data: [] })
+      : db
+          .from('student_schedules')
+          .select('mata_kuliah, hari, jam_mulai, jam_selesai')
+          .eq('application_id', params.appId),
+    isSunday
+      ? Promise.resolve({ data: [] })
+      : db
+          .from('class_assistants')
+          .select('user_id, classes!inner ( periode_id, mata_kuliah, kelas, hari, jam_mulai, jam_selesai )')
+          .in('user_id', params.interviewers.map((i) => i.id)),
+    db
+      .from('applications')
+      .select('id, periode_id, wawancara, users!inner ( nama, status )')
+      .neq('id', params.appId)
+      .eq('status_berkas', 'Terverifikasi')
+      .eq('diumumkan', false)
+      .eq('users.status', 'Aktif')
+      .not('wawancara', 'is', null)
+      .limit(500),
+    db
+      .from('period_upgrading_schedules')
+      .select('id, judul, tanggal, jam_mulai, jam_selesai, ruang')
+      .eq('periode_id', params.periodeId)
+      .eq('tanggal', params.tanggal),
+    isSunday || virtual
+      ? Promise.resolve({ data: [] })
+      : db
+          .from('classes')
+          .select('id, mata_kuliah, kelas, hari, jam_mulai, jam_selesai, lokasi')
+          .eq('periode_id', params.periodeId)
+          .eq('hari', hari),
+  ]);
+
+  if (!isSunday) {
+    const candLive = schedMap.get(params.candidateUserId);
+    const candList =
+      candLive && candLive.length > 0
+        ? candLive
+        : // deno-lint-ignore no-explicit-any
+          (candSs || []).map((s: any) => ({
+            mataKuliah: s.mata_kuliah,
+            hari: s.hari,
+            jamMulai: s.jam_mulai,
+            jamSelesai: s.jam_selesai,
+          }));
+    for (const s of candList) {
+      if (s.hari === hari && isTimeOverlap(s.jamMulai, s.jamSelesai, params.jamMulai, params.jamSelesai)) {
+        conflicts.push({
+          type: 'kuliah_peserta',
+          label: `Kuliah peserta: ${s.mataKuliah}`,
+          detail: `Peserta ${params.candidateName} ada kuliah "${s.mataKuliah}" (${hari} ${s.jamMulai}–${s.jamSelesai}).`,
+        });
+      }
+    }
+
+    for (const iv of params.interviewers) {
+      const ivScheds = schedMap.get(iv.id) || [];
+      for (const s of ivScheds) {
+        if (s.hari === hari && isTimeOverlap(s.jamMulai, s.jamSelesai, params.jamMulai, params.jamSelesai)) {
+          conflicts.push({
+            type: 'kuliah_pewawancara',
+            label: `Kuliah ${iv.nama}: ${s.mataKuliah}`,
+            detail: `Pewawancara ${iv.nama} ada kuliah "${s.mataKuliah}" (${hari} ${s.jamMulai}–${s.jamSelesai}).`,
+          });
+        }
+      }
+    }
+
+    const ivNameById = new Map(params.interviewers.map((i) => [i.id, i.nama]));
+    for (const row of ivClasses || []) {
+      const c = Array.isArray(row.classes) ? row.classes[0] : row.classes;
+      if (!c || (c.periode_id !== params.periodeId && approvedIds.has(c.periode_id))) continue;
+      if (c.hari === hari && isTimeOverlap(c.jam_mulai, c.jam_selesai, params.jamMulai, params.jamSelesai)) {
+        const ivNama = ivNameById.get(row.user_id) || 'Pewawancara';
+        conflicts.push({
+          type: 'mengajar_pewawancara',
+          label: `Mengajar ${ivNama}: ${c.mata_kuliah} ${c.kelas}`,
+          detail: `Pewawancara ${ivNama} mengajar ${c.mata_kuliah} Kelas ${c.kelas} (${hari} ${c.jam_mulai}–${c.jam_selesai}).`,
+        });
+      }
+    }
+  }
+
+  const ivNameById = new Map(params.interviewers.map((i) => [i.id, i.nama]));
+  for (const app of otherApps || []) {
+    if (app.periode_id !== params.periodeId && approvedIds.has(app.periode_id)) continue;
+    const w = app.wawancara as Record<string, unknown>;
+    if (!w || w.status !== 'Dijadwalkan') continue;
+    const range = extractInterviewTimeRange(w);
+    if (!range || range.tanggal !== params.tanggal) continue;
+    if (!isTimeOverlap(range.jamMulai, range.jamSelesai, params.jamMulai, params.jamSelesai)) continue;
+
+    const otherCand = Array.isArray(app.users) ? app.users[0] : app.users;
+    const otherNama = otherCand?.nama || 'peserta lain';
+    const otherIvIds = Array.isArray(w.pewawancaraIds) ? w.pewawancaraIds : [];
+    for (const id of otherIvIds) {
+      if (ivNameById.has(id)) {
+        const ivNama = ivNameById.get(id)!;
+        conflicts.push({
+          type: 'wawancara_pewawancara',
+          label: `${ivNama} mewawancarai ${otherNama}`,
+          detail: `Pewawancara ${ivNama} sudah terjadwal mewawancarai ${otherNama} (${range.jamMulai}–${range.jamSelesai}).`,
+        });
+      }
+    }
+    const otherRoom = String(w.ruang || '');
+    if (!virtual && !isVirtualRoom(otherRoom) && normalizeRoomKey(otherRoom) === roomKey) {
+      conflicts.push({
+        type: 'ruang_wawancara',
+        label: `Ruang ${params.ruang} dipakai (${otherNama})`,
+        detail: `Ruangan "${params.ruang}" sudah dipakai wawancara ${otherNama} (${range.jamMulai}–${range.jamSelesai}).`,
+      });
+    }
+  }
+
+  for (const upg of upgRows || []) {
+    if (isTimeOverlap(upg.jam_mulai, upg.jam_selesai, params.jamMulai, params.jamSelesai)) {
+      conflicts.push({
+        type: 'upgrading',
+        label: `Upgrading: ${upg.judul}`,
+        detail: `Bentrok dengan jadwal ${upg.judul} (${params.tanggal} ${upg.jam_mulai}–${upg.jam_selesai}, ${upg.ruang}).`,
+      });
+    }
+  }
+
+  if (!isSunday && !virtual) {
+    for (const c of periodClasses || []) {
+      if (
+        !isVirtualRoom(c.lokasi || '') &&
+        normalizeRoomKey(c.lokasi || '') === roomKey &&
+        isTimeOverlap(c.jam_mulai, c.jam_selesai, params.jamMulai, params.jamSelesai)
+      ) {
+        conflicts.push({
+          type: 'ruang_praktikum',
+          label: `Ruang ${params.ruang}: ${c.mata_kuliah} ${c.kelas}`,
+          detail: `Ruangan "${params.ruang}" dipakai praktikum ${c.mata_kuliah} Kelas ${c.kelas} (${hari} ${c.jam_mulai}–${c.jam_selesai}).`,
+        });
+      }
+    }
+  }
+
+  return conflicts;
+}
+
+async function checkUpgradingConflicts(
+  // deno-lint-ignore no-explicit-any
+  db: any,
+  params: {
+    periodeId: string;
+    tanggal: string;
+    jamMulai: string;
+    jamSelesai: string;
+    ruang: string;
+    excludeId: string | null;
+    publishedAt: string | null;
+  }
+) {
+  const conflicts: ConflictDetail[] = [];
+  const hari = getIndonesianDayFromIso(params.tanggal);
+  const isSunday = hari === 'Minggu';
+  const virtual = isVirtualRoom(params.ruang);
+  const roomKey = normalizeRoomKey(params.ruang);
+
+  const [{ data: otherUpg }, { data: verifiedApps }, { data: periodClasses }] = await Promise.all([
+    db
+      .from('period_upgrading_schedules')
+      .select('id, judul, tanggal, jam_mulai, jam_selesai, ruang')
+      .eq('periode_id', params.periodeId)
+      .eq('tanggal', params.tanggal),
+    db
+      .from('applications')
+      .select(
+        'id, user_id, wawancara, diumumkan, users!inner ( id, nama, status, role, schedules_updated_at, schedules_change_reason ), student_schedules ( mata_kuliah, hari, jam_mulai, jam_selesai )'
+      )
+      .eq('periode_id', params.periodeId)
+      .eq('status_berkas', 'Terverifikasi')
+      .eq('users.status', 'Aktif')
+      .eq('users.role', 'mahasiswa')
+      .limit(500),
+    isSunday || virtual
+      ? Promise.resolve({ data: [] })
+      : db
+          .from('classes')
+          .select('id, mata_kuliah, kelas, hari, jam_mulai, jam_selesai, lokasi')
+          .eq('periode_id', params.periodeId)
+          .eq('hari', hari),
+  ]);
+
+  for (const u of otherUpg || []) {
+    if (params.excludeId && u.id === params.excludeId) continue;
+    if (!isTimeOverlap(u.jam_mulai, u.jam_selesai, params.jamMulai, params.jamSelesai)) continue;
+    if (!virtual && !isVirtualRoom(u.ruang || '') && normalizeRoomKey(u.ruang || '') === roomKey) {
+      conflicts.push({
+        type: 'ruang_upgrading',
+        label: `Sesi lain: ${u.judul}`,
+        detail: `Ruangan "${params.ruang}" sudah dipakai sesi "${u.judul}" (${u.jam_mulai}–${u.jam_selesai}).`,
+      });
+    }
+  }
+
+  const apps = verifiedApps || [];
+  for (const a of apps) {
+    if (a.diumumkan || !a.wawancara) continue;
+    const w = a.wawancara as Record<string, unknown>;
+    if (w.status !== 'Dijadwalkan') continue;
+    const range = extractInterviewTimeRange(w);
+    if (!range || range.tanggal !== params.tanggal) continue;
+    if (isTimeOverlap(range.jamMulai, range.jamSelesai, params.jamMulai, params.jamSelesai)) {
+      const u = Array.isArray(a.users) ? a.users[0] : a.users;
+      conflicts.push({
+        type: 'wawancara',
+        label: `Wawancara ${u?.nama || 'peserta'}`,
+        detail: `Bentrok dengan jadwal wawancara ${u?.nama || 'peserta'} (${range.jamMulai}–${range.jamSelesai}, ${String(w.ruang || '')}).`,
+        userId: a.user_id,
+        userName: u?.nama || '',
+      });
+    }
+  }
+
+  let modifiedAfterPublishedCount = 0;
+  if (!isSunday && apps.length > 0) {
+    // deno-lint-ignore no-explicit-any
+    const userIds = apps.map((a: any) => a.user_id);
+    const liveMap = await fetchUserSchedulesMap(db, userIds);
+    const publishedMs = params.publishedAt ? Date.parse(params.publishedAt) : NaN;
+
+    for (const a of apps) {
+      const u = Array.isArray(a.users) ? a.users[0] : a.users;
+      const live = liveMap.get(a.user_id);
+      const scheds =
+        live && live.length > 0
+          ? live
+          : // deno-lint-ignore no-explicit-any
+            (a.student_schedules || []).map((s: any) => ({
+              mataKuliah: s.mata_kuliah,
+              hari: s.hari,
+              jamMulai: s.jam_mulai,
+              jamSelesai: s.jam_selesai,
+            }));
+      const updatedMs = u?.schedules_updated_at ? Date.parse(u.schedules_updated_at) : NaN;
+      const diubahSetelahTerbit =
+        Number.isFinite(publishedMs) && Number.isFinite(updatedMs) && updatedMs > publishedMs;
+
+      for (const s of scheds) {
+        if (s.hari === hari && isTimeOverlap(s.jamMulai, s.jamSelesai, params.jamMulai, params.jamSelesai)) {
+          if (diubahSetelahTerbit) modifiedAfterPublishedCount += 1;
+          conflicts.push({
+            type: 'kuliah_peserta',
+            label: `${u?.nama || 'Peserta'}: ${s.mataKuliah}`,
+            detail: `${u?.nama || 'Peserta'} ada kuliah "${s.mataKuliah}" (${hari} ${s.jamMulai}–${s.jamSelesai}).${
+              diubahSetelahTerbit ? ' [Diubah setelah jadwal terbit]' : ''
+            }`,
+            userId: a.user_id,
+            userName: u?.nama || '',
+            diubahSetelahTerbit,
+            jadwalUpdatedAt: u?.schedules_updated_at || null,
+            jadwalChangeReason: u?.schedules_change_reason || '',
+          });
+        }
+      }
+    }
+  }
+
+  if (!isSunday && !virtual) {
+    for (const c of periodClasses || []) {
+      if (
+        !isVirtualRoom(c.lokasi || '') &&
+        normalizeRoomKey(c.lokasi || '') === roomKey &&
+        isTimeOverlap(c.jam_mulai, c.jam_selesai, params.jamMulai, params.jamSelesai)
+      ) {
+        conflicts.push({
+          type: 'ruang_praktikum',
+          label: `Ruang ${params.ruang}: ${c.mata_kuliah} ${c.kelas}`,
+          detail: `Ruangan "${params.ruang}" dipakai praktikum ${c.mata_kuliah} Kelas ${c.kelas} (${hari} ${c.jam_mulai}–${c.jam_selesai}).`,
+        });
+      }
+    }
+  }
+
+  return {
+    hari,
+    conflicts,
+    totalVerifiedApplicants: apps.length,
+    modifiedAfterPublishedCount,
+  };
+}
+
 Deno.serve(async (req: Request): Promise<Response> => {
   const origin = req.headers.get('origin');
   try {
@@ -2064,6 +3463,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         origin,
         {
           message: err.message,
+          ...(err.code ? { code: err.code } : {}),
           ...(err.details ? { errors: err.details } : {}),
         },
         err.status,

@@ -119,6 +119,10 @@ export function AppProvider({ children }) {
   const [classes, setClasses] = useState([]);
   const [applicants, setApplicants] = useState([]);
   const [allApplicants, setAllApplicants] = useState([]);
+  const [mySchedules, setMySchedules] = useState([]);
+  const [mySchedulesMeta, setMySchedulesMeta] = useState({ updatedAt: null, changeReason: '' });
+  const [upgradingSchedules, setUpgradingSchedules] = useState([]);
+  const [interviewers, setInterviewers] = useState([]);
   const [pengesahan, setPengesahan] = useState(EMPTY_APPROVAL);
   const [honorariumConfig, setHonorariumConfig] = useState({
     tarifPerJam: 50000,
@@ -166,6 +170,10 @@ export function AppProvider({ children }) {
     setClasses([]);
     setApplicants([]);
     setAllApplicants([]);
+    setMySchedules([]);
+    setMySchedulesMeta({ updatedAt: null, changeReason: '' });
+    setUpgradingSchedules([]);
+    setInterviewers([]);
     setPengesahan(EMPTY_APPROVAL);
     setHonorariumConfig({ tarifPerJam: 50000, pertemuanPerSemester: 16 });
     setHasilDiumumkan(false);
@@ -193,6 +201,10 @@ export function AppProvider({ children }) {
       setClasses(state.classes);
       setApplicants(state.applications);
       setAllApplicants(state.allApplications || []);
+      setMySchedules(state.mySchedules || []);
+      setMySchedulesMeta(state.mySchedulesMeta || { updatedAt: null, changeReason: '' });
+      setUpgradingSchedules(state.upgradingSchedules || []);
+      setInterviewers(state.interviewers || []);
       setPengesahan(state.pengesahan);
       setHonorariumConfig(state.honorariumConfig);
       setHasilDiumumkan(state.hasilDiumumkan);
@@ -284,6 +296,18 @@ export function AppProvider({ children }) {
   const selectedPeriod =
     periods.find((p) => p.id === selectedPeriodId) || activePeriod;
   const unreadNotifCount = notifications.filter((n) => !n.read).length;
+  const isCurrentUserAslab = Boolean(
+    currentUser &&
+      (currentUser.role === 'koordinator' ||
+        currentUser.isAslab ||
+        (currentUser.role === 'mahasiswa' &&
+          allApplicants.some(
+            (a) =>
+              a.statusBerkas === 'Terverifikasi' &&
+              a.diumumkan &&
+              a.statusKelulusan === 'Lulus'
+          )))
+  );
 
   const login = async ({ identifier, password }) => {
     const guard = readLoginGuard();
@@ -355,6 +379,26 @@ export function AppProvider({ children }) {
     }
   };
 
+  const saveMySchedules = async (payload) => {
+    try {
+      const res = await api.saveMySchedules(payload);
+      await refreshWorkspace();
+      showToast(
+        res?.conflicts?.length > 0
+          ? 'Jadwal kuliah disimpan & bentrok dilaporkan ke Koordinator.'
+          : 'Jadwal kuliah berhasil diperbarui.'
+      );
+      return { ok: true, data: res };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err?.message || 'Gagal menyimpan jadwal kuliah.',
+        code: err?.code || null,
+        details: err?.details || null,
+      };
+    }
+  };
+
   /* ---------------- ADMIN: USERS ---------------- */
   const addUser = async (data) => {
     try {
@@ -423,6 +467,30 @@ export function AppProvider({ children }) {
       await api.rejectPendingUser(id, currentUser);
       await refreshWorkspace();
       showToast('Pendaftar ditolak & data dibersihkan.', 'warning');
+      return { ok: true };
+    } catch (err) {
+      showToast(err.message, 'error');
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const deactivateUser = async (id) => {
+    try {
+      await api.deactivateUser(id, currentUser);
+      await refreshWorkspace();
+      showToast('Akun dinonaktifkan. Riwayat periode yang disahkan tetap aman.', 'warning');
+      return { ok: true };
+    } catch (err) {
+      showToast(err.message, 'error');
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const reactivateUser = async (id) => {
+    try {
+      await api.reactivateUser(id, currentUser);
+      await refreshWorkspace();
+      showToast('Akun berhasil diaktifkan kembali.');
       return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
@@ -531,6 +599,58 @@ export function AppProvider({ children }) {
       showToast('Jadwal wawancara disimpan.');
       return { ok: true };
     } catch (err) {
+      return {
+        ok: false,
+        error: err?.message || 'Gagal menyimpan jadwal wawancara.',
+        code: err?.code || null,
+        details: err?.details || null,
+      };
+    }
+  };
+
+  const setInterviewStatus = async (appId, status) => {
+    try {
+      await api.setInterviewStatus(appId, status, currentUser);
+      await refreshWorkspace();
+      showToast(status === 'Lolos' ? 'Peserta ditandai lolos wawancara.' : 'Status wawancara dikembalikan ke Dijadwalkan.');
+      return { ok: true };
+    } catch (err) {
+      showToast(err.message, 'error');
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const previewUpgradingConflicts = useCallback(async (payload) => {
+    return api.previewUpgradingConflicts({
+      ...payload,
+      periodeId: payload?.periodeId || selectedPeriodIdRef.current,
+    });
+  }, []);
+
+  const saveUpgradingSchedule = async (data) => {
+    try {
+      await api.saveUpgradingSchedule(data, currentUser, selectedPeriodIdRef.current);
+      await refreshWorkspace();
+      showToast(data?.id ? 'Jadwal upgrading diperbarui.' : 'Jadwal upgrading diterbitkan.');
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err?.message || 'Gagal menyimpan jadwal upgrading.',
+        code: err?.code || null,
+        details: err?.details || null,
+      };
+    }
+  };
+
+  const deleteUpgradingSchedule = async (id) => {
+    try {
+      await api.deleteUpgradingSchedule(id, currentUser);
+      await refreshWorkspace();
+      showToast('Sesi upgrading dihapus.');
+      return { ok: true };
+    } catch (err) {
+      showToast(err.message, 'error');
       return { ok: false, error: err.message };
     }
   };
@@ -619,14 +739,19 @@ export function AppProvider({ children }) {
   };
 
   /* ---------------- SCHEDULES ---------------- */
-  const selectTeachingClass = async (classId) => {
+  const selectTeachingClass = async (classId, overrideReason = '') => {
     try {
-      await api.selectSchedule(classId, currentUser);
+      await api.selectSchedule(classId, currentUser, overrideReason);
       await refreshWorkspace();
-      showToast('Jadwal praktikum dipilih.');
+      showToast(overrideReason ? 'Jadwal dipilih dengan catatan override.' : 'Jadwal praktikum dipilih.');
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: err.message };
+      return {
+        ok: false,
+        error: err?.message || 'Gagal memilih jadwal.',
+        code: err?.code || null,
+        details: err?.details || null,
+      };
     }
   };
 
@@ -722,6 +847,11 @@ export function AppProvider({ children }) {
         classes,
         applicants,
         allApplicants,
+        mySchedules,
+        mySchedulesMeta,
+        upgradingSchedules,
+        interviewers,
+        isCurrentUserAslab,
         hasilDiumumkan,
         pengesahan,
         tarifPerJam: honorariumConfig.tarifPerJam,
@@ -736,12 +866,15 @@ export function AppProvider({ children }) {
         logout,
         submitPublicRegistration,
         updateProfile,
+        saveMySchedules,
         addUser,
         updateUser,
         resetUserPassword,
         deleteUser,
         approvePendingUser,
         rejectPendingUser,
+        deactivateUser,
+        reactivateUser,
         savePeriod,
         deletePeriod,
         extendPeriod,
@@ -751,7 +884,11 @@ export function AppProvider({ children }) {
         loadPdfBlob,
         verifyBerkas,
         setInterviewSchedule,
+        setInterviewStatus,
         setUpgradingSchedule,
+        previewUpgradingConflicts,
+        saveUpgradingSchedule,
+        deleteUpgradingSchedule,
         updateWawancaraKonfirmasi,
         updateApplicantGrade,
         announceResults,
