@@ -302,7 +302,7 @@ export default function StatusSeleksiPage() {
                     />
                   )}
                 </div>
-                <h2 className="mt-3 text-sm font-bold text-[var(--ink-primary)]">{s.title}</h2>
+                <h2 className="mt-3 text-sm font-semibold text-[var(--ink-primary)]">{s.title}</h2>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <StatusBadge status={s.status} showDot />
                   <span className="tabular text-xs font-medium text-[var(--ink-secondary)]">
@@ -319,7 +319,7 @@ export default function StatusSeleksiPage() {
           <section className="card flex h-full flex-col justify-between p-5 sm:p-6">
             <div>
               <div className="flex items-center justify-between gap-2">
-                <h3 className="flex items-center gap-2 text-sm font-bold text-[var(--ink-primary)]">
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--ink-primary)]">
                   <Calendar className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
                   Wawancara
                 </h3>
@@ -336,7 +336,7 @@ export default function StatusSeleksiPage() {
 
               {app.wawancara ? (
                 <div className="mt-4 space-y-1">
-                  <p className="tabular text-[15px] font-bold text-[var(--ink-primary)]">
+                  <p className="tabular text-[15px] font-semibold text-[var(--ink-primary)]">
                     {formatIsoDateId(app.wawancara.tanggal)}
                   </p>
                   <p className="tabular text-xs text-[var(--ink-secondary)]">
@@ -400,7 +400,7 @@ export default function StatusSeleksiPage() {
           <section className="card flex h-full flex-col justify-between p-5 sm:p-6">
             <div>
               <div className="flex items-center justify-between gap-2">
-                <h3 className="flex items-center gap-2 text-sm font-bold text-[var(--ink-primary)]">
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--ink-primary)]">
                   <Calendar className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
                   Upgrading &amp; Magang
                 </h3>
@@ -427,7 +427,7 @@ export default function StatusSeleksiPage() {
                         className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-2.5 text-xs"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <p className="font-bold text-[var(--ink-primary)]">{sesi.judul}</p>
+                          <p className="font-semibold text-[var(--ink-primary)]">{sesi.judul}</p>
                           {hits.length > 0 && (
                             <span className="chip-warn">
                               <AlertTriangle className="h-3 w-3" />
@@ -452,9 +452,11 @@ export default function StatusSeleksiPage() {
                       </div>
                     );
                   })}
-                  <p className="pt-1 text-[11px] text-[var(--ink-muted)]">
-                    Info bentrok bukan izin tidak hadir — konfirmasi ke Koordinator.
-                  </p>
+                  {upgradingSchedules.some((s) => getUpgradingConflicts(s).length > 0) && (
+                    <p className="pt-1 text-[11px] text-[var(--ink-muted)]">
+                      Info bentrok bukan izin tidak hadir — konfirmasi ke Koordinator.
+                    </p>
+                  )}
                 </div>
               ) : app.upgrading ? (
                 <div className="mt-4 space-y-1">
@@ -488,7 +490,7 @@ export default function StatusSeleksiPage() {
               <p className="section-eyebrow">Hasil Akhir</p>
               {isLulus ? (
                 <>
-                  <h3 className="mt-2 text-sm font-bold text-[var(--ink-primary)]">
+                  <h3 className="mt-2 text-sm font-semibold text-[var(--ink-primary)]">
                     Lolos Seleksi
                   </h3>
                   <p className="mt-1 text-xs text-[var(--accent-ink)]">
@@ -497,7 +499,7 @@ export default function StatusSeleksiPage() {
                 </>
               ) : isTidakLulus ? (
                 <>
-                  <h3 className="mt-2 text-sm font-bold text-[var(--status-danger-fg)]">
+                  <h3 className="mt-2 text-sm font-semibold text-[var(--status-danger-fg)]">
                     Tidak Lolos
                   </h3>
                   <p className="mt-1 break-words text-xs text-[var(--status-danger-fg)]">
@@ -506,7 +508,7 @@ export default function StatusSeleksiPage() {
                 </>
               ) : (
                 <>
-                  <h3 className="mt-2 text-sm font-bold text-[var(--ink-primary)]">
+                  <h3 className="mt-2 text-sm font-semibold text-[var(--ink-primary)]">
                     Menunggu Pengumuman
                   </h3>
                   <p className="mt-1 text-xs text-[var(--ink-secondary)]">
@@ -521,8 +523,8 @@ export default function StatusSeleksiPage() {
         {/* Ringkasan Jadwal Kuliah & Berkas PDF */}
         <section className="card grid gap-5 p-5 sm:p-6 md:grid-cols-2">
           <div className="min-w-0">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+            <div className="flex min-h-[36px] items-center justify-between gap-2">
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--ink-muted)]">
                 Jadwal Kuliah Terdaftar
               </h2>
               <button
@@ -552,9 +554,11 @@ export default function StatusSeleksiPage() {
           </div>
 
           <div className="min-w-0">
-            <h2 className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-              Berkas Terunggah
-            </h2>
+            <div className="flex min-h-[36px] items-center">
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--ink-muted)]">
+                Berkas Terunggah
+              </h2>
+            </div>
             <div className="mt-3 space-y-2">
               {[
                 { key: 'cv', label: 'CV', file: app.cvFile },

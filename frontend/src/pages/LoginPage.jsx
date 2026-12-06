@@ -58,7 +58,7 @@ export default function LoginPage() {
           <div className="flex items-center gap-3">
             <BrandMark size="lg" />
             <div className="min-w-0 leading-tight">
-              <h1 className="text-lg font-extrabold text-[var(--ink-primary)]">Masuk Akun</h1>
+              <h1 className="text-lg font-bold text-[var(--ink-primary)]">Masuk Akun</h1>
               <p className="mt-0.5 text-xs font-medium text-[var(--ink-secondary)]">
                 Lab System Development
               </p>

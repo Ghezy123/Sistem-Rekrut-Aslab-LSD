@@ -1,9 +1,9 @@
 /* W3C DTCG 3-Tier Design Tokens — RekrutAslab Clean Light Edition */
 :root {
-  /* Single unified font family for crisp, harmonious x-height & proportions */
-  --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  /* Font pairing: Montserrat for page headings & brand, Inter for crisp small UI text */
+  --font-display: 'Montserrat', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-body: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 
   /* Clean Light Surfaces */
   --bg-canvas: #F6F8FB;

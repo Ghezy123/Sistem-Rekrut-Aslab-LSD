@@ -83,7 +83,7 @@ export function StatusBadge({ status, showDot = false, className = '' }) {
       };
   return (
     <span
-      className={`inline-flex min-h-[26px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold leading-none ${token.pill} ${className}`}
+      className={`inline-flex min-h-[26px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium leading-none ${token.pill} ${className}`}
     >
       {showDot && <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${token.dot}`} aria-hidden="true" />}
       <span>{status}</span>
@@ -228,7 +228,7 @@ export function Modal({ open, onClose, title, size = 'md', children }) {
         className={`flex max-h-[90vh] w-full ${maxW} flex-col overflow-hidden rounded-2xl border border-[var(--border-default)] bg-white shadow-elevated`}
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-default)] px-5 py-3.5 sm:px-6">
-          <h3 id={titleId} className="truncate text-[15px] font-bold text-[var(--ink-primary)]">
+          <h3 id={titleId} className="truncate text-[15px] font-semibold text-[var(--ink-primary)]">
             {title}
           </h3>
           <button

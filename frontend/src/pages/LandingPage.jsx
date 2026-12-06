@@ -43,7 +43,7 @@ export default function LandingPage() {
                 </span>
               </div>
 
-              <h1 className="mt-4 text-[28px] font-extrabold leading-[1.15] tracking-[-0.03em] sm:text-[40px] lg:text-[44px]">
+              <h1 className="mt-4 text-[28px] font-bold leading-[1.15] tracking-[-0.025em] sm:text-[40px] lg:text-[44px]">
                 Rekrutmen Asisten Laboratorium
               </h1>
 

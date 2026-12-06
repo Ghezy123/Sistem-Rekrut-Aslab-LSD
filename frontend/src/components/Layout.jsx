@@ -165,7 +165,7 @@ export function PublicLayout({ children }) {
           <Link to="/" className="focus-ring flex min-w-0 items-center gap-2.5 rounded-xl">
             <BrandMark />
             <div className="min-w-0 leading-tight">
-              <span className="block truncate text-[15px] font-extrabold text-[var(--ink-primary)]">
+              <span className="font-display block truncate text-[15px] font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
                 RekrutAslab
               </span>
               <span className="block truncate text-[11px] font-medium text-[var(--ink-secondary)]">
@@ -358,7 +358,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
           <Link to="/" className="focus-ring flex items-center gap-2.5 rounded-xl px-1 py-1">
             <BrandMark />
             <div className="min-w-0 leading-tight">
-              <span className="block truncate text-[15px] font-extrabold text-[var(--ink-primary)]">
+              <span className="font-display block truncate text-[15px] font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
                 RekrutAslab
               </span>
               <span className="block truncate text-[11px] font-medium text-[var(--ink-secondary)]">
@@ -367,7 +367,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
             </div>
           </Link>
 
-          <p className="mt-7 px-3 text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+          <p className="mt-7 px-3 text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)]">
             Menu Utama
           </p>
 
@@ -452,7 +452,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
             type="button"
             disabled={loggingOut}
             onClick={handleLogout}
-            className="focus-ring flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--status-danger-bg)] text-[13px] font-semibold text-[var(--status-danger-fg)] transition hover:bg-[#FEE2E2] disabled:opacity-60"
+            className="focus-ring flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--status-danger-bg)] text-[13px] font-medium text-[var(--status-danger-fg)] transition hover:bg-[#FEE2E2] disabled:opacity-60"
           >
             <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
             {loggingOut ? 'Keluar…' : 'Logout'}
@@ -468,7 +468,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
             <Link to="/" className="focus-ring flex min-w-0 items-center gap-2.5 rounded-xl">
               <BrandMark />
               <div className="min-w-0 leading-tight">
-                <span className="block truncate text-[15px] font-extrabold text-[var(--ink-primary)]">
+                <span className="font-display block truncate text-[15px] font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
                   RekrutAslab
                 </span>
                 <span className="hidden truncate text-[11px] font-medium text-[var(--ink-secondary)] sm:block">
@@ -639,7 +639,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
           <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div className="min-w-0">
               <p className="section-eyebrow">{meta.badge}</p>
-              <h1 className="mt-1 text-[22px] font-extrabold leading-tight tracking-[-0.02em] text-[var(--ink-primary)] sm:text-[26px]">
+              <h1 className="mt-1 text-[22px] font-bold leading-tight tracking-[-0.025em] text-[var(--ink-primary)] sm:text-[26px]">
                 {title}
               </h1>
               {subtitle && (

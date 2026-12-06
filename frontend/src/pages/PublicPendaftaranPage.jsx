@@ -363,7 +363,7 @@ export default function PublicPendaftaranPage() {
 
             <div>
               <StatusBadge status="Menunggu Aktivasi" showDot />
-              <h1 className="mt-3 text-xl font-extrabold text-[var(--ink-primary)]">
+              <h1 className="mt-3 text-xl font-bold text-[var(--ink-primary)]">
                 Pendaftaran Terkirim
               </h1>
               <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
@@ -414,7 +414,7 @@ export default function PublicPendaftaranPage() {
               <AlertCircle className="h-6 w-6" aria-hidden="true" />
             </span>
             <div>
-              <h1 className="text-xl font-extrabold text-[var(--ink-primary)]">
+              <h1 className="text-xl font-bold text-[var(--ink-primary)]">
                 Gagal Memuat Status Periode
               </h1>
               <p className="mt-1.5 break-words text-[13px] text-[var(--ink-secondary)]">
@@ -443,7 +443,7 @@ export default function PublicPendaftaranPage() {
 
             <div>
               <StatusBadge status="Ditutup" showDot />
-              <h1 className="mt-3 text-xl font-extrabold text-[var(--ink-primary)]">
+              <h1 className="mt-3 text-xl font-bold text-[var(--ink-primary)]">
                 Bukan Sesi Pendaftaran
               </h1>
               <p className="mt-1.5 text-[13px] text-[var(--ink-secondary)]">
@@ -467,7 +467,7 @@ export default function PublicPendaftaranPage() {
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <div className="min-w-0">
                 <p className="section-eyebrow">Open Recruitment</p>
-                <h1 className="mt-1 text-[22px] font-extrabold leading-tight tracking-[-0.02em] text-[var(--ink-primary)] sm:text-[26px]">
+                <h1 className="mt-1 text-[22px] font-bold leading-tight tracking-[-0.025em] text-[var(--ink-primary)] sm:text-[26px]">
                   Formulir Pendaftaran Asisten
                 </h1>
                 <p className="tabular mt-1 text-[13px] text-[var(--ink-secondary)]">

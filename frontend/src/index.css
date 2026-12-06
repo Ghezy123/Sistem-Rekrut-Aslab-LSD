@@ -6,11 +6,11 @@
   html {
     font-family: var(--font-body);
     font-size: 16px;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
     background-color: var(--bg-canvas);
     color: var(--ink-primary);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    text-rendering: optimizeLegibility;
     overflow-x: clip;
   }
 
@@ -27,12 +27,17 @@
     font-family: inherit;
   }
 
-  h1,
+  h1 {
+    font-family: var(--font-display);
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+
   h2,
   h3,
   h4 {
-    font-family: var(--font-display);
-    letter-spacing: -0.02em;
+    font-family: var(--font-body);
+    letter-spacing: -0.01em;
     text-wrap: balance;
   }
 }
@@ -63,48 +68,48 @@
 
   /* Primary toolbar & form action buttons — identical 40px height & 13px scale */
   .btn-primary {
-    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-[13px] font-semibold leading-none text-white transition duration-150 hover:bg-[var(--accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
+    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-[13px] font-medium leading-none text-white transition duration-150 hover:bg-[var(--accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
   }
 
   .btn-outline {
-    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-default)] bg-white px-3.5 py-2 text-[13px] font-semibold leading-none text-[var(--ink-primary)] transition duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-canvas)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
+    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-default)] bg-white px-3.5 py-2 text-[13px] font-medium leading-none text-[var(--ink-primary)] transition duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-canvas)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
   }
 
   .btn-soft {
-    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-2 text-[13px] font-semibold leading-none text-[var(--accent-ink)] transition duration-150 hover:bg-[#DCEBFF] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
+    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-2 text-[13px] font-medium leading-none text-[var(--accent-ink)] transition duration-150 hover:bg-[#DCEBFF] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
   }
 
   .btn-warn {
-    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-2 text-[13px] font-semibold leading-none text-[var(--status-warn-fg)] transition duration-150 hover:brightness-95 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
+    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-2 text-[13px] font-medium leading-none text-[var(--status-warn-fg)] transition duration-150 hover:brightness-95 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
   }
 
   .btn-danger-outline-lg {
-    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--status-danger-border)] bg-white px-3.5 py-2 text-[13px] font-semibold leading-none text-[var(--status-danger-fg)] transition duration-150 hover:bg-[var(--status-danger-bg)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
+    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--status-danger-border)] bg-white px-3.5 py-2 text-[13px] font-medium leading-none text-[var(--status-danger-fg)] transition duration-150 hover:bg-[var(--status-danger-bg)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
   }
 
   /* Compact inline / table-row buttons — identical 36px height & 12px scale */
   .btn-primary-sm {
-    @apply focus-ring inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold leading-none text-white transition duration-150 hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45;
+    @apply focus-ring inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-medium leading-none text-white transition duration-150 hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45;
   }
 
   .btn-warn-sm {
-    @apply focus-ring inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-2.5 py-1.5 text-xs font-semibold leading-none text-[var(--status-warn-fg)] transition duration-150 hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-45;
+    @apply focus-ring inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-2.5 py-1.5 text-xs font-medium leading-none text-[var(--status-warn-fg)] transition duration-150 hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-45;
   }
 
   .btn-ghost-blue {
-    @apply focus-ring inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-white px-2.5 py-1.5 text-xs font-semibold leading-none text-[var(--accent-primary)] transition duration-150 hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-45;
+    @apply focus-ring inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-white px-2.5 py-1.5 text-xs font-medium leading-none text-[var(--accent-primary)] transition duration-150 hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-45;
   }
 
   .btn-action {
-    @apply focus-ring inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-white px-2.5 py-1.5 text-xs font-semibold leading-none text-[var(--ink-primary)] transition duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-canvas)] disabled:cursor-not-allowed disabled:opacity-45;
+    @apply focus-ring inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-white px-2.5 py-1.5 text-xs font-medium leading-none text-[var(--ink-primary)] transition duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-canvas)] disabled:cursor-not-allowed disabled:opacity-45;
   }
 
   .btn-danger-outline {
-    @apply focus-ring inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--status-danger-border)] bg-white px-2.5 py-1.5 text-xs font-semibold leading-none text-[var(--status-danger-fg)] transition duration-150 hover:bg-[var(--status-danger-bg)] disabled:cursor-not-allowed disabled:opacity-45;
+    @apply focus-ring inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--status-danger-border)] bg-white px-2.5 py-1.5 text-xs font-medium leading-none text-[var(--status-danger-fg)] transition duration-150 hover:bg-[var(--status-danger-bg)] disabled:cursor-not-allowed disabled:opacity-45;
   }
 
   .btn-danger-solid {
-    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--status-danger-fg)] px-4 py-2 text-[13px] font-semibold leading-none text-white transition duration-150 hover:bg-[#B91C1C] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
+    @apply focus-ring inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--status-danger-fg)] px-4 py-2 text-[13px] font-medium leading-none text-white transition duration-150 hover:bg-[#B91C1C] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45;
   }
 
   .input-field {
@@ -132,36 +137,36 @@
   .kpi-value {
     font-variant-numeric: tabular-nums;
     font-feature-settings: 'tnum' 1;
-    @apply mt-0.5 truncate text-[21px] font-bold leading-tight tracking-[-0.02em] text-[var(--ink-primary)];
+    @apply mt-0.5 truncate text-[21px] font-semibold leading-tight tracking-[-0.02em] text-[var(--ink-primary)];
   }
 
   .kpi-hint {
-    @apply mt-0.5 truncate text-[11px] font-medium text-[var(--ink-muted)];
+    @apply mt-0.5 truncate text-[11px] font-normal text-[var(--ink-muted)];
   }
 
   .table-head {
-    @apply border-b border-[var(--border-default)] bg-[var(--bg-canvas)] text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)];
+    @apply border-b border-[var(--border-default)] bg-[var(--bg-canvas)] text-[11px] font-medium uppercase tracking-[0.05em] text-[var(--ink-muted)];
   }
 
   .section-eyebrow {
-    font-family: var(--font-display);
-    @apply text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--accent-primary)];
+    font-family: var(--font-body);
+    @apply text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--accent-primary)];
   }
 
   .filter-pill {
-    @apply focus-ring inline-flex min-h-[36px] shrink-0 items-center whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-semibold leading-none transition duration-150;
+    @apply focus-ring inline-flex min-h-[36px] shrink-0 items-center whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium leading-none transition duration-150;
   }
 
   .chip-warn {
-    @apply inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--status-warn-bg)] px-2 py-0.5 text-[11px] font-semibold leading-tight text-[var(--status-warn-fg)];
+    @apply inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--status-warn-bg)] px-2 py-0.5 text-[11px] font-medium leading-tight text-[var(--status-warn-fg)];
   }
 
   .chip-danger {
-    @apply inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--status-danger-bg)] px-2 py-0.5 text-[11px] font-semibold leading-tight text-[var(--status-danger-fg)];
+    @apply inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--status-danger-bg)] px-2 py-0.5 text-[11px] font-medium leading-tight text-[var(--status-danger-fg)];
   }
 
   .chip-blue {
-    @apply inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold leading-tight text-[var(--accent-primary)];
+    @apply inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium leading-tight text-[var(--accent-primary)];
   }
 
   .modal-footer {
