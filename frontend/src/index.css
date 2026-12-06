@@ -138,8 +138,10 @@
 }
 
 @media print {
+  html,
   body {
     background-color: #FFFFFF !important;
+    overflow: visible !important;
   }
   .card {
     box-shadow: none !important;

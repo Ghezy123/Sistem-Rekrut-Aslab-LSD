@@ -42,23 +42,37 @@ const REGISTER_GUARD_KEY = 'rekrutaslab_register_guard';
 const MAX_REGISTER_PER_MIN = 3;
 const REGISTER_WINDOW_MS = 60_000;
 
-function checkRegisterRateLimit() {
+function getRegisterRateLimitError() {
   try {
     const raw = window.sessionStorage.getItem(REGISTER_GUARD_KEY);
     const now = Date.now();
     const list = raw ? JSON.parse(raw) : [];
     const recent = Array.isArray(list)
-      ? list.filter((ts) => typeof ts === 'number' && now - ts < REGISTER_WINDOW_MS)
+      ? list.filter((ts) => Number.isFinite(ts) && ts <= now && now - ts < REGISTER_WINDOW_MS)
       : [];
     if (recent.length >= MAX_REGISTER_PER_MIN) {
-      const waitSecs = Math.max(1, Math.ceil((REGISTER_WINDOW_MS - (now - recent[0])) / 1000));
+      const oldest = Math.min(...recent);
+      const waitSecs = Math.max(1, Math.ceil((REGISTER_WINDOW_MS - (now - oldest)) / 1000));
       return `Terlalu banyak percobaan pendaftaran. Coba ${waitSecs} detik lagi.`;
     }
-    recent.push(now);
-    window.sessionStorage.setItem(REGISTER_GUARD_KEY, JSON.stringify(recent));
     return '';
   } catch {
     return '';
+  }
+}
+
+function recordRegisterAttempt() {
+  try {
+    const raw = window.sessionStorage.getItem(REGISTER_GUARD_KEY);
+    const now = Date.now();
+    const list = raw ? JSON.parse(raw) : [];
+    const recent = Array.isArray(list)
+      ? list.filter((ts) => Number.isFinite(ts) && ts <= now && now - ts < REGISTER_WINDOW_MS)
+      : [];
+    recent.push(now);
+    window.sessionStorage.setItem(REGISTER_GUARD_KEY, JSON.stringify(recent));
+  } catch {
+    // Ignore storage restriction
   }
 }
 
@@ -98,6 +112,7 @@ export function AppProvider({ children }) {
 
   const [currentUser, setCurrentUser] = useState(null);
   const [publicPeriod, setPublicPeriod] = useState(null);
+  const [publicPeriodError, setPublicPeriodError] = useState('');
   const [users, setUsers] = useState([]);
   const [periods, setPeriods] = useState([]);
   const [selectedPeriodId, setSelectedPeriodIdState] = useState('');
@@ -118,6 +133,9 @@ export function AppProvider({ children }) {
   const workspaceReqIdRef = useRef(0);
   const currentUserRef = useRef(null);
   const selectedPeriodIdRef = useRef('');
+  const lastPublicFetchRef = useRef(0);
+  const gradeSeqRef = useRef(new Map());
+  const markingNotifRef = useRef(false);
   currentUserRef.current = currentUser;
   selectedPeriodIdRef.current = selectedPeriodId;
 
@@ -192,16 +210,17 @@ export function AppProvider({ children }) {
 
   const selectPeriod = useCallback(
     async (periodeId) => {
-      setSelectedPeriodIdState(periodeId);
-      selectedPeriodIdRef.current = periodeId;
+      // Commit selectedPeriodId atomically inside refreshWorkspace only after fetch succeeds
       await refreshWorkspace(undefined, periodeId);
     },
     [refreshWorkspace]
   );
 
-  // Register 401 unauthorized auto-logout handler
+  // Register 401 unauthorized auto-logout handler (deduplicated across parallel requests)
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      if (!currentUserRef.current) return;
+      currentUserRef.current = null;
       setCurrentUser(null);
       clearWorkspace();
       showToast('Sesi login berakhir. Silakan masuk kembali.', 'warning');
@@ -209,12 +228,19 @@ export function AppProvider({ children }) {
     return () => setUnauthorizedHandler(null);
   }, [clearWorkspace, showToast]);
 
-  const refreshPublicPeriod = useCallback(async () => {
+  const refreshPublicPeriod = useCallback(async (force = false) => {
+    const now = Date.now();
+    if (!force && lastPublicFetchRef.current && now - lastPublicFetchRef.current < 5000) {
+      return;
+    }
     try {
       const p = await api.getPublicOpenPeriod();
+      lastPublicFetchRef.current = Date.now();
       setPublicPeriod(p);
-    } catch {
-      // Ignore non-fatal public info error
+      setPublicPeriodError('');
+    } catch (err) {
+      // Preserve last known publicPeriod on transient network errors instead of unmounting active form
+      setPublicPeriodError(err?.message || 'Gagal memuat info periode pendaftaran.');
     }
   }, []);
 
@@ -223,16 +249,28 @@ export function AppProvider({ children }) {
     let active = true;
     (async () => {
       try {
-        const [sessionUser, pubPeriod] = await Promise.all([
-          api.getSession(),
-          api.getPublicOpenPeriod().catch(() => null),
+        const [sessionUser, pubResult] = await Promise.all([
+          api.getSession().catch(() => null),
+          api
+            .getPublicOpenPeriod()
+            .then((data) => ({ ok: true, data }))
+            .catch((err) => ({ ok: false, error: err?.message || 'Gagal memuat info periode.' })),
         ]);
         if (!active) return;
-        setPublicPeriod(pubPeriod);
-        if (sessionUser) {
-          setCurrentUser(sessionUser);
-          await refreshWorkspace(sessionUser, '');
+        if (pubResult.ok) {
+          lastPublicFetchRef.current = Date.now();
+          setPublicPeriod(pubResult.data);
+          setPublicPeriodError('');
+        } else {
+          setPublicPeriodError(pubResult.error);
         }
+        if (sessionUser) {
+          currentUserRef.current = sessionUser;
+          await refreshWorkspace(sessionUser, '');
+          if (active) setCurrentUser(sessionUser);
+        }
+      } catch {
+        // Prevent unhandled rejection during initial bootstrap
       } finally {
         if (active) setInitializing(false);
       }
@@ -257,18 +295,22 @@ export function AppProvider({ children }) {
     try {
       const user = await api.login({ identifier, password });
       writeLoginGuard({ attempts: 0, lockoutUntil: 0 });
-      setCurrentUser(user);
-      setSelectedPeriodIdState('');
+      currentUserRef.current = user;
       selectedPeriodIdRef.current = '';
+      // Pre-load workspace BEFORE setting currentUser so target page doesn't flash empty state
       await refreshWorkspace(user, '');
+      setCurrentUser(user);
       return { ok: true, user };
     } catch (err) {
-      const next = guard.attempts + 1;
-      if (next >= MAX_LOGIN_ATTEMPTS) {
-        writeLoginGuard({ attempts: 0, lockoutUntil: Date.now() + LOCKOUT_MS });
-        return { ok: false, error: 'Terkunci 30 detik setelah 5× gagal login.' };
+      // Only increment local brute-force counter on genuine 401 invalid credentials
+      if (err?.status === 401) {
+        const next = guard.attempts + 1;
+        if (next >= MAX_LOGIN_ATTEMPTS) {
+          writeLoginGuard({ attempts: 0, lockoutUntil: Date.now() + LOCKOUT_MS });
+          return { ok: false, error: 'Terkunci 30 detik setelah 5× gagal login.' };
+        }
+        writeLoginGuard({ attempts: next, lockoutUntil: 0 });
       }
-      writeLoginGuard({ attempts: next, lockoutUntil: 0 });
       return { ok: false, error: err?.message || 'Kredensial tidak valid.' };
     }
   };
@@ -277,21 +319,27 @@ export function AppProvider({ children }) {
     try {
       await api.logout();
     } finally {
+      currentUserRef.current = null;
       setCurrentUser(null);
       clearWorkspace();
-      refreshPublicPeriod();
+      refreshPublicPeriod(true);
     }
   };
 
   const submitPublicRegistration = async (payload) => {
-    const rateErr = checkRegisterRateLimit();
+    const rateErr = getRegisterRateLimitError();
     if (rateErr) return { ok: false, error: rateErr };
     try {
       const receipt = await api.submitPublicRegistration(payload);
+      recordRegisterAttempt();
       showToast('Pendaftaran terkirim. Menunggu aktivasi Admin.');
       return { ok: true, receipt };
     } catch (err) {
-      return { ok: false, error: err.message };
+      // Only burn rate-limit quota if request actually hit server (not client validation/network offline)
+      if (typeof err?.status === 'number' && err.status >= 400 && err.status !== 408) {
+        recordRegisterAttempt();
+      }
+      return { ok: false, error: err?.message || 'Gagal mengirim pendaftaran.' };
     }
   };
 
@@ -390,11 +438,11 @@ export function AppProvider({ children }) {
       const nextPeriodId =
         !data?.id || saved?.status === 'Dibuka' ? saved?.id : selectedPeriodIdRef.current;
       await refreshWorkspace(undefined, nextPeriodId || '');
-      refreshPublicPeriod();
+      refreshPublicPeriod(true);
       showToast('Periode disimpan.');
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: err.message };
+      return { ok: false, error: err?.message || 'Gagal menyimpan periode.' };
     }
   };
 
@@ -403,12 +451,13 @@ export function AppProvider({ children }) {
       await api.deletePeriod(id, currentUser);
       const nextPeriodId = selectedPeriodIdRef.current === id ? '' : selectedPeriodIdRef.current;
       await refreshWorkspace(undefined, nextPeriodId);
-      refreshPublicPeriod();
+      refreshPublicPeriod(true);
       showToast('Periode dihapus.');
       return { ok: true };
     } catch (err) {
-      showToast(err.message, 'error');
-      return { ok: false, error: err.message };
+      const msg = err?.message || 'Gagal menghapus periode.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
     }
   };
 
@@ -416,11 +465,11 @@ export function AppProvider({ children }) {
     try {
       await api.extendPeriod(id, payload, currentUser);
       await refreshWorkspace(undefined, id);
-      refreshPublicPeriod();
+      refreshPublicPeriod(true);
       showToast(`Periode diperpanjang hingga ${payload.tanggalTutup}.`);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: err.message };
+      return { ok: false, error: err?.message || 'Gagal memperpanjang periode.' };
     }
   };
 
@@ -512,19 +561,48 @@ export function AppProvider({ children }) {
   const updateApplicantGrade = async (appId, updatesOrField, value) => {
     const updates =
       typeof updatesOrField === 'string' ? { [updatesOrField]: value } : updatesOrField;
+    const fields = Object.keys(updates || {});
+    const seqByField = {};
+    fields.forEach((f) => {
+      const mapKey = `${appId}:${f}`;
+      const nextSeq = (gradeSeqRef.current.get(mapKey) || 0) + 1;
+      gradeSeqRef.current.set(mapKey, nextSeq);
+      seqByField[f] = nextSeq;
+    });
+
     try {
       const saved = await api.updateGrade(appId, updates, currentUser);
       if (saved) {
-        setApplicants((prev) => prev.map((a) => (a.id === appId ? { ...a, ...saved } : a)));
+        setApplicants((prev) =>
+          prev.map((a) => {
+            if (a.id !== appId) return a;
+            const patch = {};
+            fields.forEach((f) => {
+              if (gradeSeqRef.current.get(`${appId}:${f}`) === seqByField[f] && f in saved) {
+                patch[f] = saved[f];
+              }
+            });
+            if (
+              'statusKelulusan' in patch &&
+              gradeSeqRef.current.get(`${appId}:statusKelulusan`) === seqByField.statusKelulusan
+            ) {
+              patch.diumumkan = saved.diumumkan;
+              if ('lastAnnouncedStatus' in saved) patch.lastAnnouncedStatus = saved.lastAnnouncedStatus;
+              if ('upgrading' in saved) patch.upgrading = saved.upgrading;
+            }
+            return Object.keys(patch).length > 0 ? { ...a, ...patch } : a;
+          })
+        );
       }
       if ('statusKelulusan' in updates) {
         await refreshWorkspace();
       }
       return { ok: true };
     } catch (err) {
-      showToast(err.message, 'error');
+      const msg = err?.message || 'Gagal memperbarui nilai.';
+      showToast(msg, 'error');
       await refreshWorkspace();
-      return { ok: false, error: err.message };
+      return { ok: false, error: msg };
     }
   };
 
@@ -569,11 +647,11 @@ export function AppProvider({ children }) {
     try {
       await api.approveSchedules(currentUser, selectedPeriodIdRef.current);
       await refreshWorkspace();
-      refreshPublicPeriod();
+      refreshPublicPeriod(true);
       showToast('Daftar asisten resmi disahkan.');
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: err.message };
+      return { ok: false, error: err?.message || 'Gagal mengesahkan jadwal.' };
     }
   };
 
@@ -608,12 +686,18 @@ export function AppProvider({ children }) {
   };
 
   const markNotificationsRead = async () => {
-    if (!currentUser || unreadNotifCount === 0) return;
+    if (!currentUser || unreadNotifCount === 0 || markingNotifRef.current) return;
+    const targetIds = new Set(notifications.filter((n) => !n.read).map((n) => n.id));
+    markingNotifRef.current = true;
     try {
       await api.markAllNotificationsRead(currentUser);
-      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      setNotifications((prev) =>
+        prev.map((n) => (targetIds.has(n.id) ? { ...n, read: true } : n))
+      );
     } catch {
       // Non-fatal UI error
+    } finally {
+      markingNotifRef.current = false;
     }
   };
 
@@ -627,6 +711,7 @@ export function AppProvider({ children }) {
         refreshWorkspace,
         currentUser,
         publicPeriod,
+        publicPeriodError,
         refreshPublicPeriod,
         users,
         periods,

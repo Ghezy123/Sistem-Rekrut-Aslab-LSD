@@ -1,9 +1,11 @@
 /**
  * RekrutAslab Backend Security, Crypto, Validation, & CORS Utilities
- * - RFC 7914 PBKDF2-HMAC-SHA256 (100,000 iterations, 16-byte CSPRNG salt, constant-time verify)
+ * - RFC 8018 PBKDF2-HMAC-SHA256 (100,000 iterations, 16-byte CSPRNG salt, constant-time verify)
  * - 256-bit CSPRNG opaque bearer tokens stored as SHA-256 hex digests (server-side revocable)
- * - PDF magic-byte inspection (%PDF-1.x / %PDF-2.x), double-extension blocking, 5 MB strict cap
- * - Strict CORS echoing allowlisted origins for credentials: 'include' compatibility
+ * - Bounded stream body reader (prevents chunked-transfer memory exhaustion DoS)
+ * - PDF magic-byte (%PDF-1.x / %PDF-2.x) + trailing %%EOF check, double-ext blocking, 5 MB cap
+ * - Trusted Cloudflare/proxy client IP extraction (anti X-Forwarded-For spoofing)
+ * - Strict CORS echoing normalized allowlisted origins for credentials: 'include'
  */
 
 export const MAX_PDF_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -17,7 +19,7 @@ export type UserRole = (typeof VALID_ROLES)[number];
 
 export const VALID_DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as const;
 export const VALID_DOC_TYPES = ['cv', 'transkrip'] as const;
-export const ALLOWED_BERKAS_STATUS = ['Menunggu Verifikasi', 'Terverifikasi', 'Tidak Lolos'] as const;
+export const ALLOWED_BERKAS_STATUS_INPUT = ['Terverifikasi', 'Tidak Lolos'] as const;
 export const ALLOWED_KELULUSAN = ['', 'Lulus', 'Tidak Lulus'] as const;
 export const ALLOWED_PERIOD_STATUS = ['Dibuka', 'Ditutup'] as const;
 export const ALLOWED_KONFIRMASI = ['Hadir', 'Reschedule'] as const;
@@ -28,17 +30,20 @@ export const ALLOWED_GRADE_FIELDS = [
   'statusKelulusan',
 ] as const;
 
-const WINDOWS_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+const WINDOWS_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\s*\.|\s*$)/i;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DANGEROUS_DOUBLE_EXT_RE =
-  /\.(php|phtml|html?|svg|js|mjs|exe|bat|cmd|sh|ps1|jsp|asp|aspx)\.pdf$/i;
+  /\.(php\d?|phtml|x?html?|svgz?|m?js|cjs|exe|bat|cmd|sh|ps1|vbs|dll|msi|jar|py|rb|pl|jsp|aspx?)\.pdf$/i;
+const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+const IPV6_RE = /^[0-9a-f:]{2,45}$/i;
 
-// Constant-time dummy hash for non-existent accounts (mitigates timing-based account enumeration)
+// Constant-time dummy hash for non-existent accounts (mitigates timing-based enumeration)
 const DUMMY_SALT = '00112233445566778899aabbccddeeff';
 const DUMMY_HASH =
   'pbkdf2_sha256$100000$0000000000000000000000000000000000000000000000000000000000000000';
 
 const encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder('utf-8', { fatal: false });
 const asciiDecoder = new TextDecoder('ascii', { fatal: false });
 
 export function bytesToHex(bytes: Uint8Array): string {
@@ -86,7 +91,7 @@ export async function sha256Hex(input: string): Promise<string> {
 }
 
 /**
- * RFC 7914 PBKDF2-HMAC-SHA256 password hash: `pbkdf2_sha256$<iterations>$<64-char-hex>`
+ * RFC 8018 PBKDF2-HMAC-SHA256 password hash: `pbkdf2_sha256$<iterations>$<64-char-hex>`
  */
 export async function hashPasswordPbkdf2(
   password: string,
@@ -144,33 +149,67 @@ export function validatePasswordStrength(password: unknown): string {
   return '';
 }
 
-export function sanitizeText(value: unknown, maxLength = 120): string {
-  if (typeof value !== 'string') return '';
-  return value
-    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E<>]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, maxLength);
+function stripLoneSurrogates(input: string): string {
+  let out = '';
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = input.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += input[i] + input[i + 1];
+        i += 1;
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      // Skip unpaired low surrogate
+    } else {
+      out += input[i];
+    }
+  }
+  return out;
 }
 
+/**
+ * Strip control/BiDi/angle-bracket chars & unpaired UTF-16 surrogates; slice by Unicode code points
+ * so 4-byte emoji truncation never triggers PostgreSQL SQLSTATE 22P05.
+ */
+export function sanitizeText(value: unknown, maxLength = 120): string {
+  if (typeof value !== 'string') return '';
+  const cleaned = stripLoneSurrogates(value)
+    .replace(/[\u0000-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const codePoints = Array.from(cleaned);
+  return codePoints.length > maxLength ? codePoints.slice(0, maxLength).join('').trim() : cleaned;
+}
+
+/**
+ * ASCII-safe filename sanitizer (avoids macOS \u202F / \u3000 non-Latin1 ByteString TypeError in Headers).
+ */
 export function sanitizeFilename(name: unknown): string {
   if (typeof name !== 'string' || !name.trim()) return 'dokumen.pdf';
   const stripped = name
-    .replace(/[\u0000-\u001F\u007F\u202A-\u202E]/g, '')
+    .replace(/[\u0000-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '')
     .split(/[\\/]/)
     .pop();
   let safe = (stripped || 'dokumen.pdf')
-    .replace(/[^\w.\-\s()]/g, '_')
+    .replace(/[^A-Za-z0-9_.\- ()]/g, '_')
     .replace(/\.{2,}/g, '.')
+    .replace(/ {2,}/g, ' ')
     .replace(/^[.\s]+/, '')
+    .replace(/[.\s]+$/, '')
     .trim();
-  if (!safe || safe === '.pdf') safe = 'dokumen.pdf';
+  if (!safe || safe.toLowerCase() === 'pdf') safe = 'dokumen.pdf';
   if (WINDOWS_RESERVED_RE.test(safe)) safe = `file_${safe}`;
   if (safe.length > 80) {
-    const ext = safe.toLowerCase().endsWith('.pdf') ? '.pdf' : '';
-    safe = `${safe.slice(0, 80 - ext.length)}${ext}`;
+    const extMatch = safe.match(/\.(pdf|csv)$/i);
+    const ext = extMatch ? extMatch[0].toLowerCase() : '';
+    safe = `${safe.slice(0, 80 - ext.length).replace(/[.\s]+$/, '')}${ext}`;
   }
-  return safe;
+  return safe || 'dokumen.pdf';
+}
+
+export function toHeaderSafeFilename(name: string): string {
+  return sanitizeFilename(name).replace(/[^\x20-\x7E]/g, '_').replace(/["\\;]/g, '_');
 }
 
 export function formatFileSize(bytes: number): string {
@@ -189,7 +228,7 @@ export function isValidEmail(email: unknown): email is string {
   if (typeof email !== 'string') return false;
   const clean = email.trim();
   if (clean.length > 100) return false;
-  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean);
+  return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(clean);
 }
 
 export function isValidNimNip(code: unknown): code is string {
@@ -215,6 +254,31 @@ export function isValidIsoDate(value: unknown): value is string {
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
+/**
+ * Strict integer parser rejecting booleans, arrays, hex strings, floats, and whitespace-only strings.
+ */
+export function parseStrictInt(
+  value: unknown,
+  min: number,
+  max: number,
+  errorMessage: string
+): number {
+  let num: number;
+  if (typeof value === 'number') {
+    if (!Number.isInteger(value)) throw new HttpError(errorMessage, 400);
+    num = value;
+  } else if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!/^-?\d+$/.test(trimmed)) throw new HttpError(errorMessage, 400);
+    num = Number(trimmed);
+    if (!Number.isSafeInteger(num)) throw new HttpError(errorMessage, 400);
+  } else {
+    throw new HttpError(errorMessage, 400);
+  }
+  if (num < min || num > max) throw new HttpError(errorMessage, 400);
+  return num;
+}
+
 export function timeToMinutes(t: string): number {
   const [h, m] = t.split(':').map(Number);
   return h * 60 + m;
@@ -228,6 +292,13 @@ export function hasValidPdfBytes(bytes: Uint8Array): boolean {
   if (!bytes || bytes.byteLength < 8) return false;
   const header = asciiDecoder.decode(bytes.subarray(0, 8));
   return /^%PDF-[12]\.\d/.test(header);
+}
+
+export function hasPdfEofMarker(bytes: Uint8Array): boolean {
+  if (!bytes || bytes.byteLength < 14) return false;
+  const tailStart = Math.max(0, bytes.byteLength - 2048);
+  const tail = asciiDecoder.decode(bytes.subarray(tailStart));
+  return tail.includes('%%EOF');
 }
 
 export interface ValidatedPdf {
@@ -268,6 +339,9 @@ export async function validateUploadedPdf(
   }
   if (!hasValidPdfBytes(bytes)) {
     throw new HttpError(`${label}: Header file bukan PDF valid (%PDF-1.x / 2.x).`, 400);
+  }
+  if (!hasPdfEofMarker(bytes)) {
+    throw new HttpError(`${label}: Struktur file PDF tidak lengkap atau rusak.`, 400);
   }
 
   return {
@@ -356,16 +430,35 @@ export function formatTimeWib(isoOrDate: string | Date): string {
   }).format(dt);
 }
 
+function isPlausibleIp(candidate: string): boolean {
+  if (!candidate || candidate.length > 45) return false;
+  if (IPV4_RE.test(candidate)) {
+    return candidate.split('.').every((oct) => {
+      const n = Number(oct);
+      return n >= 0 && n <= 255;
+    });
+  }
+  return candidate.includes(':') && IPV6_RE.test(candidate);
+}
+
+/**
+ * Trust Cloudflare's authoritative `cf-connecting-ip` first (Supabase Edge gateway)
+ * instead of client-spoofable leftmost `x-forwarded-for`.
+ */
 export function getClientIp(req: Request): string {
+  const cf = (req.headers.get('cf-connecting-ip') || '').trim();
+  if (isPlausibleIp(cf)) return cf;
+
+  const realIp = (req.headers.get('x-real-ip') || '').trim();
+  if (isPlausibleIp(realIp)) return realIp;
+
   const xff = req.headers.get('x-forwarded-for');
   if (xff) {
-    const first = xff.split(',')[0]?.trim();
-    if (first) return first.slice(0, 64);
+    const hops = xff.split(',').map((h) => h.trim()).filter(Boolean);
+    for (let i = hops.length - 1; i >= 0; i -= 1) {
+      if (isPlausibleIp(hops[i])) return hops[i];
+    }
   }
-  const cf = req.headers.get('cf-connecting-ip')?.trim();
-  if (cf) return cf.slice(0, 64);
-  const realIp = req.headers.get('x-real-ip')?.trim();
-  if (realIp) return realIp.slice(0, 64);
   return 'unknown';
 }
 
@@ -379,12 +472,13 @@ function matchesConfiguredOrigin(origin: string, pattern: string): boolean {
   const clean = pattern.trim().replace(/\/+$/, '');
   if (!clean) return false;
   if (clean === origin) return true;
-  // Support explicit wildcard subdomains such as `https://*.vercel.app`
   if (clean.includes('*.')) {
     try {
       const reqUrl = new URL(origin);
-      const [proto, hostPattern] = clean.split('://');
-      if (!proto || !hostPattern || reqUrl.protocol !== `${proto}:`) return false;
+      const [proto, hostPortPattern] = clean.split('://');
+      if (!proto || !hostPortPattern || reqUrl.protocol !== `${proto}:`) return false;
+      const [hostPattern, expectedPort = ''] = hostPortPattern.split(':');
+      if (reqUrl.port !== expectedPort) return false;
       const suffix = hostPattern.replace(/^\*/, '');
       return reqUrl.hostname.endsWith(suffix) && reqUrl.hostname.length > suffix.length;
     } catch {
@@ -394,10 +488,17 @@ function matchesConfiguredOrigin(origin: string, pattern: string): boolean {
   return false;
 }
 
+export function normalizeOrigin(origin: string | null): string {
+  if (!origin) return '';
+  return origin.trim().replace(/\/+$/, '');
+}
+
 export function isAllowedOrigin(origin: string | null): boolean {
-  if (!origin) return true; // Non-browser request (curl/health probe)
-  const normalized = origin.trim().replace(/\/+$/, '');
-  if (LOCAL_ORIGIN_RE.test(normalized)) return true;
+  if (!origin) return true;
+  const normalized = normalizeOrigin(origin);
+  if (Deno.env.get('DISABLE_LOCAL_ORIGINS') !== 'true' && LOCAL_ORIGIN_RE.test(normalized)) {
+    return true;
+  }
   if (DEFAULT_ALLOWED_ORIGINS.includes(normalized)) return true;
 
   const configured = Deno.env.get('ALLOWED_ORIGINS') ?? '';
@@ -416,13 +517,15 @@ export function buildCorsAndSecurityHeaders(
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'X-Permitted-Cross-Domain-Policies': 'none',
+    'Strict-Transport-Security': 'max-age=63072000; includeSubDomains',
     'Cache-Control': 'private, no-store',
     Vary: 'Origin',
     ...extra,
   });
 
-  if (origin && isAllowedOrigin(origin)) {
-    h.set('Access-Control-Allow-Origin', origin);
+  const normalized = normalizeOrigin(origin);
+  if (normalized && isAllowedOrigin(normalized)) {
+    h.set('Access-Control-Allow-Origin', normalized);
     h.set('Access-Control-Allow-Credentials', 'true');
     h.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     h.set(
@@ -437,25 +540,75 @@ export function buildCorsAndSecurityHeaders(
 export class HttpError extends Error {
   status: number;
   details: unknown;
+  retryAfter?: number;
 
-  constructor(message: string, status = 400, details: unknown = null) {
+  constructor(message: string, status = 400, details: unknown = null, retryAfter?: number) {
     super(message);
     this.name = 'HttpError';
     this.status = status;
     this.details = details;
+    this.retryAfter = retryAfter;
   }
 }
 
+/**
+ * Stream-bounded request body reader (prevents chunked/missing Content-Length OOM DoS).
+ */
+export async function readBoundedBytes(
+  req: Request,
+  maxBytes: number,
+  tooLargeMsg = 'Payload terlalu besar.'
+): Promise<Uint8Array> {
+  const rawCl = req.headers.get('content-length');
+  if (rawCl !== null) {
+    if (!/^\d+$/.test(rawCl.trim())) {
+      throw new HttpError('Header Content-Length tidak valid.', 400);
+    }
+    const cl = Number(rawCl.trim());
+    if (!Number.isSafeInteger(cl) || cl > maxBytes) {
+      throw new HttpError(tooLargeMsg, 413);
+    }
+  }
+  if (!req.body) return new Uint8Array(0);
+
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // Ignore cancel error
+        }
+        throw new HttpError(tooLargeMsg, 413);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 export async function readJsonBody(req: Request): Promise<Record<string, unknown>> {
-  const contentLength = Number(req.headers.get('content-length') || '0');
-  if (contentLength > MAX_JSON_BYTES) {
-    throw new HttpError('Payload terlalu besar.', 413);
-  }
-  const text = await req.text();
+  const bytes = await readBoundedBytes(req, MAX_JSON_BYTES, 'Payload terlalu besar.');
+  if (bytes.byteLength === 0) return {};
+  const text = utf8Decoder.decode(bytes);
   if (!text.trim()) return {};
-  if (text.length > MAX_JSON_BYTES) {
-    throw new HttpError('Payload terlalu besar.', 413);
-  }
   try {
     const parsed = JSON.parse(text);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {

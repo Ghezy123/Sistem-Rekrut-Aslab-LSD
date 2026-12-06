@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertCircle,
   Plus,
@@ -26,9 +26,18 @@ const ROLE_LABELS = {
   admin: 'Admin',
 };
 
+const EMPTY_ADD_FORM = {
+  nimNip: '',
+  nama: '',
+  email: '',
+  role: 'mahasiswa',
+  password: '',
+};
+
 export default function KelolaAkunPage() {
   const {
     currentUser,
+    loading,
     users,
     addUser,
     updateUser,
@@ -47,16 +56,31 @@ export default function KelolaAkunPage() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [rejectTarget, setRejectTarget] = useState(null);
   const [busyId, setBusyId] = useState('');
-  const [error, setError] = useState('');
+  const [addError, setAddError] = useState('');
+  const [editError, setEditError] = useState('');
+  const [resetError, setResetError] = useState('');
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const busyRef = useRef(false);
 
-  const [form, setForm] = useState({
-    nimNip: '',
-    nama: '',
-    email: '',
-    role: 'mahasiswa',
-    password: '',
-  });
+  const [form, setForm] = useState(EMPTY_ADD_FORM);
+
+  const closeAddModal = () => {
+    setAddOpen(false);
+    setForm(EMPTY_ADD_FORM);
+    setAddError('');
+  };
+
+  const closeEditModal = () => {
+    setEditing(null);
+    setEditError('');
+  };
+
+  const closeResetModal = () => {
+    setResetTarget(null);
+    setNewPassword('');
+    setResetError('');
+  };
 
   const activeUsers = users.filter((u) => u.status !== 'Pending');
   const pendingUsers = users.filter((u) => u.status === 'Pending');
@@ -72,64 +96,81 @@ export default function KelolaAkunPage() {
 
   const handleSubmitAdd = async (e) => {
     e.preventDefault();
-    if (saving) return;
-    if (!isValidNimNip(form.nimNip)) return setError('NIM/NIP 4–24 karakter alfanumerik.');
-    if (!form.nama.trim()) return setError('Nama lengkap wajib diisi.');
-    if (!isValidEmail(form.email)) return setError('Format email tidak valid.');
+    if (savingRef.current || saving) return;
+    if (!isValidNimNip(form.nimNip)) return setAddError('NIM/NIP 4–24 karakter alfanumerik.');
+    if (!form.nama.trim()) return setAddError('Nama lengkap wajib diisi.');
+    if (!isValidEmail(form.email)) return setAddError('Format email tidak valid.');
     const passErr = validatePasswordStrength(form.password);
-    if (passErr) return setError(passErr);
+    if (passErr) return setAddError(passErr);
 
+    savingRef.current = true;
     setSaving(true);
-    setError('');
-    const res = await addUser(form);
-    setSaving(false);
-    if (!res.ok) return setError(res.error);
-
-    setForm({ nimNip: '', nama: '', email: '', role: 'mahasiswa', password: '' });
-    setAddOpen(false);
-    setTab('aktif');
+    setAddError('');
+    try {
+      const res = await addUser(form);
+      if (!res.ok) return setAddError(res.error);
+      closeAddModal();
+      setTab('aktif');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   const handleSaveEdit = async (e) => {
     e.preventDefault();
-    if (!editing || saving) return;
-    if (!isValidNimNip(editing.nimNip)) return setError('NIM/NIP 4–24 karakter alfanumerik.');
-    if (!editing.nama.trim()) return setError('Nama wajib diisi.');
-    if (!isValidEmail(editing.email)) return setError('Format email tidak valid.');
+    if (!editing || savingRef.current || saving) return;
+    if (!isValidNimNip(editing.nimNip)) return setEditError('NIM/NIP 4–24 karakter alfanumerik.');
+    if (!editing.nama.trim()) return setEditError('Nama wajib diisi.');
+    if (!isValidEmail(editing.email)) return setEditError('Format email tidak valid.');
 
+    savingRef.current = true;
     setSaving(true);
-    setError('');
-    const res = await updateUser(editing.id, {
-      nimNip: editing.nimNip,
-      nama: editing.nama,
-      email: editing.email,
-      role: editing.role,
-    });
-    setSaving(false);
-    if (!res.ok) return setError(res.error);
-    setEditing(null);
+    setEditError('');
+    try {
+      const res = await updateUser(editing.id, {
+        nimNip: editing.nimNip,
+        nama: editing.nama,
+        email: editing.email,
+        role: editing.role,
+      });
+      if (!res.ok) return setEditError(res.error);
+      closeEditModal();
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   const handleConfirmReset = async (e) => {
     e.preventDefault();
-    if (!resetTarget || saving) return;
+    if (!resetTarget || savingRef.current || saving) return;
     const passErr = validatePasswordStrength(newPassword);
-    if (passErr) return setError(passErr);
+    if (passErr) return setResetError(passErr);
 
+    savingRef.current = true;
     setSaving(true);
-    setError('');
-    const res = await resetUserPassword(resetTarget.id, newPassword);
-    setSaving(false);
-    if (!res.ok) return setError(res.error);
-    setNewPassword('');
-    setResetTarget(null);
+    setResetError('');
+    try {
+      const res = await resetUserPassword(resetTarget.id, newPassword);
+      if (!res.ok) return setResetError(res.error);
+      closeResetModal();
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   const handleApprove = async (u) => {
-    if (busyId) return;
+    if (busyRef.current || busyId || loading) return;
+    busyRef.current = true;
     setBusyId(u.id);
-    await approvePendingUser(u.id);
-    setBusyId('');
+    try {
+      await approvePendingUser(u.id);
+    } finally {
+      busyRef.current = false;
+      setBusyId('');
+    }
   };
 
   const editingSelf = editing?.id === currentUser?.id;
@@ -142,8 +183,10 @@ export default function KelolaAkunPage() {
       headerRight={
         <button
           type="button"
+          disabled={loading}
           onClick={() => {
-            setError('');
+            setForm(EMPTY_ADD_FORM);
+            setAddError('');
             setAddOpen(true);
           }}
           className="btn-primary"
@@ -163,7 +206,10 @@ export default function KelolaAkunPage() {
             </span>
             <button
               type="button"
-              onClick={() => setTab('pending')}
+              onClick={() => {
+                setQuery('');
+                setTab('pending');
+              }}
               className="btn-action min-h-[32px] border-[var(--status-warn-border)] text-[var(--status-warn-fg)]"
             >
               Lihat Antrean
@@ -278,7 +324,7 @@ export default function KelolaAkunPage() {
                             <button
                               type="button"
                               onClick={() => {
-                                setError('');
+                                setEditError('');
                                 setEditing({ ...u });
                               }}
                               className="btn-ghost-blue"
@@ -289,13 +335,18 @@ export default function KelolaAkunPage() {
                             </button>
                             <button
                               type="button"
+                              disabled={isSelf}
                               onClick={() => {
-                                setError('');
+                                setResetError('');
                                 setNewPassword('');
                                 setResetTarget(u);
                               }}
                               className="btn-action w-9 px-0"
-                              title="Reset password"
+                              title={
+                                isSelf
+                                  ? 'Gunakan menu Profil di pojok kiri bawah untuk ganti password sendiri'
+                                  : 'Reset password'
+                              }
                               aria-label={`Reset password ${u.nama}`}
                             >
                               <KeyRound className="h-3.5 w-3.5" />
@@ -344,20 +395,28 @@ export default function KelolaAkunPage() {
                         <button
                           type="button"
                           onClick={() => {
-                            setError('');
+                            setEditError('');
                             setEditing({ ...u });
                           }}
+                          aria-label={`Edit ${u.nama}`}
                           className="btn-ghost-blue w-full"
                         >
                           Edit
                         </button>
                         <button
                           type="button"
+                          disabled={isSelf}
                           onClick={() => {
-                            setError('');
+                            setResetError('');
                             setNewPassword('');
                             setResetTarget(u);
                           }}
+                          title={
+                            isSelf
+                              ? 'Gunakan menu Profil untuk ganti password sendiri'
+                              : 'Reset password'
+                          }
+                          aria-label={`Reset password ${u.nama}`}
                           className="btn-action w-full"
                         >
                           Reset
@@ -366,6 +425,7 @@ export default function KelolaAkunPage() {
                           type="button"
                           disabled={isSelf}
                           onClick={() => setDeleteTarget(u)}
+                          aria-label={`Hapus ${u.nama}`}
                           className="btn-danger-outline w-full"
                         >
                           Hapus
@@ -382,8 +442,16 @@ export default function KelolaAkunPage() {
         {tab === 'pending' &&
           (filteredPending.length === 0 ? (
             <EmptyState
-              title="Tidak ada antrean aktivasi"
-              description="Pendaftar baru dari formulir publik akan muncul di sini untuk diverifikasi Admin."
+              title={
+                pendingUsers.length === 0
+                  ? 'Tidak ada antrean aktivasi'
+                  : 'Pendaftar tidak ditemukan'
+              }
+              description={
+                pendingUsers.length === 0
+                  ? 'Pendaftar baru dari formulir publik akan muncul di sini untuk diverifikasi Admin.'
+                  : 'Coba ubah atau kosongkan kata kunci pencarian.'
+              }
             />
           ) : (
             <>
@@ -430,7 +498,7 @@ export default function KelolaAkunPage() {
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            disabled={busyId === u.id}
+                            disabled={Boolean(busyId) || loading}
                             onClick={() => handleApprove(u)}
                             className="btn-primary min-h-[36px] rounded-lg px-3 py-1.5 text-xs"
                           >
@@ -439,7 +507,7 @@ export default function KelolaAkunPage() {
                           </button>
                           <button
                             type="button"
-                            disabled={busyId === u.id}
+                            disabled={Boolean(busyId) || loading}
                             onClick={() => setRejectTarget(u)}
                             className="btn-danger-outline"
                           >
@@ -477,7 +545,7 @@ export default function KelolaAkunPage() {
                     <div className="grid grid-cols-2 gap-2 border-t border-[var(--border-default)] pt-3">
                       <button
                         type="button"
-                        disabled={busyId === u.id}
+                        disabled={Boolean(busyId) || loading}
                         onClick={() => handleApprove(u)}
                         className="btn-primary min-h-[36px] rounded-lg px-3 py-1.5 text-xs"
                       >
@@ -486,7 +554,7 @@ export default function KelolaAkunPage() {
                       </button>
                       <button
                         type="button"
-                        disabled={busyId === u.id}
+                        disabled={Boolean(busyId) || loading}
                         onClick={() => setRejectTarget(u)}
                         className="btn-danger-outline w-full"
                       >
@@ -502,15 +570,19 @@ export default function KelolaAkunPage() {
       </div>
 
       {/* Modal Tambah Akun */}
-      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Tambah Akun Baru">
+      <Modal
+        open={addOpen}
+        onClose={saving ? () => {} : closeAddModal}
+        title="Tambah Akun Baru"
+      >
         <form onSubmit={handleSubmitAdd} className="space-y-4" noValidate>
-          {error && (
+          {addError && (
             <div
               role="alert"
               className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
             >
               <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{error}</span>
+              <span>{addError}</span>
             </div>
           )}
 
@@ -523,8 +595,12 @@ export default function KelolaAkunPage() {
                 id="add-nim"
                 type="text"
                 maxLength={24}
+                disabled={saving}
                 value={form.nimNip}
-                onChange={(e) => setForm({ ...form, nimNip: e.target.value })}
+                onChange={(e) => {
+                  setForm({ ...form, nimNip: e.target.value });
+                  if (addError) setAddError('');
+                }}
                 placeholder="NIM atau NIP"
                 className="input-field tabular"
               />
@@ -535,8 +611,12 @@ export default function KelolaAkunPage() {
               </label>
               <select
                 id="add-role"
+                disabled={saving}
                 value={form.role}
-                onChange={(e) => setForm({ ...form, role: e.target.value })}
+                onChange={(e) => {
+                  setForm({ ...form, role: e.target.value });
+                  if (addError) setAddError('');
+                }}
                 className="input-field"
               >
                 <option value="mahasiswa">Mahasiswa/Asisten</option>
@@ -555,8 +635,12 @@ export default function KelolaAkunPage() {
               id="add-nama"
               type="text"
               maxLength={80}
+              disabled={saving}
               value={form.nama}
-              onChange={(e) => setForm({ ...form, nama: e.target.value })}
+              onChange={(e) => {
+                setForm({ ...form, nama: e.target.value });
+                if (addError) setAddError('');
+              }}
               placeholder="Nama lengkap"
               className="input-field"
             />
@@ -570,8 +654,12 @@ export default function KelolaAkunPage() {
               id="add-email"
               type="email"
               maxLength={100}
+              disabled={saving}
               value={form.email}
-              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              onChange={(e) => {
+                setForm({ ...form, email: e.target.value });
+                if (addError) setAddError('');
+              }}
               placeholder="nama@lsd.ac.id"
               className="input-field"
             />
@@ -586,8 +674,12 @@ export default function KelolaAkunPage() {
               type="password"
               autoComplete="new-password"
               maxLength={128}
+              disabled={saving}
               value={form.password}
-              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              onChange={(e) => {
+                setForm({ ...form, password: e.target.value });
+                if (addError) setAddError('');
+              }}
               placeholder="Min. 8 karakter (huruf & angka)"
               className="input-field"
             />
@@ -596,7 +688,8 @@ export default function KelolaAkunPage() {
           <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
             <button
               type="button"
-              onClick={() => setAddOpen(false)}
+              disabled={saving}
+              onClick={closeAddModal}
               className="btn-outline w-full sm:w-auto"
             >
               Batal
@@ -609,16 +702,20 @@ export default function KelolaAkunPage() {
       </Modal>
 
       {/* Modal Edit Akun */}
-      <Modal open={Boolean(editing)} onClose={() => setEditing(null)} title="Edit Akun">
+      <Modal
+        open={Boolean(editing)}
+        onClose={saving ? () => {} : closeEditModal}
+        title="Edit Akun"
+      >
         {editing && (
           <form onSubmit={handleSaveEdit} className="space-y-4" noValidate>
-            {error && (
+            {editError && (
               <div
                 role="alert"
                 className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
               >
                 <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{error}</span>
+                <span>{editError}</span>
               </div>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
@@ -630,8 +727,12 @@ export default function KelolaAkunPage() {
                   id="edit-nim"
                   type="text"
                   maxLength={24}
+                  disabled={saving}
                   value={editing.nimNip}
-                  onChange={(e) => setEditing({ ...editing, nimNip: e.target.value })}
+                  onChange={(e) => {
+                    setEditing({ ...editing, nimNip: e.target.value });
+                    if (editError) setEditError('');
+                  }}
                   className="input-field tabular"
                 />
               </div>
@@ -641,9 +742,12 @@ export default function KelolaAkunPage() {
                 </label>
                 <select
                   id="edit-role"
-                  disabled={editingSelf}
+                  disabled={editingSelf || saving}
                   value={editing.role}
-                  onChange={(e) => setEditing({ ...editing, role: e.target.value })}
+                  onChange={(e) => {
+                    setEditing({ ...editing, role: e.target.value });
+                    if (editError) setEditError('');
+                  }}
                   className="input-field"
                 >
                   <option value="mahasiswa">Mahasiswa/Asisten</option>
@@ -666,8 +770,12 @@ export default function KelolaAkunPage() {
                 id="edit-nama"
                 type="text"
                 maxLength={80}
+                disabled={saving}
                 value={editing.nama}
-                onChange={(e) => setEditing({ ...editing, nama: e.target.value })}
+                onChange={(e) => {
+                  setEditing({ ...editing, nama: e.target.value });
+                  if (editError) setEditError('');
+                }}
                 className="input-field"
               />
             </div>
@@ -679,15 +787,20 @@ export default function KelolaAkunPage() {
                 id="edit-email"
                 type="email"
                 maxLength={100}
+                disabled={saving}
                 value={editing.email}
-                onChange={(e) => setEditing({ ...editing, email: e.target.value })}
+                onChange={(e) => {
+                  setEditing({ ...editing, email: e.target.value });
+                  if (editError) setEditError('');
+                }}
                 className="input-field"
               />
             </div>
             <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
               <button
                 type="button"
-                onClick={() => setEditing(null)}
+                disabled={saving}
+                onClick={closeEditModal}
                 className="btn-outline w-full sm:w-auto"
               >
                 Batal
@@ -703,17 +816,17 @@ export default function KelolaAkunPage() {
       {/* Modal Reset Password Nyata */}
       <Modal
         open={Boolean(resetTarget)}
-        onClose={() => setResetTarget(null)}
+        onClose={saving ? () => {} : closeResetModal}
         title={`Reset Password · ${resetTarget?.nama || ''}`}
       >
         <form onSubmit={handleConfirmReset} className="space-y-4" noValidate>
-          {error && (
+          {resetError && (
             <div
               role="alert"
               className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
             >
               <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{error}</span>
+              <span>{resetError}</span>
             </div>
           )}
           <div>
@@ -725,8 +838,12 @@ export default function KelolaAkunPage() {
               type="password"
               autoComplete="new-password"
               maxLength={128}
+              disabled={saving}
               value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
+              onChange={(e) => {
+                setNewPassword(e.target.value);
+                if (resetError) setResetError('');
+              }}
               placeholder="Min. 8 karakter (huruf & angka)"
               className="input-field"
               required
@@ -735,7 +852,8 @@ export default function KelolaAkunPage() {
           <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
             <button
               type="button"
-              onClick={() => setResetTarget(null)}
+              disabled={saving}
+              onClick={closeResetModal}
               className="btn-outline w-full sm:w-auto"
             >
               Batal

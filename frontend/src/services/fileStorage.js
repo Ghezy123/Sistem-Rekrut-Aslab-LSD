@@ -16,6 +16,7 @@ function openDb() {
       reject(new Error('Penyimpanan file browser (IndexedDB) tidak tersedia.'));
       return;
     }
+    let blocked = false;
     const req = window.indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -24,9 +25,20 @@ function openDb() {
       }
     };
     req.onblocked = () => {
+      blocked = true;
       reject(new Error('Penyimpanan file sedang diblokir oleh tab lain. Tutup tab lain lalu coba lagi.'));
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      if (blocked) {
+        try {
+          req.result.close();
+        } catch {
+          // Ignore close errors
+        }
+        return;
+      }
+      resolve(req.result);
+    };
     req.onerror = () => reject(req.error || new Error('Gagal membuka penyimpanan file.'));
   });
 }
@@ -137,11 +149,15 @@ export async function deletePdfBlob(id) {
         fn(val);
       };
 
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(id);
-      tx.oncomplete = () => finish(resolve);
-      tx.onerror = () => finish(reject, tx.error);
-      tx.onabort = () => finish(reject, tx.error);
+      try {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).delete(id);
+        tx.oncomplete = () => finish(resolve);
+        tx.onerror = () => finish(reject, tx.error);
+        tx.onabort = () => finish(reject, tx.error);
+      } catch (err) {
+        finish(reject, err);
+      }
     });
   } catch {
     // Non-fatal cleanup error

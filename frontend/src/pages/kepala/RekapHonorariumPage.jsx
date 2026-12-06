@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Wallet, Clock, Users, RefreshCw, Download, Printer, AlertTriangle } from 'lucide-react';
 import { DashboardLayout, LabLogo } from '../../components/Layout';
 import { StatusBadge, Avatar, EmptyState } from '../../components/UI';
-import { useApp, durationHours, formatHours } from '../../context/AppContext';
+import { useApp, timeToMinutes, formatHours } from '../../context/AppContext';
 import { escapeCsvCell, downloadCsvFile } from '../../utils/security';
 
 function formatRupiah(num) {
@@ -14,6 +14,8 @@ export default function RekapHonorariumPage() {
   const {
     classes,
     selectedPeriod,
+    selectedPeriodId,
+    loading,
     pengesahan,
     tarifPerJam,
     pertemuanPerSemester,
@@ -24,46 +26,57 @@ export default function RekapHonorariumPage() {
   const [tarifInput, setTarifInput] = useState(String(tarifPerJam));
   const [pertemuanInput, setPertemuanInput] = useState(String(pertemuanPerSemester));
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     setTarifInput(String(tarifPerJam));
     setPertemuanInput(String(pertemuanPerSemester));
-  }, [tarifPerJam, pertemuanPerSemester]);
+  }, [tarifPerJam, pertemuanPerSemester, selectedPeriodId]);
 
   const isApproved = pengesahan.status === 'Disahkan';
+  const isDirty =
+    tarifInput.trim() !== String(tarifPerJam) ||
+    pertemuanInput.trim() !== String(pertemuanPerSemester);
 
   const rekapList = useMemo(() => {
     const map = new Map();
     classes.forEach((cls) => {
-      const jamSemester = durationHours(cls.jamMulai, cls.jamSelesai) * pertemuanPerSemester;
-      cls.asisten.forEach((a) => {
+      const diffMin = timeToMinutes(cls.jamSelesai) - timeToMinutes(cls.jamMulai);
+      const menitPerSesi = Number.isFinite(diffMin) && diffMin > 0 ? diffMin : 0;
+      const menitSemester = menitPerSesi * pertemuanPerSemester;
+      (cls.asisten || []).forEach((a) => {
         if (!map.has(a.id)) {
           map.set(a.id, {
             id: a.id,
             nim: a.nim,
             nama: a.nama,
             kelasList: [],
-            totalJamSemester: 0,
+            totalMenitSemester: 0,
           });
         }
         const entry = map.get(a.id);
         entry.kelasList.push(`${cls.mataKuliah} · ${cls.kelas}`);
-        entry.totalJamSemester += jamSemester;
+        entry.totalMenitSemester += menitSemester;
       });
     });
 
-    return Array.from(map.values()).map((row) => ({
-      ...row,
-      totalHonor: Math.round(row.totalJamSemester * tarifPerJam),
-    }));
+    // Exact integer-minute arithmetic avoids IEEE-754 floating-point drift on 50/100/150-minute blocks
+    return Array.from(map.values())
+      .map((row) => ({
+        ...row,
+        totalJamSemester: row.totalMenitSemester / 60,
+        totalHonor: Math.round((row.totalMenitSemester * tarifPerJam) / 60),
+      }))
+      .sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id-ID'));
   }, [classes, pertemuanPerSemester, tarifPerJam]);
 
-  const grandTotalJam = rekapList.reduce((s, r) => s + r.totalJamSemester, 0);
+  const grandTotalMenit = rekapList.reduce((s, r) => s + r.totalMenitSemester, 0);
+  const grandTotalJam = grandTotalMenit / 60;
   const grandTotalHonor = rekapList.reduce((s, r) => s + r.totalHonor, 0);
 
   const handleRecalc = async (e) => {
     e.preventDefault();
-    if (saving) return;
+    if (savingRef.current || saving || loading) return;
     const rawTarif = tarifInput.trim();
     const rawPert = pertemuanInput.trim();
     if (!/^\d+$/.test(rawTarif)) {
@@ -80,18 +93,29 @@ export default function RekapHonorariumPage() {
     if (numericPert < 1 || numericPert > 32) {
       return showToast('Jumlah pertemuan harus antara 1 – 32.', 'error');
     }
+    savingRef.current = true;
     setSaving(true);
-    await updateTarifHonorarium(numericTarif, numericPert);
-    setSaving(false);
+    try {
+      const res = await updateTarifHonorarium(numericTarif, numericPert);
+      if (res?.ok) {
+        setTarifInput(String(numericTarif));
+        setPertemuanInput(String(numericPert));
+      }
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   const handleExportCsv = () => {
-    if (rekapList.length === 0) return;
+    if (rekapList.length === 0 || loading) return;
     const headers = [
       'NIM',
       'Nama Asisten',
       'Kelas',
       'Jumlah Kelas',
+      'Pertemuan',
+      'Tarif / Jam (Rp)',
       'Total Jam',
       'Total Honorarium (Rp)',
     ];
@@ -103,6 +127,8 @@ export default function RekapHonorariumPage() {
           r.nama,
           r.kelasList.join('; '),
           r.kelasList.length,
+          pertemuanPerSemester,
+          tarifPerJam,
           Number(r.totalJamSemester.toFixed(2)),
           r.totalHonor,
         ]
@@ -110,7 +136,9 @@ export default function RekapHonorariumPage() {
           .join(',')
       ),
     ];
-    const periodSlug = (selectedPeriod?.nama || 'rekrutaslab').replace(/[^\w-]/g, '_');
+    const periodSlug = (selectedPeriod?.nama || 'rekrutaslab')
+      .replace(/[^\w-]/g, '_')
+      .slice(0, 48);
     downloadCsvFile(`rekap-honorarium-${periodSlug}.csv`, lines);
     showToast('CSV berhasil diunduh.');
   };
@@ -125,7 +153,7 @@ export default function RekapHonorariumPage() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={rekapList.length === 0}
+              disabled={rekapList.length === 0 || loading}
               onClick={() => window.print()}
               className="btn-outline"
             >
@@ -134,7 +162,7 @@ export default function RekapHonorariumPage() {
             </button>
             <button
               type="button"
-              disabled={rekapList.length === 0}
+              disabled={rekapList.length === 0 || loading}
               onClick={handleExportCsv}
               className="btn-primary"
             >
@@ -218,42 +246,58 @@ export default function RekapHonorariumPage() {
 
           <form
             onSubmit={handleRecalc}
-            className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-end sm:justify-between print:hidden"
+            noValidate
+            className="card space-y-2.5 p-4 print:hidden"
           >
-            <div className="grid flex-1 grid-cols-1 gap-3 sm:max-w-md sm:grid-cols-2">
-              <div>
-                <label htmlFor="tarif-honor" className="mb-1.5 block text-xs font-semibold">
-                  Tarif / Jam (Rp)
-                </label>
-                <input
-                  id="tarif-honor"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={10}
-                  value={tarifInput}
-                  onChange={(e) => setTarifInput(e.target.value.replace(/[^\d]/g, ''))}
-                  className="input-field tabular font-semibold"
-                />
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <div className="grid flex-1 grid-cols-1 gap-3 sm:max-w-md sm:grid-cols-2">
+                <div>
+                  <label htmlFor="tarif-honor" className="mb-1.5 block text-xs font-semibold">
+                    Tarif / Jam (Rp)
+                  </label>
+                  <input
+                    id="tarif-honor"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={10}
+                    disabled={saving || loading}
+                    value={tarifInput}
+                    onChange={(e) => setTarifInput(e.target.value.replace(/[^\d]/g, ''))}
+                    className="input-field tabular font-semibold"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="pert-count" className="mb-1.5 block text-xs font-semibold">
+                    Pertemuan
+                  </label>
+                  <input
+                    id="pert-count"
+                    type="number"
+                    step={1}
+                    min={1}
+                    max={32}
+                    disabled={saving || loading}
+                    value={pertemuanInput}
+                    onChange={(e) => setPertemuanInput(e.target.value)}
+                    className="input-field tabular font-semibold"
+                  />
+                </div>
               </div>
-              <div>
-                <label htmlFor="pert-count" className="mb-1.5 block text-xs font-semibold">
-                  Pertemuan
-                </label>
-                <input
-                  id="pert-count"
-                  type="number"
-                  min={1}
-                  max={32}
-                  value={pertemuanInput}
-                  onChange={(e) => setPertemuanInput(e.target.value)}
-                  className="input-field tabular font-semibold"
-                />
-              </div>
+              <button
+                type="submit"
+                disabled={saving || loading}
+                className="btn-soft w-full sm:w-auto"
+              >
+                <RefreshCw className="h-4 w-4" />
+                {saving ? 'Menyimpan…' : 'Simpan & Hitung'}
+              </button>
             </div>
-            <button type="submit" disabled={saving} className="btn-soft w-full sm:w-auto">
-              <RefreshCw className="h-4 w-4" />
-              {saving ? 'Menyimpan…' : 'Simpan & Hitung'}
-            </button>
+            {isDirty && (
+              <p className="text-[11px] font-medium text-[var(--status-warn-fg)]">
+                Perubahan tarif/pertemuan belum disimpan — klik &ldquo;Simpan &amp; Hitung&rdquo;
+                sebelum mengekspor CSV atau mencetak PDF.
+              </p>
+            )}
           </form>
 
           {rekapList.length === 0 ? (
@@ -277,12 +321,14 @@ export default function RekapHonorariumPage() {
                     {rekapList.map((row) => (
                       <div
                         key={row.id}
-                        className="grid grid-cols-[1.45fr_1.4fr_104px_148px_132px] items-center gap-3 px-6 py-3.5"
+                        className="grid grid-cols-[1.45fr_1.4fr_104px_148px_132px] items-center gap-3 px-6 py-3.5 print:break-inside-avoid print:px-3"
                       >
                         <div className="flex min-w-0 items-center gap-3">
-                          <Avatar name={row.nama} tone="blue" />
+                          <span className="print:hidden">
+                            <Avatar name={row.nama} tone="blue" />
+                          </span>
                           <div className="min-w-0 leading-tight">
-                            <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
+                            <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)] print:whitespace-normal print:overflow-visible">
                               {row.nama}
                             </p>
                             <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
@@ -292,7 +338,7 @@ export default function RekapHonorariumPage() {
                         </div>
                         <div className="min-w-0 space-y-0.5 text-xs text-[var(--ink-secondary)]">
                           {row.kelasList.map((k) => (
-                            <p key={k} className="truncate">
+                            <p key={k} className="truncate print:whitespace-normal print:overflow-visible">
                               {k}
                             </p>
                           ))}

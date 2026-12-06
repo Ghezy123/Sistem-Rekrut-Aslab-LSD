@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { Modal } from './UI';
 import { useApp } from '../context/AppContext';
@@ -12,20 +12,29 @@ export default function ProfileModal({ open, onClose }) {
   const [newPassword, setNewPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const wasOpenRef = useRef(false);
+  const savingRef = useRef(false);
 
   useEffect(() => {
-    if (open && currentUser) {
+    if (open && !wasOpenRef.current && currentUser) {
       setNama(currentUser.nama || '');
       setEmail(currentUser.email || '');
       setCurrentPassword('');
       setNewPassword('');
       setError('');
+    } else if (!open && wasOpenRef.current) {
+      setCurrentPassword('');
+      setNewPassword('');
+      setError('');
+      savingRef.current = false;
+      setSaving(false);
     }
+    wasOpenRef.current = open;
   }, [open, currentUser]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (saving) return;
+    if (savingRef.current || saving) return;
     if (!nama.trim()) return setError('Nama lengkap wajib diisi.');
     if (!isValidEmail(email)) return setError('Format email tidak valid.');
     if (newPassword) {
@@ -37,21 +46,26 @@ export default function ProfileModal({ open, onClose }) {
       }
     }
 
+    savingRef.current = true;
     setSaving(true);
     setError('');
-    const res = await updateProfile({
-      nama,
-      email,
-      currentPassword: newPassword ? currentPassword : undefined,
-      newPassword: newPassword || undefined,
-    });
-    setSaving(false);
-    if (!res.ok) return setError(res.error);
-    onClose();
+    try {
+      const res = await updateProfile({
+        nama,
+        email,
+        currentPassword: newPassword ? currentPassword : undefined,
+        newPassword: newPassword || undefined,
+      });
+      if (!res.ok) return setError(res.error);
+      onClose();
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Pengaturan Akun">
+    <Modal open={open} onClose={saving ? () => {} : onClose} title="Pengaturan Akun">
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         {error && (
           <div
@@ -84,8 +98,12 @@ export default function ProfileModal({ open, onClose }) {
             id="prof-nama"
             type="text"
             maxLength={80}
+            disabled={saving}
             value={nama}
-            onChange={(e) => setNama(e.target.value)}
+            onChange={(e) => {
+              setNama(e.target.value);
+              if (error) setError('');
+            }}
             className="input-field"
           />
         </div>
@@ -98,8 +116,12 @@ export default function ProfileModal({ open, onClose }) {
             id="prof-email"
             type="email"
             maxLength={100}
+            disabled={saving}
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              if (error) setError('');
+            }}
             className="input-field"
           />
         </div>
@@ -113,9 +135,14 @@ export default function ProfileModal({ open, onClose }) {
             <input
               id="prof-cur-pass"
               type="password"
+              maxLength={128}
+              disabled={saving}
               autoComplete="current-password"
               value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
+              onChange={(e) => {
+                setCurrentPassword(e.target.value);
+                if (error) setError('');
+              }}
               placeholder="Masukkan password saat ini"
               className="input-field"
             />
@@ -127,9 +154,14 @@ export default function ProfileModal({ open, onClose }) {
             <input
               id="prof-new-pass"
               type="password"
+              maxLength={128}
+              disabled={saving}
               autoComplete="new-password"
               value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
+              onChange={(e) => {
+                setNewPassword(e.target.value);
+                if (error) setError('');
+              }}
               placeholder="Min. 8 karakter (huruf & angka)"
               className="input-field"
             />
@@ -137,7 +169,12 @@ export default function ProfileModal({ open, onClose }) {
         </div>
 
         <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
-          <button type="button" onClick={onClose} className="btn-outline w-full sm:w-auto">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            className="btn-outline w-full sm:w-auto"
+          >
             Batal
           </button>
           <button type="submit" disabled={saving} className="btn-primary w-full sm:w-auto">

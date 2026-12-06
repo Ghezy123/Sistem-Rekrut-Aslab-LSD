@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Menu,
@@ -58,18 +58,13 @@ export const ROLE_META = {
 };
 
 /**
- * Official Laboratory of System Development logo.
- * Uses /logo-lab.png when present in public/, seamlessly falling back to vector /logo-lab.svg.
+ * Official Laboratory of System Development vector logo (/logo-lab.svg).
  */
 export function LabLogo({ className = 'h-7 w-auto' }) {
-  const [src, setSrc] = useState('/logo-lab.png');
   return (
     <img
-      src={src}
+      src="/logo-lab.svg"
       alt="Logo Laboratory of System Development"
-      onError={() => {
-        if (src !== '/logo-lab.svg') setSrc('/logo-lab.svg');
-      }}
       className={`select-none object-contain ${className}`}
     />
   );
@@ -134,11 +129,24 @@ export function PublicLayout({ children }) {
   const { currentUser } = useApp();
   const isHome = pathname === '/';
   const isDaftar = pathname === '/daftar';
-  const dashboardPath = currentUser && ROLE_META[currentUser.role]?.defaultRoute;
+  const hasValidRole =
+    currentUser &&
+    typeof currentUser.role === 'string' &&
+    Object.prototype.hasOwnProperty.call(ROLE_META, currentUser.role);
+  const dashboardPath = hasValidRole ? ROLE_META[currentUser.role].defaultRoute : null;
 
   useEffect(() => {
     setDrawerOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!drawerOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [drawerOpen]);
 
   return (
     <div className="flex min-h-screen flex-col overflow-x-clip bg-[var(--bg-canvas)]">
@@ -248,7 +256,7 @@ export function PublicLayout({ children }) {
       <footer className="border-t border-[var(--border-default)] bg-white px-4 py-4">
         <div className="mx-auto flex max-w-[1120px] flex-wrap items-center justify-center gap-2 text-center text-xs text-[var(--ink-secondary)]">
           <LabLogo className="h-4 w-4 shrink-0" />
-          <span>© 2027 RekrutAslab · Laboratory of System Development</span>
+          <span>© {new Date().getFullYear()} RekrutAslab · Laboratory of System Development</span>
         </div>
       </footer>
     </div>
@@ -260,9 +268,12 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
   const [auditOpen, setAuditOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const logoutRef = useRef(false);
 
   const {
     currentUser,
+    loading,
     logout,
     periods,
     selectedPeriod,
@@ -277,7 +288,10 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
 
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const meta = ROLE_META[role] || ROLE_META.mahasiswa;
+  const meta =
+    typeof role === 'string' && Object.prototype.hasOwnProperty.call(ROLE_META, role)
+      ? ROLE_META[role]
+      : ROLE_META.mahasiswa;
   const canReadAudit = hasPermission(currentUser, 'audit:read');
   const showPeriodSwitcher =
     (role === 'koordinator' || role === 'kepala') && periods.length > 1;
@@ -302,8 +316,16 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
   }, [notifOpen, drawerOpen]);
 
   const handleLogout = async () => {
-    await logout();
-    navigate('/login');
+    if (logoutRef.current || loggingOut) return;
+    logoutRef.current = true;
+    setLoggingOut(true);
+    try {
+      await logout();
+      navigate('/login');
+    } finally {
+      logoutRef.current = false;
+      setLoggingOut(false);
+    }
   };
 
   const toggleNotif = () => {
@@ -402,11 +424,12 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
 
           <button
             type="button"
+            disabled={loggingOut}
             onClick={handleLogout}
-            className="focus-ring flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--status-danger-bg)] text-[13px] font-semibold text-[var(--status-danger-fg)] transition hover:bg-[#FEE2E2]"
+            className="focus-ring flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--status-danger-bg)] text-[13px] font-semibold text-[var(--status-danger-fg)] transition hover:bg-[#FEE2E2] disabled:opacity-60"
           >
             <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Logout
+            {loggingOut ? 'Keluar…' : 'Logout'}
           </button>
         </div>
       </aside>
@@ -516,11 +539,12 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
                 </button>
                 <button
                   type="button"
+                  disabled={loggingOut}
                   onClick={handleLogout}
-                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg bg-[var(--status-danger-bg)] px-3 text-xs font-semibold text-[var(--status-danger-fg)]"
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg bg-[var(--status-danger-bg)] px-3 text-xs font-semibold text-[var(--status-danger-fg)] disabled:opacity-60"
                 >
                   <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                  Logout
+                  {loggingOut ? 'Keluar…' : 'Logout'}
                 </button>
               </div>
             </nav>
@@ -530,7 +554,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
         {/* Backdrop to dismiss notification panel on outside click */}
         {notifOpen && (
           <div
-            className="fixed inset-0 z-30 bg-transparent"
+            className="fixed inset-0 z-30 bg-transparent print:hidden"
             onClick={() => setNotifOpen(false)}
             aria-hidden="true"
           />
@@ -541,7 +565,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
           <NotificationPanel
             notifications={notifications}
             onClose={() => setNotifOpen(false)}
-            className="fixed left-4 right-4 top-[68px] z-40 sm:left-auto sm:right-6 sm:w-80 lg:hidden"
+            className="fixed left-4 right-4 top-[68px] z-40 sm:left-auto sm:right-6 sm:w-80 lg:hidden print:hidden"
           />
         )}
 
@@ -552,7 +576,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
           {syncError && (
             <div
               role="alert"
-              className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-danger-fg)]"
+              className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-danger-fg)] print:hidden"
             >
               <span className="min-w-0 flex-1 break-words">{syncError}</span>
               <button
@@ -578,13 +602,14 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
               )}
             </div>
 
-            <div className="relative flex flex-wrap items-center gap-2 print:hidden">
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
               {showPeriodSwitcher && (
                 <select
                   aria-label="Pilih periode"
+                  disabled={loading}
                   value={selectedPeriod?.id || ''}
                   onChange={(e) => selectPeriod(e.target.value)}
-                  className="input-field min-h-[40px] w-auto max-w-[200px] py-2 text-[13px] font-semibold"
+                  className="input-field min-h-[40px] w-auto max-w-[200px] py-2 text-[13px] font-semibold disabled:opacity-60"
                 >
                   {periods.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -595,26 +620,28 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
                 </select>
               )}
               {headerRight}
-              <button
-                type="button"
-                onClick={toggleNotif}
-                className="focus-ring relative hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border-default)] bg-white text-[var(--ink-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)] lg:inline-flex"
-                aria-label="Notifikasi"
-                aria-expanded={notifOpen}
-              >
-                <Bell className="h-4 w-4" />
-                {unreadNotifCount > 0 && (
-                  <span className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-[var(--accent-primary)]" />
-                )}
-              </button>
+              <div className="relative hidden lg:block">
+                <button
+                  type="button"
+                  onClick={toggleNotif}
+                  className="focus-ring relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border-default)] bg-white text-[var(--ink-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)]"
+                  aria-label="Notifikasi"
+                  aria-expanded={notifOpen}
+                >
+                  <Bell className="h-4 w-4" />
+                  {unreadNotifCount > 0 && (
+                    <span className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-[var(--accent-primary)]" />
+                  )}
+                </button>
 
-              {notifOpen && (
-                <NotificationPanel
-                  notifications={notifications}
-                  onClose={() => setNotifOpen(false)}
-                  className="absolute right-0 top-12 z-40 hidden w-80 lg:block"
-                />
-              )}
+                {notifOpen && (
+                  <NotificationPanel
+                    notifications={notifications}
+                    onClose={() => setNotifOpen(false)}
+                    className="absolute right-0 top-full z-40 mt-2 w-80"
+                  />
+                )}
+              </div>
             </div>
           </div>
 

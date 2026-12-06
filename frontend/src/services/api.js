@@ -6,7 +6,7 @@
  *   service-layer RBAC, ownership (IDOR), Mass Assignment, state-machine, and PDF magic-byte guards.
  */
 
-import { http, IS_REMOTE_API, getAuthToken, setAuthToken } from './httpClient';
+import { ApiError, http, IS_REMOTE_API, getAuthToken, setAuthToken } from './httpClient';
 import { savePdfBlob, getPdfRecord, deletePdfBlob } from './fileStorage';
 import {
   VALID_DAYS,
@@ -44,15 +44,27 @@ const DEFAULT_HONOR = {
   pertemuanPerSemester: 16,
 };
 
-const ALLOWED_BERKAS_STATUS = ['Menunggu Verifikasi', 'Terverifikasi', 'Tidak Lolos'];
+const ALLOWED_BERKAS_STATUS_INPUT = ['Terverifikasi', 'Tidak Lolos'];
 const ALLOWED_KELULUSAN = ['', 'Lulus', 'Tidak Lulus'];
 const ALLOWED_PERIOD_STATUS = ['Dibuka', 'Ditutup'];
 const ALLOWED_KONFIRMASI = ['Hadir', 'Reschedule'];
 const ALLOWED_GRADE_FIELDS = ['nilaiWawancara', 'nilaiLatihan', 'nilaiTB', 'statusKelulusan'];
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const REMOTE_PDF_PATH_RE = /^\/applications\/[^/?#]+\/files\/(cv|transkrip)$/;
 
-const DEFAULT_SEED_ACCOUNTS = [
-  { id: 'u-admin', nimNip: '2411522036', nama: 'Admin', email: 'admin@lsd.ac.id', role: 'admin', salt: 'lsd-adm-3' },
-];
+// Dev-only offline seed (never bundled into production builds when VITE_API_BASE_URL is used)
+const DEV_SEED_ACCOUNTS = import.meta.env.DEV
+  ? [
+      {
+        id: 'u-admin',
+        nimNip: 'devadmin',
+        nama: 'Admin Lokal',
+        email: 'admin.local@lsd.ac.id',
+        role: 'admin',
+        salt: 'lsd-dev-adm',
+      },
+    ]
+  : [];
 
 export function timeToMinutes(t) {
   if (!isValidTime24(t)) return NaN;
@@ -148,27 +160,29 @@ function normalizeDb(raw) {
       }))
     : [];
 
-  // Backfill per-period approval map from legacy global raw.pengesahan
+  // Backfill per-period approval map from legacy global raw.pengesahan (guard prototype keys)
   const pengesahanByPeriod = {};
   if (raw.pengesahanByPeriod && typeof raw.pengesahanByPeriod === 'object') {
     Object.entries(raw.pengesahanByPeriod).forEach(([pid, val]) => {
-      if (val && typeof val === 'object') {
+      if (!UNSAFE_KEYS.has(pid) && val && typeof val === 'object') {
         pengesahanByPeriod[pid] = { ...DEFAULT_APPROVAL, ...val };
       }
     });
   }
-  if (defaultPeriodId && !pengesahanByPeriod[defaultPeriodId] && raw.pengesahan) {
+  if (defaultPeriodId && !UNSAFE_KEYS.has(defaultPeriodId) && !pengesahanByPeriod[defaultPeriodId] && raw.pengesahan) {
     pengesahanByPeriod[defaultPeriodId] = { ...DEFAULT_APPROVAL, ...raw.pengesahan };
   }
 
-  // Backfill per-period honorarium config map from legacy global raw.honorariumConfig
+  // Backfill per-period honorarium config map from legacy global raw.honorariumConfig (guard prototype keys)
   const honorariumByPeriod = {};
   if (raw.honorariumByPeriod && typeof raw.honorariumByPeriod === 'object') {
     Object.entries(raw.honorariumByPeriod).forEach(([pid, val]) => {
-      honorariumByPeriod[pid] = sanitizeHonor(val);
+      if (!UNSAFE_KEYS.has(pid)) {
+        honorariumByPeriod[pid] = sanitizeHonor(val);
+      }
     });
   }
-  if (defaultPeriodId && !honorariumByPeriod[defaultPeriodId] && raw.honorariumConfig) {
+  if (defaultPeriodId && !UNSAFE_KEYS.has(defaultPeriodId) && !honorariumByPeriod[defaultPeriodId] && raw.honorariumConfig) {
     honorariumByPeriod[defaultPeriodId] = sanitizeHonor(raw.honorariumConfig);
   }
 
@@ -193,11 +207,13 @@ function normalizeDb(raw) {
 }
 
 async function buildSeedUsers() {
+  if (!import.meta.env.DEV) return [];
+  const devPass = import.meta.env.VITE_DEV_SEED_PASSWORD || 'devadmin123';
   return Promise.all(
-    DEFAULT_SEED_ACCOUNTS.map(async (u) => ({
+    DEV_SEED_ACCOUNTS.map(async (u) => ({
       ...u,
       status: 'Aktif',
-      passwordHash: await hashPassword('aslab123', u.salt),
+      passwordHash: await hashPassword(devPass, u.salt),
     }))
   );
 }
@@ -258,18 +274,31 @@ function writeLocalDb(db) {
 }
 
 async function getDb() {
+  if (!IS_REMOTE_API && import.meta.env.PROD) {
+    throw new ApiError('Konfigurasi server backend (VITE_API_BASE_URL) belum diatur.', 503);
+  }
   const existing = readLocalDbSync();
   if (existing) {
-    // One-time migration so updated temporary bootstrap accounts apply without clearing user data
+    // One-time migration preserving existing passwordHash & salt if user already changed password
     if (existing.seedVersion !== SEED_VERSION) {
       const freshSeeds = await buildSeedUsers();
       const seedMap = new Map(freshSeeds.map((u) => [u.id, u]));
-      existing.users = existing.users.map((u) => seedMap.get(u.id) || u);
+      existing.users = existing.users.map((u) => {
+        const s = seedMap.get(u.id);
+        if (!s) return u;
+        return {
+          ...s,
+          nama: u.nama || s.nama,
+          email: u.email || s.email,
+          nimNip: u.nimNip || s.nimNip,
+          passwordHash: u.passwordHash || s.passwordHash,
+          salt: u.salt || s.salt,
+        };
+      });
       freshSeeds.forEach((s) => {
         if (!existing.users.some((u) => u.id === s.id || u.email.toLowerCase() === s.email)) {
           existing.users.push(s);
         }
-        cascadeUserIdentity(existing, s);
       });
       existing.seedVersion = SEED_VERSION;
       writeLocalDb(existing);
@@ -386,12 +415,8 @@ export const api = {
   /* ---------------- PUBLIC (UNAUTHENTICATED INFO OR & REGISTER) ---------------- */
   async getPublicOpenPeriod() {
     if (IS_REMOTE_API) {
-      try {
-        const res = await http.get('/periods/public', { skipAuthHandler: true });
-        return res?.data ?? res ?? null;
-      } catch {
-        return null;
-      }
+      const res = await http.get('/periods/public', { skipAuthHandler: true, omitAuth: true });
+      return res?.data ?? res ?? null;
     }
     const db = await getDb();
     const p = db.periods.find((x) => x.status === 'Dibuka') || db.periods[0] || null;
@@ -479,6 +504,7 @@ export const api = {
       fd.append('transkrip', transkripFileObj, verifiedTr.name);
       const res = await http.post('/public/register', fd, {
         skipAuthHandler: true,
+        omitAuth: true,
         timeout: 60000,
       });
       return res?.data ?? res;
@@ -614,8 +640,15 @@ export const api = {
       try {
         const res = await http.get('/auth/me', { skipAuthHandler: true });
         const user = res?.data ?? res;
-        return user && isValidRole(user.role) && user.status !== 'Pending' ? user : null;
-      } catch {
+        if (!user || !isValidRole(user.role) || user.status === 'Pending') {
+          setAuthToken('');
+          return null;
+        }
+        return user;
+      } catch (err) {
+        if (err?.status === 401 || err?.status === 403) {
+          setAuthToken('');
+        }
         return null;
       }
     }
@@ -637,37 +670,42 @@ export const api = {
       const res = await http.post(
         '/auth/login',
         { identifier: sanitizeText(identifier, 100), password },
-        { skipAuthHandler: true }
+        { skipAuthHandler: true, omitAuth: true }
       );
       const payload = res?.data ?? res;
       const user = payload?.user ?? payload;
       if (!user || !isValidRole(user.role)) {
-        throw new Error('Respons akun server tidak valid.');
+        setAuthToken('');
+        throw new ApiError('Respons akun server tidak valid.', 502);
       }
       if (user.status === 'Pending') {
-        throw new Error('Akun Anda masih menunggu aktivasi dari Admin.');
+        setAuthToken('');
+        throw new ApiError('Akun Anda masih menunggu aktivasi dari Admin.', 403);
       }
-      if (payload?.token) setAuthToken(payload.token);
+      if (typeof payload?.token === 'string' && payload.token) {
+        setAuthToken(payload.token);
+      } else {
+        setAuthToken('');
+        throw new ApiError('Token sesi server tidak ditemukan.', 502);
+      }
       return user;
     }
 
     const db = await getDb();
     const clean = sanitizeText(identifier, 100).toLowerCase();
     if (!clean || typeof password !== 'string' || !password) {
-      throw new Error('NIM/Email dan kata sandi wajib diisi.');
+      throw new ApiError('NIM/Email dan kata sandi wajib diisi.', 400);
     }
-    const alias =
-      clean === 'koordinator lab' ? 'koordinator' : clean === 'kepala lab' ? 'kepala' : clean;
     const user = db.users.find(
-      (u) => u.email.toLowerCase() === alias || u.nimNip.toLowerCase() === alias
+      (u) => u.email.toLowerCase() === clean || u.nimNip.toLowerCase() === clean
     );
-    if (!user) throw new Error('NIM/Email atau kata sandi salah.');
+    if (!user) throw new ApiError('NIM/Email atau kata sandi salah.', 401);
 
     // Verify password hash FIRST before revealing Pending status (prevents account enumeration)
     const ok = await verifyPassword(password, user.passwordHash, user.salt);
-    if (!ok) throw new Error('NIM/Email atau kata sandi salah.');
+    if (!ok) throw new ApiError('NIM/Email atau kata sandi salah.', 401);
     if (user.status === 'Pending') {
-      throw new Error('Akun Anda masih menunggu aktivasi dari Admin.');
+      throw new ApiError('Akun Anda masih menunggu aktivasi dari Admin.', 403);
     }
 
     const safe = stripCreds(user);
@@ -678,7 +716,9 @@ export const api = {
   async logout() {
     if (IS_REMOTE_API) {
       try {
-        await http.post('/auth/logout', undefined, { skipAuthHandler: true });
+        await http.post('/auth/logout', undefined, { skipAuthHandler: true, timeout: 5000 });
+      } catch {
+        // Non-fatal network/timeout error on logout; clear local token anyway
       } finally {
         setAuthToken('');
       }
@@ -708,7 +748,11 @@ export const api = {
         currentPassword: newPassword ? currentPassword : undefined,
         newPassword: newPassword || undefined,
       });
-      return res?.data ?? res;
+      const updated = res?.data ?? res;
+      if (!updated || !isValidRole(updated.role)) {
+        throw new ApiError('Respons profil server tidak valid.', 502);
+      }
+      return updated;
     }
 
     const db = await getDb();
@@ -750,10 +794,11 @@ export const api = {
         actor.role !== 'mahasiswa' && requestedPeriodId
           ? `?periodeId=${enc(requestedPeriodId)}`
           : '';
+      const isAdmin = actor.role === 'admin';
       const [periodsRes, classesRes, appsRes, approvalRes, honorRes, notifRes, usersRes, auditRes] =
         await Promise.all([
           http.get('/periods'),
-          http.get(`/classes${qs}`),
+          isAdmin ? Promise.resolve([]) : http.get(`/classes${qs}`),
           actor.role === 'mahasiswa'
             ? http.get('/applications/me').then((r) => {
                 const d = r?.data ?? r;
@@ -762,49 +807,57 @@ export const api = {
             : ['koordinator', 'kepala'].includes(actor.role)
             ? http.get(`/applications${qs}`)
             : Promise.resolve([]),
-          http.get(`/approvals/current${qs}`).catch(() => ({ ...DEFAULT_APPROVAL })),
+          isAdmin ? Promise.resolve({ ...DEFAULT_APPROVAL }) : http.get(`/approvals/current${qs}`),
           actor.role === 'kepala'
-            ? http.get(`/honorarium/config${qs}`).catch(() => ({ ...DEFAULT_HONOR }))
+            ? http.get(`/honorarium/config${qs}`)
             : Promise.resolve({ ...DEFAULT_HONOR }),
           http.get('/notifications').catch(() => []),
-          actor.role === 'admin' ? http.get('/users') : Promise.resolve([]),
+          isAdmin ? http.get('/users') : Promise.resolve([]),
           ['admin', 'kepala'].includes(actor.role)
             ? http.get('/audit-logs').catch(() => [])
             : Promise.resolve([]),
         ]);
 
       const unwrap = (x) => (x && typeof x === 'object' && 'data' in x ? x.data : x);
-      const periods = unwrap(periodsRes) || [];
+      const rawPeriods = unwrap(periodsRes);
+      const periods = Array.isArray(rawPeriods) ? rawPeriods : [];
       const resolvedPeriodId =
         actor.role !== 'mahasiswa' && requestedPeriodId && periods.some((p) => p.id === requestedPeriodId)
           ? requestedPeriodId
           : getDefaultPeriodId(periods);
 
-      const rawClasses = unwrap(classesRes) || [];
-      const classes = Array.isArray(rawClasses)
-        ? resolvedPeriodId
+      const rawClasses = unwrap(classesRes);
+      const classes =
+        resolvedPeriodId && Array.isArray(rawClasses)
           ? rawClasses.filter((c) => !c.periodeId || c.periodeId === resolvedPeriodId)
-          : rawClasses
-        : [];
+          : [];
 
-      const rawApps = unwrap(appsRes) || [];
+      const rawApps = unwrap(appsRes);
       const allAppsArr = Array.isArray(rawApps) ? rawApps : [];
       const scopedApps = resolvedPeriodId
         ? allAppsArr.filter((a) => !a.periodeId || a.periodeId === resolvedPeriodId)
-        : allAppsArr;
+        : [];
+
+      const rawApproval = unwrap(approvalRes);
+      const rawUsers = unwrap(usersRes);
+      const rawNotifs = unwrap(notifRes);
+      const rawAudit = unwrap(auditRes);
 
       return {
         resolvedPeriodId,
-        users: unwrap(usersRes) || [],
+        users: Array.isArray(rawUsers) ? rawUsers : [],
         periods,
         classes,
         applications: scopedApps,
         allApplications: actor.role === 'mahasiswa' ? allAppsArr : [],
-        pengesahan: unwrap(approvalRes) || { ...DEFAULT_APPROVAL },
+        pengesahan:
+          rawApproval && typeof rawApproval === 'object'
+            ? { ...DEFAULT_APPROVAL, ...rawApproval }
+            : { ...DEFAULT_APPROVAL },
         honorariumConfig: sanitizeHonor(unwrap(honorRes)),
         hasilDiumumkan: scopedApps.some((a) => a.diumumkan),
-        notifications: unwrap(notifRes) || [],
-        auditLogs: unwrap(auditRes) || [],
+        notifications: Array.isArray(rawNotifs) ? rawNotifs : [],
+        auditLogs: Array.isArray(rawAudit) ? rawAudit : [],
       };
     }
 
@@ -929,7 +982,11 @@ export const api = {
         email: cleanEmail,
         role,
       });
-      return res?.data ?? res;
+      const updated = res?.data ?? res;
+      if (!updated || !isValidRole(updated.role)) {
+        throw new ApiError('Respons akun server tidak valid.', 502);
+      }
+      return updated;
     }
 
     const db = await getDb();
@@ -953,6 +1010,17 @@ export const api = {
       }
     }
 
+    if (prev.role === 'mahasiswa' && role !== 'mahasiswa') {
+      const inApproved = db.classes.some(
+        (c) => c.asisten.some((a) => a.id === id) && isPeriodApproved(db, c.periodeId)
+      );
+      if (inApproved) {
+        throw new Error(
+          'Tidak dapat mengubah peran asisten yang tercatat pada jadwal periode yang sudah disahkan.'
+        );
+      }
+    }
+
     const dup = db.users.some(
       (u) =>
         u.id !== id &&
@@ -962,6 +1030,12 @@ export const api = {
 
     const updated = { ...prev, nimNip: cleanNim, nama: cleanNama, email: cleanEmail, role };
     db.users[idx] = updated;
+    if (prev.role === 'mahasiswa' && role !== 'mahasiswa') {
+      db.classes = db.classes.map((c) => ({
+        ...c,
+        asisten: c.asisten.filter((a) => a.id !== id),
+      }));
+    }
     cascadeUserIdentity(db, updated);
     pushAudit(db, realActor, 'Edit Akun', `${prev.nama} (${prev.role})`, `${cleanNama} (${role})`);
     writeLocalDb(db);
@@ -985,6 +1059,11 @@ export const api = {
 
     const idx = db.users.findIndex((u) => u.id === id);
     if (idx === -1) throw new Error('Akun tidak ditemukan.');
+    if (id === realActor.id) {
+      throw new Error(
+        'Gunakan menu Profil (pojok kiri bawah) untuk mengganti kata sandi akun Anda sendiri.'
+      );
+    }
     if (db.users[idx].status === 'Pending') {
       throw new Error('Aktifkan akun pendaftar terlebih dahulu sebelum mereset password.');
     }
@@ -1007,6 +1086,9 @@ export const api = {
 
     const target = db.users.find((u) => u.id === id);
     if (!target) throw new Error('Akun tidak ditemukan.');
+    if (target.status === 'Pending') {
+      throw new Error('Gunakan tombol Tolak di antrean aktivasi untuk menghapus pendaftar Pending.');
+    }
 
     if (target.role === 'admin') {
       const adminCount = db.users.filter((u) => u.role === 'admin' && u.status !== 'Pending').length;
@@ -1151,8 +1233,8 @@ export const api = {
     );
     if (dup) throw new Error('Nama periode sudah ada.');
 
-    if (data?.id && clean.status === 'Dibuka' && isPeriodApproved(db, data.id)) {
-      throw new Error('Periode yang sudah disahkan Kepala Lab tidak dapat dibuka kembali.');
+    if (data?.id && isPeriodApproved(db, data.id)) {
+      throw new Error('Periode yang sudah disahkan Kepala Lab tidak dapat diubah.');
     }
 
     // Only 1 active open period at a time
@@ -1164,7 +1246,14 @@ export const api = {
       const idx = db.periods.findIndex((p) => p.id === data.id);
       if (idx === -1) throw new Error('Periode tidak ditemukan.');
       const prev = db.periods[idx];
-      db.periods[idx] = { ...prev, ...clean };
+      const resetExt = prev.tanggalTutupAwal && clean.tanggalTutup <= prev.tanggalTutupAwal;
+      db.periods[idx] = {
+        ...prev,
+        ...clean,
+        ...(resetExt
+          ? { tanggalTutupAwal: undefined, extendedCount: 0, catatanPerpanjangan: '' }
+          : {}),
+      };
       if (prev.nama !== clean.nama) {
         db.applications = db.applications.map((a) =>
           a.periodeId === data.id ? { ...a, periodeNama: clean.nama } : a
@@ -1577,16 +1666,15 @@ export const api = {
 
     if (IS_REMOTE_API) {
       const candidatePath =
-        fileMeta?.url && isSafeApiPath(fileMeta.url)
+        fileMeta?.url && isSafeApiPath(fileMeta.url) && REMOTE_PDF_PATH_RE.test(fileMeta.url)
           ? fileMeta.url
           : `/applications/${enc(applicationId)}/files/${enc(docType)}`;
-      const blob = await http.blob(candidatePath);
+      const blob = await http.blob(candidatePath, { timeout: 60000 });
       const validSig = await hasValidPdfSignature(blob);
       if (!validSig) {
         throw new Error('Respons server bukan file PDF yang valid.');
       }
-      const buf = await blob.arrayBuffer();
-      return new Blob([buf], { type: 'application/pdf' });
+      return blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' });
     }
 
     const db = await getDb();
@@ -1610,10 +1698,10 @@ export const api = {
 
   /* ---------------- KOORDINATOR: VERIFY & SCHEDULE (FR-06, P2) ---------------- */
   async verifyApplication(appId, statusBerkas, catatanBerkas = '', actor) {
-    if (!ALLOWED_BERKAS_STATUS.includes(statusBerkas)) {
-      throw new Error('Status verifikasi tidak valid.');
+    if (!ALLOWED_BERKAS_STATUS_INPUT.includes(statusBerkas)) {
+      throw new Error('Status verifikasi harus Terverifikasi atau Tidak Lolos.');
     }
-    const cleanNote = sanitizeText(catatanBerkas, 200);
+    const cleanNote = statusBerkas === 'Terverifikasi' ? '' : sanitizeText(catatanBerkas, 200);
 
     if (IS_REMOTE_API) {
       const res = await http.patch(`/applications/${enc(appId)}/verify`, {
@@ -1634,22 +1722,21 @@ export const api = {
     if (isPeriodApproved(db, prev.periodeId)) {
       throw new Error('Verifikasi berkas terkunci setelah jadwal periode ini disahkan.');
     }
-
-    const isAssignedInPeriod = db.classes.some(
-      (c) => c.periodeId === prev.periodeId && c.asisten.some((as) => as.id === prev.userId)
-    );
-    if (
-      statusBerkas !== 'Terverifikasi' &&
-      isAssignedInPeriod &&
-      isPeriodApproved(db, prev.periodeId)
-    ) {
-      throw new Error('Tidak dapat menolak berkas asisten yang jadwalnya sudah disahkan.');
+    if (prev.statusBerkas === statusBerkas && (prev.catatanBerkas || '') === cleanNote) {
+      return prev;
     }
 
     let nextKelulusan = prev.statusKelulusan;
+    let nextLastAnnounced = prev.lastAnnouncedStatus || '';
     let nextDiumumkan = prev.diumumkan;
+    let nextUpgrading = prev.upgrading;
     if (statusBerkas === 'Tidak Lolos') {
       nextKelulusan = 'Tidak Lulus';
+      nextDiumumkan = false;
+      nextLastAnnounced = '';
+      if (nextUpgrading && typeof nextUpgrading === 'object') {
+        nextUpgrading = { ...nextUpgrading, status: 'Tidak Lolos' };
+      }
       db.classes = db.classes.map((c) =>
         c.periodeId === prev.periodeId
           ? { ...c, asisten: c.asisten.filter((as) => as.id !== prev.userId) }
@@ -1658,14 +1745,20 @@ export const api = {
     } else if (statusBerkas === 'Terverifikasi' && prev.statusBerkas === 'Tidak Lolos') {
       nextKelulusan = '';
       nextDiumumkan = false;
+      nextLastAnnounced = '';
+      if (nextUpgrading && typeof nextUpgrading === 'object') {
+        nextUpgrading = { ...nextUpgrading, status: 'Dijadwalkan' };
+      }
     }
 
     db.applications[idx] = {
       ...prev,
       statusBerkas,
-      catatanBerkas: statusBerkas === 'Terverifikasi' ? '' : cleanNote,
+      catatanBerkas: cleanNote,
       statusKelulusan: nextKelulusan,
+      lastAnnouncedStatus: nextLastAnnounced,
       diumumkan: nextDiumumkan,
+      upgrading: nextUpgrading,
     };
     pushAudit(db, realActor, 'Verifikasi Berkas', `${prev.nama}: ${prev.statusBerkas}`, statusBerkas);
     pushNotification(
@@ -1710,10 +1803,25 @@ export const api = {
     if (app.statusBerkas !== 'Terverifikasi') {
       throw new Error('Verifikasi berkas terlebih dahulu sebelum menjadwalkan wawancara.');
     }
+    if (app.diumumkan) {
+      throw new Error('Jadwal wawancara tidak dapat diubah setelah hasil diumumkan.');
+    }
 
+    const prevW = app.wawancara;
+    const slotUnchanged =
+      prevW && prevW.tanggal === clean.tanggal && prevW.jam === clean.jam && prevW.ruang === clean.ruang;
+    const nextStatus =
+      schedule?.status === 'Lolos'
+        ? 'Lolos'
+        : schedule?.status === 'Dijadwalkan'
+        ? 'Dijadwalkan'
+        : prevW?.status === 'Lolos'
+        ? 'Lolos'
+        : 'Dijadwalkan';
     app.wawancara = {
       ...clean,
-      konfirmasi: 'Menunggu',
+      status: nextStatus,
+      konfirmasi: slotUnchanged ? prevW?.konfirmasi || 'Menunggu' : 'Menunggu',
     };
     pushAudit(db, realActor, 'Atur Jadwal Wawancara', app.nama, `${clean.tanggal} ${clean.jam}`);
     pushNotification(
@@ -1757,8 +1865,19 @@ export const api = {
     if (app.statusBerkas !== 'Terverifikasi') {
       throw new Error('Verifikasi berkas terlebih dahulu sebelum menjadwalkan upgrading.');
     }
+    if (app.diumumkan) {
+      throw new Error('Jadwal upgrading tidak dapat diubah setelah hasil diumumkan.');
+    }
 
-    app.upgrading = clean;
+    const nextStatus =
+      schedule?.status === 'Lolos'
+        ? 'Lolos'
+        : schedule?.status === 'Dijadwalkan'
+        ? 'Dijadwalkan'
+        : app.upgrading?.status === 'Lolos'
+        ? 'Lolos'
+        : 'Dijadwalkan';
+    app.upgrading = { ...clean, status: nextStatus };
     if (app.wawancara && app.wawancara.status === 'Dijadwalkan') {
       app.wawancara.status = 'Lolos';
     }
@@ -1793,8 +1912,11 @@ export const api = {
       throw new Error('Jadwal wawancara tidak ditemukan.');
     }
     const app = db.applications[idx];
+    if (app.statusBerkas !== 'Terverifikasi') {
+      throw new Error('Konfirmasi hanya berlaku untuk berkas yang terverifikasi.');
+    }
     const w = app.wawancara;
-    if (w.status === 'Lolos' || app.diumumkan || isPeriodApproved(db, app.periodeId)) {
+    if (w.status !== 'Dijadwalkan' || app.diumumkan || isPeriodApproved(db, app.periodeId)) {
       throw new Error('Tahap wawancara sudah selesai.');
     }
     if (w.konfirmasi === konfirmasi) {
@@ -1863,6 +1985,15 @@ export const api = {
     }
 
     const next = { ...prev, ...cleanUpdates };
+    if ('statusKelulusan' in cleanUpdates && cleanUpdates.statusKelulusan !== prev.statusKelulusan) {
+      next.diumumkan = false;
+      if (cleanUpdates.statusKelulusan === '') {
+        next.lastAnnouncedStatus = '';
+        if (next.upgrading && typeof next.upgrading === 'object') {
+          next.upgrading = { ...next.upgrading, status: 'Dijadwalkan' };
+        }
+      }
+    }
     if (prev.statusKelulusan === 'Lulus' && next.statusKelulusan !== 'Lulus') {
       db.classes = db.classes.map((c) =>
         c.periodeId === prev.periodeId
@@ -1970,7 +2101,12 @@ export const api = {
     const myApp = db.applications.find(
       (a) => a.userId === realActor.id && a.periodeId === targetPeriodId
     );
-    if (!myApp || !myApp.diumumkan || myApp.statusKelulusan !== 'Lulus') {
+    if (
+      !myApp ||
+      myApp.statusBerkas !== 'Terverifikasi' ||
+      !myApp.diumumkan ||
+      myApp.statusKelulusan !== 'Lulus'
+    ) {
       throw new Error('Hanya asisten yang dinyatakan Lulus pada periode ini yang berhak memilih jadwal.');
     }
 

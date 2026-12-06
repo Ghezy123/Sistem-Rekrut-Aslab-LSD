@@ -11,7 +11,7 @@ export const VALID_ROLES = ['mahasiswa', 'koordinator', 'kepala', 'admin'];
 export const VALID_DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 export const VALID_DOC_TYPES = ['cv', 'transkrip'];
 
-const WINDOWS_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+const WINDOWS_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\s*\.|\s*$)/i;
 
 /**
  * Cryptographically strong ID generator (avoids Date.now() collision bugs)
@@ -97,36 +97,59 @@ export function validatePasswordStrength(password) {
   return '';
 }
 
+function stripLoneSurrogates(input) {
+  let out = '';
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = input.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += input[i] + input[i + 1];
+        i += 1;
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      // Skip unpaired low surrogate
+    } else {
+      out += input[i];
+    }
+  }
+  return out;
+}
+
 export function sanitizeText(value, maxLength = 120) {
   if (typeof value !== 'string') return '';
-  return value
-    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E<>]/g, '')
+  const cleaned = stripLoneSurrogates(value)
+    .replace(/[\u0000-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF<>]/g, '')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, maxLength);
+    .trim();
+  const codePoints = Array.from(cleaned);
+  return codePoints.length > maxLength ? codePoints.slice(0, maxLength).join('').trim() : cleaned;
 }
 
 /**
- * Strip path traversal, null bytes, BiDi overrides, leading dots, double dots, and OS reserved names
+ * Strip path traversal, null bytes, BiDi overrides, leading/trailing dots, non-ASCII spaces, and OS reserved names
  */
 export function sanitizeFilename(name) {
   if (typeof name !== 'string' || !name.trim()) return 'dokumen.pdf';
   const stripped = name
-    .replace(/[\u0000-\u001F\u007F\u202A-\u202E]/g, '')
+    .replace(/[\u0000-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '')
     .split(/[\\/]/)
     .pop();
   let safe = (stripped || 'dokumen.pdf')
-    .replace(/[^\w.\-\s()]/g, '_')
+    .replace(/[^A-Za-z0-9_.\- ()]/g, '_')
     .replace(/\.{2,}/g, '.')
+    .replace(/ {2,}/g, ' ')
     .replace(/^[.\s]+/, '')
+    .replace(/[.\s]+$/, '')
     .trim();
-  if (!safe || safe === '.pdf') safe = 'dokumen.pdf';
+  if (!safe || safe.toLowerCase() === 'pdf') safe = 'dokumen.pdf';
   if (WINDOWS_RESERVED_RE.test(safe)) safe = `file_${safe}`;
   if (safe.length > 80) {
-    const ext = safe.toLowerCase().endsWith('.pdf') ? '.pdf' : '';
-    safe = `${safe.slice(0, 80 - ext.length)}${ext}`;
+    const extMatch = safe.match(/\.(pdf|csv)$/i);
+    const ext = extMatch ? extMatch[0].toLowerCase() : '';
+    safe = `${safe.slice(0, 80 - ext.length).replace(/[.\s]+$/, '')}${ext}`;
   }
-  return safe;
+  return safe || 'dokumen.pdf';
 }
 
 export function formatFileSize(bytes) {
@@ -141,7 +164,7 @@ export function isValidEmail(email) {
   if (typeof email !== 'string') return false;
   const clean = email.trim();
   if (clean.length > 100) return false;
-  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean);
+  return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(clean);
 }
 
 export function isValidNimNip(code) {
@@ -170,7 +193,7 @@ export function isValidIsoDate(value) {
 export function isSafeApiPath(path) {
   if (typeof path !== 'string') return false;
   if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) return false;
-  if (/(^|\/)\.\.(\/|$)/.test(path)) return false;
+  if (/(^|\/)\.\.(\/|[?#]|$)/.test(path) || /%(?:2e|2f|5c)/i.test(path)) return false;
   if (/[\u0000-\u001F\u007F]/.test(path)) return false;
   return true;
 }
@@ -204,8 +227,12 @@ export async function validatePdfFile(file) {
 
   const lower = safeName.toLowerCase();
   const hasPdfExt = lower.endsWith('.pdf');
-  const hasDangerousDoubleExt = /\.(php|phtml|html?|svg|js|mjs|exe|bat|cmd|sh|ps1|jsp|asp|aspx)\.pdf$/i.test(lower);
-  const hasPdfMime = !file.type || file.type === 'application/pdf';
+  const hasDangerousDoubleExt =
+    /\.(php\d?|phtml|x?html?|svgz?|m?js|cjs|exe|bat|cmd|sh|ps1|vbs|dll|msi|jar|py|rb|pl|jsp|aspx?)\.pdf$/i.test(
+      lower
+    );
+  const hasPdfMime =
+    !file.type || file.type === 'application/pdf' || file.type === 'application/octet-stream';
 
   if (!hasPdfExt || !hasPdfMime) {
     return { name: safeName, size: sizeLabel, valid: false, error: 'Format harus PDF.' };
@@ -235,7 +262,7 @@ export async function validatePdfFile(file) {
  * Neutralize OWASP CSV / Spreadsheet Formula Injection (=, +, -, @, |, tab, CR incl. leading whitespace)
  */
 export function escapeCsvCell(raw) {
-  const str = String(raw ?? '').replace(/\r?\n/g, ' ');
+  const str = String(raw ?? '').replace(/[\r\n\u2028\u2029]+/g, ' ');
   const safe = /^[\s]*[=+\-@\t\r|]/.test(str) ? `'${str}` : str;
   return `"${safe.replace(/"/g, '""')}"`;
 }

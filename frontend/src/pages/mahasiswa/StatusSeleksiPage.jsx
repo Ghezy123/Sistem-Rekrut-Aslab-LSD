@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Calendar, Check, ArrowRight, Eye } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
@@ -17,15 +17,17 @@ export default function StatusSeleksiPage() {
     updateWawancaraKonfirmasi,
   } = useApp();
   const [busyChoice, setBusyChoice] = useState('');
+  const busyRef = useRef(false);
   const [previewDoc, setPreviewDoc] = useState(null);
   const [reapplyOpen, setReapplyOpen] = useState(false);
 
   const isPeriodOpen = activePeriod?.status === 'Dibuka';
-  const app =
-    applicants.find((a) => a.userId === currentUser?.id && a.periodeId === activePeriod?.id) ||
-    applicants.find((a) => a.userId === currentUser?.id);
+  // Strict active-period match — never fall back to a stale past-period application
+  const app = activePeriod
+    ? applicants.find((a) => a.userId === currentUser?.id && a.periodeId === activePeriod.id) || null
+    : null;
   const pastSubmissions = allApplicants.filter(
-    (a) => a.userId === currentUser?.id && a.periodeId !== activePeriod?.id
+    (a) => a.userId === currentUser?.id && (!activePeriod || a.periodeId !== activePeriod.id)
   );
 
   const renderHistory = () =>
@@ -62,7 +64,9 @@ export default function StatusSeleksiPage() {
     ) : null;
 
   if (!app) {
-    const canReapply = pastSubmissions.length > 0 && isPeriodOpen;
+    // Allow BOTH returning students AND admin-created active students (0 past submissions) to apply when open
+    const canApply = Boolean(activePeriod && isPeriodOpen);
+    const isFirstTime = pastSubmissions.length === 0;
     return (
       <DashboardLayout
         role="mahasiswa"
@@ -73,18 +77,22 @@ export default function StatusSeleksiPage() {
           <EmptyState
             title="Belum ada pendaftaran di periode ini"
             description={
-              canReapply
-                ? 'Periode baru sedang dibuka. Anda dapat mendaftar ulang dengan akun ini.'
-                : 'Pendaftaran calon asisten dilakukan melalui halaman Pendaftaran sebelum masuk.'
+              canApply
+                ? isFirstTime
+                  ? `Periode ${activePeriod.nama} sedang dibuka. Kirim jadwal kuliah dan berkas PDF langsung dari akun ini.`
+                  : 'Periode baru sedang dibuka. Anda dapat mendaftar ulang dengan akun ini.'
+                : activePeriod
+                ? `Pendaftaran periode ${activePeriod.nama} sedang ditutup.`
+                : 'Saat ini belum ada periode rekrutmen yang dibuka.'
             }
             action={
-              canReapply ? (
+              canApply ? (
                 <button
                   type="button"
                   onClick={() => setReapplyOpen(true)}
                   className="btn-primary"
                 >
-                  Daftar Ulang Periode Ini
+                  {isFirstTime ? 'Daftar Periode Ini' : 'Daftar Ulang Periode Ini'}
                   <ArrowRight className="h-4 w-4" />
                 </button>
               ) : null
@@ -95,8 +103,10 @@ export default function StatusSeleksiPage() {
 
         <ReapplyModal
           open={reapplyOpen}
+          isFirstTime={isFirstTime}
           onClose={() => {
-            if (!previewDoc) setReapplyOpen(false);
+            setPreviewDoc(null);
+            setReapplyOpen(false);
           }}
           onPreviewDoc={setPreviewDoc}
         />
@@ -136,10 +146,15 @@ export default function StatusSeleksiPage() {
     Boolean(app.diumumkan && app.statusKelulusan === 'Tidak Lulus');
 
   const handleConfirm = async (choice) => {
-    if (busyChoice || app.wawancara?.konfirmasi === choice) return;
+    if (busyRef.current || busyChoice || app.wawancara?.konfirmasi === choice) return;
+    busyRef.current = true;
     setBusyChoice(choice);
-    await updateWawancaraKonfirmasi(app.id, choice);
-    setBusyChoice('');
+    try {
+      await updateWawancaraKonfirmasi(app.id, choice);
+    } finally {
+      busyRef.current = false;
+      setBusyChoice('');
+    }
   };
 
   return (
@@ -233,8 +248,9 @@ export default function StatusSeleksiPage() {
               )}
             </div>
 
-            {app.wawancara &&
-              app.wawancara.status !== 'Lolos' &&
+            {app.statusBerkas === 'Terverifikasi' &&
+              app.wawancara &&
+              app.wawancara.status === 'Dijadwalkan' &&
               !app.diumumkan &&
               pengesahan.status !== 'Disahkan' && (
               <div className="mt-4 grid grid-cols-2 gap-2 border-t border-[var(--border-default)] pt-3">
@@ -379,7 +395,7 @@ export default function StatusSeleksiPage() {
                   className="flex items-center justify-between gap-3 rounded-xl bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs"
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-semibold text-[var(--ink-primary)]">
+                    <p className="break-words font-semibold text-[var(--ink-primary)]">
                       {d.label}: {d.file?.name || '—'}
                     </p>
                     <p className="tabular text-[11px] text-[var(--ink-secondary)]">
@@ -388,6 +404,7 @@ export default function StatusSeleksiPage() {
                   </div>
                   <button
                     type="button"
+                    disabled={!d.file}
                     onClick={() =>
                       setPreviewDoc({
                         label: d.label,

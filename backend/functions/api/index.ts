@@ -1,16 +1,6 @@
 /**
  * RekrutAslab Turnkey REST API — Single Supabase Edge Function (`api`)
  * URL base: https://<project-ref>.supabase.co/functions/v1/api
- *
- * Implements 100% of API_CONTRACT.md:
- *   0. Public OR info & Opsi B pre-login registration (multipart PDF ≤ 5 MB)
- *   1. Revocable CSPRNG Bearer Auth (login anti-enumeration, logout, me, profile)
- *   2. Admin User CRUD + Reset Password + Pending Queue Approve/Reject
- *   3. Multi-period Open Recruitment CRUD + Extend + Practicum Classes CRUD
- *   4. Applications, Authentic PDF Streaming (IDOR-guarded), Verify, Interview, Upgrading, Grades, Announce
- *   5. Atomic Practicum Schedule Selection / Cancellation (race-free RPC + trigger lock)
- *   6. Final Schedule Approval (auto-close period) / Revision + Honorarium Tariff Config
- *   7. Per-User Read Notifications + Immutable Audit Logs
  */
 
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
@@ -42,7 +32,7 @@ import {
   type AuthUser,
 } from './db.ts';
 import {
-  ALLOWED_BERKAS_STATUS,
+  ALLOWED_BERKAS_STATUS_INPUT,
   ALLOWED_GRADE_FIELDS,
   ALLOWED_KELULUSAN,
   ALLOWED_KONFIRMASI,
@@ -67,12 +57,14 @@ import {
   isValidUuid,
   MAX_MULTIPART_BYTES,
   parseAndValidateSchedules,
+  parseStrictInt,
+  readBoundedBytes,
   readJsonBody,
-  sanitizeFilename,
   sanitizeText,
   SESSION_TTL_MS,
   sha256Hex,
   timeToMinutes,
+  toHeaderSafeFilename,
   VALID_DOC_TYPES,
   validatePasswordStrength,
   validateUploadedPdf,
@@ -81,7 +73,6 @@ import {
 } from './security.ts';
 
 function normalizePathname(rawPathname: string): string {
-  // Supabase Edge runtime passes `/api/...` (and locally may pass `/functions/v1/api/...`)
   let p = rawPathname
     .replace(/^\/functions\/v1\/api(?=\/|$)/, '')
     .replace(/^\/api(?=\/|$)/, '');
@@ -113,6 +104,22 @@ function extractBearerToken(req: Request): string {
   return raw.slice(7).trim();
 }
 
+function safeDecode(segment: string): string {
+  try {
+    return decodeURIComponent(segment || '').trim();
+  } catch {
+    throw new HttpError('Parameter URL tidak valid.', 400);
+  }
+}
+
+function assertUuidParam(value: string, label = 'ID'): string {
+  const decoded = safeDecode(value);
+  if (!isValidUuid(decoded)) {
+    throw new HttpError(`${label} tidak valid.`, 400);
+  }
+  return decoded;
+}
+
 async function requireAuth(req: Request, allowedRoles?: UserRole[]): Promise<{
   user: AuthUser;
   tokenHash: string;
@@ -131,7 +138,11 @@ async function requireAuth(req: Request, allowedRoles?: UserRole[]): Promise<{
     .gt('expires_at', new Date().toISOString())
     .maybeSingle();
 
-  if (error || !data) {
+  if (error) {
+    console.error('[AUTH_DB_ERR]', error.message);
+    throw new HttpError('Layanan autentikasi sedang sibuk. Coba sesaat lagi.', 503);
+  }
+  if (!data) {
     throw new HttpError('Sesi tidak valid atau sudah berakhir. Silakan login kembali.', 401);
   }
 
@@ -158,35 +169,37 @@ async function requireAuth(req: Request, allowedRoles?: UserRole[]): Promise<{
   return { user, tokenHash };
 }
 
-function safeDecode(segment: string): string {
-  try {
-    return decodeURIComponent(segment || '').trim();
-  } catch {
-    throw new HttpError('Parameter URL tidak valid.', 400);
-  }
-}
-
-function assertUuidParam(value: string, label = 'ID'): string {
-  const decoded = safeDecode(value);
-  if (!isValidUuid(decoded)) {
-    throw new HttpError(`${label} tidak valid.`, 400);
-  }
-  return decoded;
-}
-
 async function parseMultipartForm(req: Request): Promise<FormData> {
-  const ct = (req.headers.get('content-type') || '').toLowerCase();
-  if (!ct.includes('multipart/form-data')) {
+  const rawCt = req.headers.get('content-type') || '';
+  if (!rawCt.toLowerCase().includes('multipart/form-data')) {
     throw new HttpError('Permintaan harus berupa multipart/form-data.', 400);
   }
-  const cl = Number(req.headers.get('content-length') || '0');
-  if (cl > MAX_MULTIPART_BYTES) {
-    throw new HttpError('Total ukuran berkas melebihi batas maksimum.', 413);
-  }
+  // Stream-bounded read guards against chunked/missing Content-Length DoS
+  const bytes = await readBoundedBytes(
+    req,
+    MAX_MULTIPART_BYTES,
+    'Total ukuran berkas melebihi batas maksimum.'
+  );
   try {
-    return await req.formData();
+    return await new Response(bytes, { headers: { 'content-type': rawCt } }).formData();
   } catch {
     throw new HttpError('Gagal membaca form unggahan berkas.', 400);
+  }
+}
+
+function scheduleCleanup(db: ReturnType<typeof getAdminClient>) {
+  const nowIso = new Date().toISOString();
+  const staleRateIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const task = Promise.allSettled([
+    db.from('user_sessions').delete().lt('expires_at', nowIso),
+    db.from('rate_limits').delete().lt('window_reset_at', staleRateIso),
+  ]);
+  // deno-lint-ignore no-explicit-any
+  const rt = (globalThis as any).EdgeRuntime;
+  if (rt && typeof rt.waitUntil === 'function') {
+    rt.waitUntil(task);
+  } else {
+    task.catch(() => {});
   }
 }
 
@@ -194,7 +207,6 @@ async function handleRequest(req: Request): Promise<Response> {
   const origin = req.headers.get('origin');
   const method = req.method.toUpperCase();
 
-  // Handle CORS preflight immediately
   if (method === 'OPTIONS') {
     if (!isAllowedOrigin(origin)) {
       return new Response(null, { status: 403 });
@@ -205,7 +217,6 @@ async function handleRequest(req: Request): Promise<Response> {
     });
   }
 
-  // Reject disallowed browser origins on cross-origin requests (CSRF hardening)
   if (origin && !isAllowedOrigin(origin)) {
     return new Response(JSON.stringify({ message: 'Origin tidak diizinkan oleh kebijakan CORS.' }), {
       status: 403,
@@ -221,9 +232,7 @@ async function handleRequest(req: Request): Promise<Response> {
   const path = normalizePathname(url.pathname);
   const db = getAdminClient();
 
-  /* =========================================================================
-   * 0. HEALTH & PUBLIC ENDPOINTS (NO AUTH)
-   * ========================================================================= */
+  /* 0. HEALTH & PUBLIC */
   if (method === 'GET' && (path === '/' || path === '/health')) {
     return jsonResponse(origin, {
       ok: true,
@@ -232,7 +241,6 @@ async function handleRequest(req: Request): Promise<Response> {
     });
   }
 
-  // GET /periods/public — Safe non-PII Open Recruitment banner info
   if (method === 'GET' && path === '/periods/public') {
     const { data: openPeriod, error: openErr } = await db
       .from('periods')
@@ -264,7 +272,6 @@ async function handleRequest(req: Request): Promise<Response> {
     });
   }
 
-  // POST /public/register — Opsi B pre-login registration (hardcoded mahasiswa + Pending)
   if (method === 'POST' && path === '/public/register') {
     const ip = getClientIp(req);
     await enforceRateLimit(db, `reg:ip:min:${ip}`, 5, 60, 'Terlalu banyak percobaan pendaftaran.');
@@ -273,41 +280,48 @@ async function handleRequest(req: Request): Promise<Response> {
     const fd = await parseMultipartForm(req);
     const cleanNim = sanitizeText(fd.get('nim'), 24);
     const cleanNama = sanitizeText(fd.get('nama'), 80);
-    const cleanEmail = sanitizeText(fd.get('email'), 100).toLowerCase();
+    const rawEmail = typeof fd.get('email') === 'string' ? (fd.get('email') as string).trim() : '';
+    const cleanEmail = sanitizeText(rawEmail, 100).toLowerCase();
     const rawPassword = fd.get('password');
     const periodeIdRaw = String(fd.get('periode_id') || '').trim();
 
     if (!isValidNimNip(cleanNim)) throw new HttpError('NIM harus 4–24 karakter alfanumerik.', 400);
     if (!cleanNama) throw new HttpError('Nama lengkap wajib diisi.', 400);
-    if (!isValidEmail(cleanEmail)) throw new HttpError('Format email tidak valid.', 400);
+    if (!isValidEmail(rawEmail) || !isValidEmail(cleanEmail) || rawEmail.toLowerCase() !== cleanEmail) {
+      throw new HttpError('Format email tidak valid.', 400);
+    }
     const passErr = validatePasswordStrength(rawPassword);
     if (passErr) throw new HttpError(passErr, 400);
     if (!isValidUuid(periodeIdRaw)) throw new HttpError('Periode pendaftaran tidak valid.', 400);
 
     const cleanSchedules = parseAndValidateSchedules(fd.get('jadwal_kuliah'));
-    const cv = await validateUploadedPdf(fd.get('cv'), 'CV');
-    const tr = await validateUploadedPdf(fd.get('transkrip'), 'Transkrip');
 
-    // Fast pre-check before touching Storage (re-verified atomically inside RPC!)
-    const { data: periodRow } = await db
+    // Fast DB pre-checks BEFORE reading up to 10 MB of PDF bytes into arrays (L-06)
+    const { data: periodRow, error: perErr } = await db
       .from('periods')
       .select('id, status')
       .eq('id', periodeIdRaw)
       .maybeSingle();
+    if (perErr) throwPgError(perErr);
     if (!periodRow || periodRow.status !== 'Dibuka' || (await isPeriodApproved(db, periodeIdRaw))) {
       throw new HttpError('Periode pendaftaran sedang ditutup.', 422);
     }
 
-    const [{ data: dupNim }, { data: dupEmail }] = await Promise.all([
+    const [{ data: dupNim, error: e1 }, { data: dupEmail, error: e2 }] = await Promise.all([
       db.from('users').select('id').ilike('nim_nip', cleanNim).maybeSingle(),
       db.from('users').select('id').eq('email', cleanEmail).maybeSingle(),
     ]);
+    if (e1) throwPgError(e1);
+    if (e2) throwPgError(e2);
     if (dupNim || dupEmail) {
       throw new HttpError(
         'NIM atau email sudah terdaftar. Jika sudah memiliki akun, silakan masuk.',
         409
       );
     }
+
+    const cv = await validateUploadedPdf(fd.get('cv'), 'CV');
+    const tr = await validateUploadedPdf(fd.get('transkrip'), 'Transkrip');
 
     const saltHex = generateSaltHex(16);
     const passwordHash = await hashPasswordPbkdf2(rawPassword as string, saltHex);
@@ -354,6 +368,10 @@ async function handleRequest(req: Request): Promise<Response> {
       });
       if (rpcErr) throwPgError(rpcErr);
 
+      // Committed! Never delete committed PDFs on any subsequent error (M-05)
+      uploaded.length = 0;
+      scheduleCleanup(db);
+
       return jsonResponse(
         origin,
         {
@@ -372,9 +390,7 @@ async function handleRequest(req: Request): Promise<Response> {
     }
   }
 
-  /* =========================================================================
-   * 1. AUTHENTICATION (FR-01B, FR-21)
-   * ========================================================================= */
+  /* 1. AUTH */
   if (method === 'POST' && path === '/auth/login') {
     const body = await readJsonBody(req);
     const clean = sanitizeText(body.identifier, 100).toLowerCase();
@@ -384,34 +400,34 @@ async function handleRequest(req: Request): Promise<Response> {
     }
 
     const ip = getClientIp(req);
-    const alias =
-      clean === 'koordinator lab' ? 'koordinator' : clean === 'kepala lab' ? 'kepala' : clean;
-
     await enforceRateLimit(db, `login:ip:${ip}`, 15, 60, 'Terlalu banyak percobaan login.');
+
+    // Validate identifier format BEFORE creating per-identifier rate-limit bucket (H-01)
+    const isEmailLookup = clean.includes('@');
+    if (isEmailLookup ? !isValidEmail(clean) : !isValidNimNip(clean)) {
+      await dummyPasswordVerify(password);
+      throw new HttpError('NIM/Email atau kata sandi salah.', 401);
+    }
+
+    // Scope identifier bucket to IP + identifier so remote attacker cannot lock out victim IP
     await enforceRateLimit(
       db,
-      `login:id:${alias.slice(0, 64)}`,
+      `login:pair:${ip}:${clean.slice(0, 64)}`,
       8,
       60,
       'Terlalu banyak percobaan untuk akun ini.'
     );
 
-    const isEmailLookup = alias.includes('@');
-    if (isEmailLookup ? !isValidEmail(alias) : !isValidNimNip(alias)) {
-      await dummyPasswordVerify(password);
-      throw new HttpError('NIM/Email atau kata sandi salah.', 401);
-    }
-
     const { data: userRow, error } = isEmailLookup
       ? await db
           .from('users')
           .select('id, nim_nip, nama, email, role, status, password_salt, password_hash')
-          .eq('email', alias)
+          .eq('email', clean)
           .maybeSingle()
       : await db
           .from('users')
           .select('id, nim_nip, nama, email, role, status, password_salt, password_hash')
-          .ilike('nim_nip', alias)
+          .ilike('nim_nip', clean)
           .maybeSingle();
     if (error) throwPgError(error);
 
@@ -440,20 +456,7 @@ async function handleRequest(req: Request): Promise<Response> {
     });
     if (sessErr) throwPgError(sessErr);
 
-    // Opportunistic expired session & rate-limit bucket cleanup (best effort, never unhandled)
-    const nowIso = new Date().toISOString();
-    const staleRateIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-    const cleanupPromise = Promise.allSettled([
-      db.from('user_sessions').delete().lt('expires_at', nowIso),
-      db.from('rate_limits').delete().lt('window_reset_at', staleRateIso),
-    ]);
-    // deno-lint-ignore no-explicit-any
-    const rt = (globalThis as any).EdgeRuntime;
-    if (rt && typeof rt.waitUntil === 'function') {
-      rt.waitUntil(cleanupPromise);
-    } else {
-      cleanupPromise.catch(() => {});
-    }
+    scheduleCleanup(db);
 
     return jsonResponse(origin, {
       token,
@@ -472,7 +475,8 @@ async function handleRequest(req: Request): Promise<Response> {
     const token = extractBearerToken(req);
     if (token && token.length >= 20 && token.length <= 256) {
       const tokenHash = await sha256Hex(token);
-      await db.from('user_sessions').delete().eq('token_hash', tokenHash);
+      const { error } = await db.from('user_sessions').delete().eq('token_hash', tokenHash);
+      if (error) throwPgError(error);
     }
     return noContentResponse(origin);
   }
@@ -486,14 +490,26 @@ async function handleRequest(req: Request): Promise<Response> {
     const { user: actor, tokenHash } = await requireAuth(req);
     const body = await readJsonBody(req);
     const cleanNama = sanitizeText(body.nama, 80);
-    const cleanEmail = sanitizeText(body.email, 100).toLowerCase();
+    const rawEmail = typeof body.email === 'string' ? body.email.trim() : '';
+    const cleanEmail = sanitizeText(rawEmail, 100).toLowerCase();
     const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
     const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
 
     if (!cleanNama) throw new HttpError('Nama lengkap wajib diisi.', 400);
-    if (!isValidEmail(cleanEmail)) throw new HttpError('Format email tidak valid.', 400);
+    if (!isValidEmail(rawEmail) || !isValidEmail(cleanEmail) || rawEmail.toLowerCase() !== cleanEmail) {
+      throw new HttpError('Format email tidak valid.', 400);
+    }
     if (newPassword) {
-      if (!currentPassword) throw new HttpError('Masukkan kata sandi saat ini.', 400);
+      await enforceRateLimit(
+        db,
+        `pwd:${actor.id}`,
+        8,
+        60,
+        'Terlalu banyak percobaan ubah kata sandi.'
+      );
+      if (!currentPassword || currentPassword.length > 128) {
+        throw new HttpError('Masukkan kata sandi saat ini.', 400);
+      }
       const passErr = validatePasswordStrength(newPassword);
       if (passErr) throw new HttpError(passErr, 400);
       if (newPassword === currentPassword) {
@@ -505,15 +521,17 @@ async function handleRequest(req: Request): Promise<Response> {
       .from('users')
       .select('id, nim_nip, nama, email, role, status, password_salt, password_hash')
       .eq('id', actor.id)
-      .single();
-    if (prevErr || !prev) throw new HttpError('Akun tidak ditemukan.', 404);
+      .maybeSingle();
+    if (prevErr) throwPgError(prevErr);
+    if (!prev) throw new HttpError('Akun tidak ditemukan.', 404);
 
-    const { data: dupEmail } = await db
+    const { data: dupEmail, error: dupErr } = await db
       .from('users')
       .select('id')
       .eq('email', cleanEmail)
       .neq('id', actor.id)
       .maybeSingle();
+    if (dupErr) throwPgError(dupErr);
     if (dupEmail) throw new HttpError('Email sudah digunakan akun lain.', 409);
 
     const updates: Record<string, string> = {
@@ -534,16 +552,17 @@ async function handleRequest(req: Request): Promise<Response> {
       .update(updates)
       .eq('id', actor.id)
       .select('id, nim_nip, nama, email, role, status')
-      .single();
-    if (updErr || !updated) throwPgError(updErr);
+      .maybeSingle();
+    if (updErr) throwPgError(updErr);
+    if (!updated) throw new HttpError('Akun tidak ditemukan.', 404);
 
     if (newPassword) {
-      // Revoke all OTHER sessions so stolen sessions are immediately killed
-      await db
+      const { error: revErr } = await db
         .from('user_sessions')
         .delete()
         .eq('user_id', actor.id)
         .neq('token_hash', tokenHash);
+      if (revErr) throwPgError(revErr);
       await pushAudit(db, actor, 'Ubah Password', prev.nim_nip, 'Hash & salt diperbarui');
     }
     if (prev.nama !== cleanNama || prev.email !== cleanEmail) {
@@ -559,9 +578,7 @@ async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse(origin, mapUser(updated));
   }
 
-  /* =========================================================================
-   * 2. ADMIN: USERS & PENDING ACTIVATION QUEUE (FR-01A, BR-11)
-   * ========================================================================= */
+  /* 2. ADMIN: USERS & ACTIVATION */
   if (method === 'GET' && path === '/users') {
     await requireAuth(req, ['admin']);
     const { data, error } = await db
@@ -569,7 +586,8 @@ async function handleRequest(req: Request): Promise<Response> {
       .select(
         'id, nim_nip, nama, email, role, status, pending_period_id, tanggal_daftar, created_at, pending_period:periods!pending_period_id ( nama )'
       )
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .limit(500);
     if (error) throwPgError(error);
     return jsonResponse(origin, (data || []).map(mapUser));
   }
@@ -579,21 +597,26 @@ async function handleRequest(req: Request): Promise<Response> {
     const body = await readJsonBody(req);
     const cleanNim = sanitizeText(body.nimNip, 24);
     const cleanNama = sanitizeText(body.nama, 80);
-    const cleanEmail = sanitizeText(body.email, 100).toLowerCase();
+    const rawEmail = typeof body.email === 'string' ? body.email.trim() : '';
+    const cleanEmail = sanitizeText(rawEmail, 100).toLowerCase();
     const role = body.role;
     const password = body.password;
 
     if (!isValidNimNip(cleanNim)) throw new HttpError('NIM/NIP 4–24 karakter alfanumerik.', 400);
     if (!cleanNama) throw new HttpError('Nama lengkap wajib diisi.', 400);
-    if (!isValidEmail(cleanEmail)) throw new HttpError('Format email tidak valid.', 400);
+    if (!isValidEmail(rawEmail) || !isValidEmail(cleanEmail) || rawEmail.toLowerCase() !== cleanEmail) {
+      throw new HttpError('Format email tidak valid.', 400);
+    }
     if (!isValidRole(role)) throw new HttpError('Peran akun tidak valid.', 400);
     const passErr = validatePasswordStrength(password);
     if (passErr) throw new HttpError(passErr, 400);
 
-    const [{ data: dupNim }, { data: dupEmail }] = await Promise.all([
+    const [{ data: dupNim, error: e1 }, { data: dupEmail, error: e2 }] = await Promise.all([
       db.from('users').select('id').ilike('nim_nip', cleanNim).maybeSingle(),
       db.from('users').select('id').eq('email', cleanEmail).maybeSingle(),
     ]);
+    if (e1) throwPgError(e1);
+    if (e2) throwPgError(e2);
     if (dupNim || dupEmail) throw new HttpError('NIM/NIP atau email sudah terdaftar.', 409);
 
     const saltHex = generateSaltHex(16);
@@ -620,9 +643,21 @@ async function handleRequest(req: Request): Promise<Response> {
 
   const userActionMatch = path.match(/^\/users\/([^/]+)\/(reset-password|approve|reject)$/);
   if (userActionMatch && method === 'POST') {
-    const { user: actor, tokenHash } = await requireAuth(req, ['admin']);
+    const { user: actor } = await requireAuth(req, ['admin']);
     const targetId = assertUuidParam(userActionMatch[1], 'ID akun');
     const action = userActionMatch[2];
+
+    if (action === 'approve') {
+      // Atomic RPC: locks user FOR UPDATE + checks period_approvals FOR SHARE (C-02, H-11)
+      const { data: activated, error: rpcErr } = await db.rpc('approve_pending_user_atomic', {
+        p_target_id: targetId,
+        p_actor_id: actor.id,
+        p_actor_name: actor.nama,
+        p_actor_role: actor.role,
+      });
+      if (rpcErr) throwPgError(rpcErr);
+      return jsonResponse(origin, activated);
+    }
 
     const { data: target, error: targetErr } = await db
       .from('users')
@@ -633,6 +668,12 @@ async function handleRequest(req: Request): Promise<Response> {
 
     if (action === 'reset-password') {
       if (!target) throw new HttpError('Akun tidak ditemukan.', 404);
+      if (targetId === actor.id) {
+        throw new HttpError(
+          'Gunakan menu Profil (pojok kiri bawah) untuk mengganti kata sandi akun Anda sendiri.',
+          422
+        );
+      }
       if (target.status === 'Pending') {
         throw new HttpError('Aktifkan akun pendaftar terlebih dahulu sebelum mereset password.', 422);
       }
@@ -642,83 +683,33 @@ async function handleRequest(req: Request): Promise<Response> {
 
       const nextSalt = generateSaltHex(16);
       const nextHash = await hashPasswordPbkdf2(body.newPassword as string, nextSalt);
-      const { error: updErr } = await db
+      const { data: updated, error: updErr } = await db
         .from('users')
         .update({ password_salt: nextSalt, password_hash: nextHash })
-        .eq('id', targetId);
+        .eq('id', targetId)
+        .eq('status', 'Aktif')
+        .select('id');
       if (updErr) throwPgError(updErr);
+      if (!updated || updated.length === 0) throw new HttpError('Akun tidak ditemukan.', 404);
 
-      // Revoke sessions of reset user (keep current admin's own active token if self-reset)
-      const delSess = db.from('user_sessions').delete().eq('user_id', targetId);
-      await (targetId === actor.id ? delSess.neq('token_hash', tokenHash) : delSess);
+      const { error: revErr } = await db.from('user_sessions').delete().eq('user_id', targetId);
+      if (revErr) throwPgError(revErr);
 
       await pushAudit(db, actor, 'Reset Password', target.nama, 'Hash & salt password diperbarui');
       return noContentResponse(origin);
     }
 
-    if (action === 'approve') {
-      if (!target) throw new HttpError('Akun pendaftar tidak ditemukan.', 404);
-      if (target.status !== 'Pending') throw new HttpError('Akun ini sudah aktif.', 422);
-
-      const { data: pendingApp } = await db
-        .from('applications')
-        .select('id, periode_id, periods ( nama )')
-        .eq('user_id', targetId)
-        .limit(1)
-        .maybeSingle();
-
-      if (pendingApp && (await isPeriodApproved(db, pendingApp.periode_id))) {
-        throw new HttpError(
-          'Periode lamaran akun ini sudah disahkan. Tolak pendaftar agar dapat mendaftar di periode berikutnya.',
-          422
-        );
-      }
-
-      const { data: activated, error: actErr } = await db
-        .from('users')
-        .update({ status: 'Aktif', pending_period_id: null })
-        .eq('id', targetId)
-        .select('id, nim_nip, nama, email, role, status, tanggal_daftar')
-        .single();
-      if (actErr || !activated) throwPgError(actErr);
-
-      await pushAudit(db, actor, 'Aktivasi Akun', `${target.nama}: Pending`, 'Aktif');
-      await pushNotification(
-        db,
-        target.id,
-        null,
-        'Akun Diaktifkan',
-        'Akun Anda telah aktif. Pantau progres seleksi di menu Status Seleksi.'
-      );
-      if (pendingApp) {
-        // deno-lint-ignore no-explicit-any
-        const pRel = Array.isArray((pendingApp as any).periods)
-          // deno-lint-ignore no-explicit-any
-          ? (pendingApp as any).periods[0]
-          // deno-lint-ignore no-explicit-any
-          : (pendingApp as any).periods;
-        await pushNotification(
-          db,
-          null,
-          'koordinator',
-          'Pendaftar Baru',
-          `${target.nama} siap diverifikasi berkasnya (${pRel?.nama || 'periode aktif'}).`
-        );
-      }
-
-      return jsonResponse(origin, mapUser(activated));
-    }
-
-    // action === 'reject'
+    // action === 'reject' — Verify DELETE actually removed a Pending row BEFORE deleting PDFs (C-02!)
     if (!target) throw new HttpError('Pendaftar tidak ditemukan.', 404);
     if (target.status !== 'Pending') {
       throw new HttpError('Hanya akun berstatus Pending yang dapat ditolak lewat antrean.', 422);
     }
 
-    const { data: orphanApps } = await db
+    const { data: orphanApps, error: orphanErr } = await db
       .from('applications')
       .select('cv_storage_path, transkrip_storage_path')
       .eq('user_id', targetId);
+    if (orphanErr) throwPgError(orphanErr);
 
     const paths: string[] = [];
     for (const a of orphanApps || []) {
@@ -726,8 +717,16 @@ async function handleRequest(req: Request): Promise<Response> {
       if (a.transkrip_storage_path) paths.push(a.transkrip_storage_path);
     }
 
-    const { error: delErr } = await db.from('users').delete().eq('id', targetId).eq('status', 'Pending');
+    const { data: deleted, error: delErr } = await db
+      .from('users')
+      .delete()
+      .eq('id', targetId)
+      .eq('status', 'Pending')
+      .select('id');
     if (delErr) throwPgError(delErr);
+    if (!deleted || deleted.length === 0) {
+      throw new HttpError('Pendaftar sudah diaktifkan atau telah dihapus.', 409);
+    }
 
     await pushAudit(db, actor, 'Tolak Pendaftar', `${target.nama} (${target.nim_nip})`, 'Ditolak & dihapus');
     await removeStoragePaths(db, paths);
@@ -742,55 +741,68 @@ async function handleRequest(req: Request): Promise<Response> {
 
     const cleanNim = sanitizeText(body.nimNip, 24);
     const cleanNama = sanitizeText(body.nama, 80);
-    const cleanEmail = sanitizeText(body.email, 100).toLowerCase();
+    const rawEmail = typeof body.email === 'string' ? body.email.trim() : '';
+    const cleanEmail = sanitizeText(rawEmail, 100).toLowerCase();
     const role = body.role;
 
     if (!isValidNimNip(cleanNim)) throw new HttpError('NIM/NIP 4–24 karakter alfanumerik.', 400);
     if (!cleanNama) throw new HttpError('Nama lengkap wajib diisi.', 400);
-    if (!isValidEmail(cleanEmail)) throw new HttpError('Format email tidak valid.', 400);
+    if (!isValidEmail(rawEmail) || !isValidEmail(cleanEmail) || rawEmail.toLowerCase() !== cleanEmail) {
+      throw new HttpError('Format email tidak valid.', 400);
+    }
     if (!isValidRole(role)) throw new HttpError('Peran akun tidak valid.', 400);
 
-    const { data: prev } = await db
+    const { data: prev, error: prevErr } = await db
       .from('users')
       .select('id, nim_nip, nama, email, role, status')
       .eq('id', targetId)
       .maybeSingle();
+    if (prevErr) throwPgError(prevErr);
     if (!prev) throw new HttpError('Akun tidak ditemukan.', 404);
     if (prev.status === 'Pending') {
       throw new HttpError('Aktifkan akun pendaftar terlebih dahulu sebelum mengubah data.', 422);
     }
 
-    if (prev.role === 'admin' && role !== 'admin') {
-      if (targetId === actor.id) {
-        throw new HttpError('Tidak dapat mengubah peran akun Admin yang sedang dipakai.', 422);
-      }
-      const { count } = await db
-        .from('users')
-        .select('id', { count: 'exact', head: true })
-        .eq('role', 'admin')
-        .eq('status', 'Aktif');
-      if ((count || 0) <= 1) {
-        throw new HttpError('Minimal harus tersisa 1 akun Admin aktif.', 422);
-      }
+    if (prev.role === 'admin' && role !== 'admin' && targetId === actor.id) {
+      throw new HttpError('Tidak dapat mengubah peran akun Admin yang sedang dipakai.', 422);
     }
 
-    const [{ data: dupNim }, { data: dupEmail }] = await Promise.all([
+    // H-10: Prevent changing role of a mahasiswa assigned in any Disahkan period
+    if (prev.role === 'mahasiswa' && role !== 'mahasiswa') {
+      await assertNotAssignedInApprovedPeriod(
+        db,
+        targetId,
+        'Tidak dapat mengubah peran asisten yang tercatat pada jadwal periode yang sudah disahkan.'
+      );
+    }
+
+    const [{ data: dupNim, error: e1 }, { data: dupEmail, error: e2 }] = await Promise.all([
       db.from('users').select('id').ilike('nim_nip', cleanNim).neq('id', targetId).maybeSingle(),
       db.from('users').select('id').eq('email', cleanEmail).neq('id', targetId).maybeSingle(),
     ]);
+    if (e1) throwPgError(e1);
+    if (e2) throwPgError(e2);
     if (dupNim || dupEmail) throw new HttpError('NIM/NIP atau email sudah dipakai akun lain.', 409);
 
+    // Note: DB trigger trg_guard_last_active_admin atomically guards the last active admin (H-08)
     const { data: updated, error: updErr } = await db
       .from('users')
       .update({ nim_nip: cleanNim, nama: cleanNama, email: cleanEmail, role })
       .eq('id', targetId)
       .select('id, nim_nip, nama, email, role, status')
-      .single();
-    if (updErr || !updated) throwPgError(updErr);
+      .maybeSingle();
+    if (updErr) throwPgError(updErr);
+    if (!updated) throw new HttpError('Akun tidak ditemukan.', 404);
 
-    // If role changed, revoke target user's sessions so client re-authenticates cleanly
+    if (prev.role === 'mahasiswa' && role !== 'mahasiswa') {
+      // Remove unapproved teaching assignments when demoted/promoted out of mahasiswa role
+      const { error: rmErr } = await db.from('class_assistants').delete().eq('user_id', targetId);
+      if (rmErr) throwPgError(rmErr);
+    }
+
     if (prev.role !== role && targetId !== actor.id) {
-      await db.from('user_sessions').delete().eq('user_id', targetId);
+      const { error: revErr } = await db.from('user_sessions').delete().eq('user_id', targetId);
+      if (revErr) throwPgError(revErr);
     }
 
     await pushAudit(db, actor, 'Edit Akun', `${prev.nama} (${prev.role})`, `${cleanNama} (${role})`);
@@ -805,82 +817,58 @@ async function handleRequest(req: Request): Promise<Response> {
       throw new HttpError('Tidak dapat menghapus akun sendiri.', 422);
     }
 
-    const { data: target } = await db
+    const { data: target, error: targetErr } = await db
       .from('users')
       .select('id, nama, role, status')
       .eq('id', targetId)
       .maybeSingle();
+    if (targetErr) throwPgError(targetErr);
     if (!target) throw new HttpError('Akun tidak ditemukan.', 404);
-
-    if (target.role === 'admin' && target.status === 'Aktif') {
-      const { count } = await db
-        .from('users')
-        .select('id', { count: 'exact', head: true })
-        .eq('role', 'admin')
-        .eq('status', 'Aktif');
-      if ((count || 0) <= 1) {
-        throw new HttpError('Minimal harus tersisa 1 akun Admin aktif.', 422);
-      }
+    if (target.status === 'Pending') {
+      throw new HttpError('Gunakan tombol Tolak di antrean aktivasi untuk menghapus pendaftar Pending.', 422);
     }
 
-    // Protect historical honorarium archives across ALL approved periods
-    const { data: assignments } = await db
-      .from('class_assistants')
-      .select('classes!inner ( periode_id )')
-      .eq('user_id', targetId);
-
-    const assignedPeriodIds = Array.from(
-      new Set(
-        // deno-lint-ignore no-explicit-any
-        (assignments || []).map((r: any) => {
-          const c = Array.isArray(r.classes) ? r.classes[0] : r.classes;
-          return c?.periode_id;
-        }).filter(Boolean)
-      )
+    await assertNotAssignedInApprovedPeriod(
+      db,
+      targetId,
+      'Tidak dapat menghapus asisten yang tercatat pada jadwal periode yang sudah disahkan.'
     );
 
-    if (assignedPeriodIds.length > 0) {
-      const { data: approvedHits } = await db
-        .from('period_approvals')
-        .select('periode_id')
-        .in('periode_id', assignedPeriodIds)
-        .eq('status', 'Disahkan')
-        .limit(1);
-      if (approvedHits && approvedHits.length > 0) {
-        throw new HttpError(
-          'Tidak dapat menghapus asisten yang tercatat pada jadwal periode yang sudah disahkan.',
-          422
-        );
-      }
-    }
-
-    const { data: orphanApps } = await db
+    const { data: orphanApps, error: orphanErr } = await db
       .from('applications')
       .select('cv_storage_path, transkrip_storage_path')
       .eq('user_id', targetId);
+    if (orphanErr) throwPgError(orphanErr);
+
     const paths: string[] = [];
     for (const a of orphanApps || []) {
       if (a.cv_storage_path) paths.push(a.cv_storage_path);
       if (a.transkrip_storage_path) paths.push(a.transkrip_storage_path);
     }
 
-    const { error: delErr } = await db.from('users').delete().eq('id', targetId);
+    // DB triggers guard last active admin (H-08) AND approved class_assistants cascade
+    const { data: deleted, error: delErr } = await db
+      .from('users')
+      .delete()
+      .eq('id', targetId)
+      .eq('status', 'Aktif')
+      .select('id');
     if (delErr) throwPgError(delErr);
+    if (!deleted || deleted.length === 0) throw new HttpError('Akun tidak ditemukan.', 404);
 
     await pushAudit(db, actor, 'Hapus Akun', `${target.nama} (${target.role})`, 'Dihapus');
     await removeStoragePaths(db, paths);
     return noContentResponse(origin);
   }
 
-  /* =========================================================================
-   * 3. PERIODS & PRACTICUM CLASSES (FR-13)
-   * ========================================================================= */
+  /* 3. PERIODS & CLASSES */
   if (method === 'GET' && path === '/periods') {
     await requireAuth(req);
     const { data, error } = await db
       .from('periods')
       .select('*, period_approvals ( status )')
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .limit(200);
     if (error) throwPgError(error);
     return jsonResponse(origin, (data || []).map((row) => mapPeriod(row)));
   }
@@ -889,7 +877,7 @@ async function handleRequest(req: Request): Promise<Response> {
     const { user: actor } = await requireAuth(req, ['koordinator']);
     const body = await readJsonBody(req);
     const nama = sanitizeText(body.nama, 60);
-    const label = sanitizeText(body.label || `Rekrutmen Asisten ${nama}`, 90);
+    const label = sanitizeText(body.label, 90) || sanitizeText(`Rekrutmen Asisten ${nama}`, 90);
     const tanggalMulai = body.tanggalMulai;
     const tanggalTutup = body.tanggalTutup;
     const status = body.status;
@@ -926,7 +914,10 @@ async function handleRequest(req: Request): Promise<Response> {
     const periodId = assertUuidParam(periodExtendMatch[1], 'ID periode');
     const body = await readJsonBody(req);
     const tanggalTutup = body.tanggalTutup;
-    const bukaKembali = body.bukaKembali === undefined ? true : Boolean(body.bukaKembali);
+    if (body.bukaKembali !== undefined && typeof body.bukaKembali !== 'boolean') {
+      throw new HttpError('Parameter bukaKembali harus bernilai boolean.', 400);
+    }
+    const bukaKembali = body.bukaKembali === undefined ? true : body.bukaKembali;
     const alasan = sanitizeText(body.alasan || '', 160);
 
     if (!isValidIsoDate(tanggalTutup)) {
@@ -952,7 +943,7 @@ async function handleRequest(req: Request): Promise<Response> {
     const periodId = assertUuidParam(periodIdMatch[1], 'ID periode');
     const body = await readJsonBody(req);
     const nama = sanitizeText(body.nama, 60);
-    const label = sanitizeText(body.label || `Rekrutmen Asisten ${nama}`, 90);
+    const label = sanitizeText(body.label, 90) || sanitizeText(`Rekrutmen Asisten ${nama}`, 90);
     const tanggalMulai = body.tanggalMulai;
     const tanggalTutup = body.tanggalTutup;
     const status = body.status;
@@ -987,40 +978,53 @@ async function handleRequest(req: Request): Promise<Response> {
     const { user: actor } = await requireAuth(req, ['koordinator']);
     const periodId = assertUuidParam(periodIdMatch[1], 'ID periode');
 
-    const { data: target } = await db
+    const { data: target, error: targetErr } = await db
       .from('periods')
       .select('id, nama')
       .eq('id', periodId)
       .maybeSingle();
+    if (targetErr) throwPgError(targetErr);
     if (!target) throw new HttpError('Periode tidak ditemukan.', 404);
 
-    const { data: periodApps } = await db
-      .from('applications')
-      .select('id, users!inner ( status )')
-      .eq('periode_id', periodId);
+    if (await isPeriodApproved(db, periodId)) {
+      throw new HttpError('Periode yang sudah disahkan Kepala Lab tidak dapat dihapus.', 422);
+    }
 
-    if (periodApps && periodApps.length > 0) {
-      // deno-lint-ignore no-explicit-any
-      const hasActive = periodApps.some((a: any) => {
-        const u = Array.isArray(a.users) ? a.users[0] : a.users;
-        return u?.status === 'Aktif';
-      });
-      if (!hasActive) {
-        throw new HttpError(
-          'Periode ini masih memiliki pendaftar menunggu aktivasi di panel Admin. Selesaikan antrean terlebih dahulu.',
-          422
-        );
-      }
+    // Lean head/count existence checks instead of loading all application rows (M-12)
+    const [{ count: activeAppCount, error: e1 }, { count: pendingAppCount, error: e2 }] =
+      await Promise.all([
+        db
+          .from('applications')
+          .select('id, users!inner(id)', { count: 'exact', head: true })
+          .eq('periode_id', periodId)
+          .eq('users.status', 'Aktif'),
+        db
+          .from('applications')
+          .select('id, users!inner(id)', { count: 'exact', head: true })
+          .eq('periode_id', periodId)
+          .eq('users.status', 'Pending'),
+      ]);
+    if (e1) throwPgError(e1);
+    if (e2) throwPgError(e2);
+
+    if ((activeAppCount || 0) > 0) {
       throw new HttpError(
         'Periode yang sudah memiliki pendaftar tidak dapat dihapus (tutup saja statusnya).',
         422
       );
     }
+    if ((pendingAppCount || 0) > 0) {
+      throw new HttpError(
+        'Periode ini masih memiliki pendaftar menunggu aktivasi di panel Admin. Selesaikan antrean terlebih dahulu.',
+        422
+      );
+    }
 
-    const { count: clsCount } = await db
+    const { count: clsCount, error: clsErr } = await db
       .from('classes')
       .select('id', { count: 'exact', head: true })
       .eq('periode_id', periodId);
+    if (clsErr) throwPgError(clsErr);
     if ((clsCount || 0) > 0) {
       throw new HttpError(
         'Hapus kelas praktikum di periode ini terlebih dahulu sebelum menghapus periode.',
@@ -1028,14 +1032,18 @@ async function handleRequest(req: Request): Promise<Response> {
       );
     }
 
-    const { error: delErr } = await db.from('periods').delete().eq('id', periodId);
+    const { data: deleted, error: delErr } = await db
+      .from('periods')
+      .delete()
+      .eq('id', periodId)
+      .select('id');
     if (delErr) throwPgError(delErr);
+    if (!deleted || deleted.length === 0) throw new HttpError('Periode tidak ditemukan.', 404);
 
     await pushAudit(db, actor, 'Hapus Periode', target.nama, 'Dihapus');
     return noContentResponse(origin);
   }
 
-  // Classes CRUD
   if (method === 'GET' && path === '/classes') {
     const { user: actor } = await requireAuth(req);
     const requestedPid = url.searchParams.get('periodeId');
@@ -1046,7 +1054,8 @@ async function handleRequest(req: Request): Promise<Response> {
       .from('classes')
       .select(CLASS_SELECT)
       .eq('periode_id', targetPid)
-      .order('created_at', { ascending: true });
+      .order('created_at', { ascending: true })
+      .limit(300);
     if (error) throwPgError(error);
     return jsonResponse(origin, (data || []).map(mapClass));
   }
@@ -1055,7 +1064,10 @@ async function handleRequest(req: Request): Promise<Response> {
     const { user: actor } = await requireAuth(req, ['koordinator']);
     const body = await readJsonBody(req);
     const clean = validateClassBody(body);
-    const targetPid = await resolvePeriodId(db, typeof body.periodeId === 'string' ? body.periodeId : null);
+    const targetPid = await resolvePeriodId(
+      db,
+      body.periodeId === undefined || body.periodeId === null ? null : String(body.periodeId)
+    );
     if (!targetPid) {
       throw new HttpError('Buat periode rekrutmen terlebih dahulu sebelum menambah kelas.', 422);
     }
@@ -1109,35 +1121,44 @@ async function handleRequest(req: Request): Promise<Response> {
     const { user: actor } = await requireAuth(req, ['koordinator']);
     const classId = assertUuidParam(classIdMatch[1], 'ID kelas');
 
-    const { data: target } = await db
+    const { data: target, error: targetErr } = await db
       .from('classes')
       .select('id, periode_id, mata_kuliah, kelas')
       .eq('id', classId)
       .maybeSingle();
+    if (targetErr) throwPgError(targetErr);
     if (!target) throw new HttpError('Kelas tidak ditemukan.', 404);
     if (await isPeriodApproved(db, target.periode_id)) {
       throw new HttpError('Kelas tidak dapat dihapus setelah jadwal periode ini disahkan.', 422);
     }
 
-    const { error: delErr } = await db.from('classes').delete().eq('id', classId);
+    const { data: deleted, error: delErr } = await db
+      .from('classes')
+      .delete()
+      .eq('id', classId)
+      .select('id');
     if (delErr) throwPgError(delErr);
+    if (!deleted || deleted.length === 0) throw new HttpError('Kelas tidak ditemukan.', 404);
 
     await pushAudit(db, actor, 'Hapus Kelas', `${target.mata_kuliah} ${target.kelas}`, 'Dihapus');
     return noContentResponse(origin);
   }
 
-  /* =========================================================================
-   * 4. APPLICATIONS, PDF STREAMING, & SELECTION (FR-02–07, FR-12, FR-14, FR-22)
-   * ========================================================================= */
+  /* 4. APPLICATIONS & PDF STREAMING */
   if (method === 'GET' && path === '/applications/me') {
     const { user: actor } = await requireAuth(req, ['mahasiswa']);
     const { data, error } = await db
       .from('applications')
       .select(APPLICATION_SELECT)
       .eq('user_id', actor.id)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .limit(100);
     if (error) throwPgError(error);
-    return jsonResponse(origin, (data || []).map(mapApplication));
+    // Mask unannounced draft grades & statusKelulusan (OWASP API3 / M-02)
+    return jsonResponse(
+      origin,
+      (data || []).map((row) => mapApplication(row, { maskUnannounced: true }))
+    );
   }
 
   if (method === 'GET' && path === '/applications') {
@@ -1151,13 +1172,23 @@ async function handleRequest(req: Request): Promise<Response> {
       .select(APPLICATION_SELECT)
       .eq('periode_id', targetPid)
       .eq('users.status', 'Aktif')
-      .order('created_at', { ascending: false });
+      .eq('users.role', 'mahasiswa')
+      .order('created_at', { ascending: false })
+      .limit(500);
     if (error) throwPgError(error);
-    return jsonResponse(origin, (data || []).map(mapApplication));
+    return jsonResponse(origin, (data || []).map((row) => mapApplication(row)));
   }
 
   if (method === 'POST' && path === '/applications') {
     const { user: actor } = await requireAuth(req, ['mahasiswa']);
+    await enforceRateLimit(
+      db,
+      `apply:u:${actor.id}`,
+      6,
+      60,
+      'Terlalu banyak percobaan pengiriman pendaftaran.'
+    );
+
     const fd = await parseMultipartForm(req);
     const periodeIdRaw = String(fd.get('periode_id') || '').trim();
     if (!isValidUuid(periodeIdRaw)) {
@@ -1165,31 +1196,36 @@ async function handleRequest(req: Request): Promise<Response> {
     }
 
     const cleanSchedules = parseAndValidateSchedules(fd.get('jadwal_kuliah'));
-    const cv = await validateUploadedPdf(fd.get('cv'), 'CV');
-    const tr = await validateUploadedPdf(fd.get('transkrip'), 'Transkrip');
 
-    const { data: periodRow } = await db
+    // Pre-check period & duplicate BEFORE buffering PDF bytes (L-06)
+    const { data: periodRow, error: perErr } = await db
       .from('periods')
       .select('id, status')
       .eq('id', periodeIdRaw)
       .maybeSingle();
+    if (perErr) throwPgError(perErr);
     if (!periodRow || periodRow.status !== 'Dibuka' || (await isPeriodApproved(db, periodeIdRaw))) {
       throw new HttpError('Periode pendaftaran sedang ditutup.', 422);
     }
 
-    const { data: dupApp } = await db
+    const { data: dupApp, error: dupErr } = await db
       .from('applications')
       .select('id')
       .eq('user_id', actor.id)
       .eq('periode_id', periodeIdRaw)
       .maybeSingle();
+    if (dupErr) throwPgError(dupErr);
     if (dupApp) throw new HttpError('Anda sudah mendaftar pada periode ini.', 409);
+
+    const cv = await validateUploadedPdf(fd.get('cv'), 'CV');
+    const tr = await validateUploadedPdf(fd.get('transkrip'), 'Transkrip');
 
     const batchKey = crypto.randomUUID();
     const cvPath = `${periodeIdRaw}/${batchKey}/cv-${crypto.randomUUID()}.pdf`;
     const trPath = `${periodeIdRaw}/${batchKey}/transkrip-${crypto.randomUUID()}.pdf`;
     const uploaded: string[] = [];
 
+    let createdAppId = '';
     try {
       const { error: cvErr } = await db.storage.from(STORAGE_BUCKET).upload(cvPath, cv.bytes, {
         contentType: 'application/pdf',
@@ -1224,11 +1260,19 @@ async function handleRequest(req: Request): Promise<Response> {
       });
       if (rpcErr) throwPgError(rpcErr);
 
-      return jsonResponse(origin, await fetchApplicationById(db, appId), 201);
+      // Committed — clear rollback list BEFORE post-commit read (M-05)
+      uploaded.length = 0;
+      createdAppId = appId;
     } catch (err) {
       await removeStoragePaths(db, uploaded);
       throw err;
     }
+
+    return jsonResponse(
+      origin,
+      await fetchApplicationById(db, createdAppId, { maskUnannounced: true }),
+      201
+    );
   }
 
   if (method === 'POST' && path === '/applications/announce') {
@@ -1236,7 +1280,7 @@ async function handleRequest(req: Request): Promise<Response> {
     const body = await readJsonBody(req);
     const targetPid = await resolvePeriodId(
       db,
-      typeof body.periodeId === 'string' ? body.periodeId : null
+      body.periodeId === undefined || body.periodeId === null ? null : String(body.periodeId)
     );
     if (!targetPid) throw new HttpError('Belum ada periode rekrutmen.', 422);
 
@@ -1250,10 +1294,16 @@ async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse(origin, data);
   }
 
-  // GET /applications/:id/files/:type — Strict IDOR-protected binary PDF streaming
   const fileMatch = path.match(/^\/applications\/([^/]+)\/files\/([^/]+)$/);
   if (fileMatch && method === 'GET') {
     const { user: actor } = await requireAuth(req, ['mahasiswa', 'koordinator', 'kepala']);
+    await enforceRateLimit(
+      db,
+      `pdf:u:${actor.id}`,
+      30,
+      60,
+      'Terlalu banyak permintaan pratinjau dokumen.'
+    );
     const appId = assertUuidParam(fileMatch[1], 'ID pendaftaran');
     const docType = safeDecode(fileMatch[2]).toLowerCase();
     if (!(VALID_DOC_TYPES as readonly string[]).includes(docType)) {
@@ -1270,20 +1320,21 @@ async function handleRequest(req: Request): Promise<Response> {
     if (error) throwPgError(error);
     if (!appRow) throw new HttpError('Data pendaftaran tidak ditemukan.', 404);
 
-    // deno-lint-ignore no-explicit-any
-    const owner = Array.isArray((appRow as any).users) ? (appRow as any).users[0] : (appRow as any).users;
-    if (!owner || owner.status !== 'Aktif') {
-      throw new HttpError('Akun pendaftar belum diaktifkan Admin.', 422);
-    }
-
+    // Check authorization FIRST (403) before revealing owner Pending status (422) (L-01)
     const canReadAll = actor.role === 'koordinator' || actor.role === 'kepala';
     const isOwner = actor.role === 'mahasiswa' && appRow.user_id === actor.id;
     if (!canReadAll && !isOwner) {
       throw new HttpError('Anda tidak memiliki izin mengakses dokumen ini.', 403);
     }
 
+    // deno-lint-ignore no-explicit-any
+    const owner = Array.isArray((appRow as any).users) ? (appRow as any).users[0] : (appRow as any).users;
+    if (!owner || owner.status !== 'Aktif') {
+      throw new HttpError('Akun pendaftar belum diaktifkan Admin.', 422);
+    }
+
     const storagePath = docType === 'cv' ? appRow.cv_storage_path : appRow.transkrip_storage_path;
-    const downloadName = sanitizeFilename(
+    const downloadName = toHeaderSafeFilename(
       docType === 'cv' ? appRow.cv_file_name : appRow.transkrip_file_name
     );
 
@@ -1300,7 +1351,7 @@ async function handleRequest(req: Request): Promise<Response> {
     const headers = buildCorsAndSecurityHeaders(origin, {
       'Content-Type': 'application/pdf',
       'Content-Length': String(bytes.byteLength),
-      'Content-Disposition': `inline; filename="${downloadName.replace(/"/g, '')}"`,
+      'Content-Disposition': `inline; filename="${downloadName}"`,
       'Content-Security-Policy': "default-src 'none'; sandbox",
     });
     return new Response(bytes, { status: 200, headers });
@@ -1315,6 +1366,14 @@ async function handleRequest(req: Request): Promise<Response> {
 
     if (action === 'interview-confirm') {
       const { user: actor } = await requireAuth(req, ['mahasiswa']);
+      await enforceRateLimit(
+        db,
+        `icnf:u:${actor.id}`,
+        10,
+        60,
+        'Terlalu banyak permintaan konfirmasi wawancara.'
+      );
+
       const body = await readJsonBody(req);
       const konfirmasi = body.konfirmasi;
       if (
@@ -1324,22 +1383,30 @@ async function handleRequest(req: Request): Promise<Response> {
         throw new HttpError('Pilihan konfirmasi tidak valid.', 400);
       }
 
-      const { data: appRow } = await db
+      const { data: appRow, error: appErr } = await db
         .from('applications')
-        .select('id, user_id, periode_id, wawancara, diumumkan')
+        .select('id, user_id, periode_id, status_berkas, wawancara, diumumkan')
         .eq('id', appId)
         .eq('user_id', actor.id)
         .maybeSingle();
+      if (appErr) throwPgError(appErr);
 
       if (!appRow || !appRow.wawancara) {
         throw new HttpError('Jadwal wawancara tidak ditemukan.', 404);
       }
+      if (appRow.status_berkas !== 'Terverifikasi') {
+        throw new HttpError('Konfirmasi hanya berlaku untuk berkas yang terverifikasi.', 422);
+      }
       const w = appRow.wawancara as Record<string, string>;
-      if (w.status === 'Lolos' || appRow.diumumkan || (await isPeriodApproved(db, appRow.periode_id))) {
+      if (
+        w.status !== 'Dijadwalkan' ||
+        appRow.diumumkan ||
+        (await isPeriodApproved(db, appRow.periode_id))
+      ) {
         throw new HttpError('Tahap wawancara sudah selesai.', 422);
       }
       if (w.konfirmasi === konfirmasi) {
-        return jsonResponse(origin, await fetchApplicationById(db, appId));
+        return jsonResponse(origin, await fetchApplicationById(db, appId, { maskUnannounced: true }));
       }
 
       const prevKonf = w.konfirmasi || 'Menunggu';
@@ -1347,7 +1414,8 @@ async function handleRequest(req: Request): Promise<Response> {
       const { error: updErr } = await db
         .from('applications')
         .update({ wawancara: nextW })
-        .eq('id', appId);
+        .eq('id', appId)
+        .eq('status_berkas', 'Terverifikasi');
       if (updErr) throwPgError(updErr);
 
       await pushAudit(db, actor, 'Konfirmasi Wawancara', prevKonf, konfirmasi);
@@ -1358,22 +1426,25 @@ async function handleRequest(req: Request): Promise<Response> {
         konfirmasi === 'Hadir' ? 'Konfirmasi Wawancara' : 'Permintaan Reschedule',
         `${actor.nama}: ${konfirmasi}.`
       );
-      return jsonResponse(origin, await fetchApplicationById(db, appId));
+      return jsonResponse(origin, await fetchApplicationById(db, appId, { maskUnannounced: true }));
     }
 
-    // All remaining actions belong strictly to `koordinator`
     const { user: actor } = await requireAuth(req, ['koordinator']);
     const body = await readJsonBody(req);
 
-    const { data: prev } = await db
+    const { data: prev, error: prevErr } = await db
       .from('applications')
       .select(
-        'id, user_id, periode_id, status_berkas, wawancara, upgrading, status_kelulusan, diumumkan, users!inner ( nama, status )'
+        'id, user_id, periode_id, status_berkas, catatan_berkas, wawancara, upgrading, status_kelulusan, last_announced_status, diumumkan, users!inner ( nama, role, status )'
       )
       .eq('id', appId)
       .maybeSingle();
+    if (prevErr) throwPgError(prevErr);
 
     if (!prev) throw new HttpError('Data pendaftar tidak ditemukan.', 404);
+    if (prev.user_id === actor.id) {
+      throw new HttpError('Tidak dapat memproses lamaran milik akun Anda sendiri.', 403);
+    }
     // deno-lint-ignore no-explicit-any
     const owner = Array.isArray((prev as any).users) ? (prev as any).users[0] : (prev as any).users;
     if (!owner || owner.status !== 'Aktif') {
@@ -1386,36 +1457,59 @@ async function handleRequest(req: Request): Promise<Response> {
       const statusBerkas = body.statusBerkas;
       if (
         typeof statusBerkas !== 'string' ||
-        !(ALLOWED_BERKAS_STATUS as readonly string[]).includes(statusBerkas)
+        !(ALLOWED_BERKAS_STATUS_INPUT as readonly string[]).includes(statusBerkas)
       ) {
-        throw new HttpError('Status verifikasi tidak valid.', 400);
+        throw new HttpError('Status verifikasi harus Terverifikasi atau Tidak Lolos.', 400);
       }
       if (approved) {
         throw new HttpError('Verifikasi berkas terkunci setelah jadwal periode ini disahkan.', 422);
       }
-      const cleanNote = sanitizeText(body.catatanBerkas || '', 200);
+      const cleanNote = statusBerkas === 'Terverifikasi' ? '' : sanitizeText(body.catatanBerkas || '', 200);
+
+      // Idempotent no-op guard (prevents duplicate notifications/audit rows)
+      if (prev.status_berkas === statusBerkas && (prev.catatan_berkas || '') === cleanNote) {
+        return jsonResponse(origin, await fetchApplicationById(db, appId));
+      }
 
       let nextKelulusan = prev.status_kelulusan;
+      let nextLastAnnounced = prev.last_announced_status || '';
       let nextDiumumkan = prev.diumumkan;
+      let nextUpgrading = prev.upgrading;
 
       if (statusBerkas === 'Tidak Lolos') {
         nextKelulusan = 'Tidak Lulus';
-        await removeUserFromPeriodClasses(db, prev.user_id, prev.periode_id);
+        nextDiumumkan = false;
+        nextLastAnnounced = '';
+        if (nextUpgrading && typeof nextUpgrading === 'object') {
+          nextUpgrading = { ...(nextUpgrading as Record<string, unknown>), status: 'Tidak Lolos' };
+        }
       } else if (statusBerkas === 'Terverifikasi' && prev.status_berkas === 'Tidak Lolos') {
         nextKelulusan = '';
         nextDiumumkan = false;
+        nextLastAnnounced = '';
+        if (nextUpgrading && typeof nextUpgrading === 'object') {
+          nextUpgrading = { ...(nextUpgrading as Record<string, unknown>), status: 'Dijadwalkan' };
+        }
       }
 
+      // Update application FIRST (guarded by trg_guard_approved_application_update),
+      // THEN remove class assignments so student cannot re-pick mid-transition (C-03)
       const { error: updErr } = await db
         .from('applications')
         .update({
           status_berkas: statusBerkas,
-          catatan_berkas: statusBerkas === 'Terverifikasi' ? '' : cleanNote,
+          catatan_berkas: cleanNote,
           status_kelulusan: nextKelulusan,
+          last_announced_status: nextLastAnnounced,
           diumumkan: nextDiumumkan,
+          upgrading: nextUpgrading,
         })
         .eq('id', appId);
       if (updErr) throwPgError(updErr);
+
+      if (statusBerkas === 'Tidak Lolos') {
+        await removeUserFromPeriodClasses(db, prev.user_id, prev.periode_id);
+      }
 
       await pushAudit(
         db,
@@ -1441,16 +1535,33 @@ async function handleRequest(req: Request): Promise<Response> {
       if (prev.status_berkas !== 'Terverifikasi') {
         throw new HttpError('Verifikasi berkas terlebih dahulu sebelum menjadwalkan wawancara.', 422);
       }
+      if (prev.diumumkan) {
+        throw new HttpError('Jadwal wawancara tidak dapat diubah setelah hasil diumumkan.', 422);
+      }
       const tanggal = sanitizeText(body.tanggal, 40);
       const jam = sanitizeText(body.jam, 30);
       const ruang = sanitizeText(body.ruang, 50);
       const pewawancara = sanitizeText(body.pewawancara || 'Tim Seleksi Lab', 60) || 'Tim Seleksi Lab';
-      const status = body.status === 'Lolos' ? 'Lolos' : 'Dijadwalkan';
       if (!tanggal || !jam || !ruang) {
         throw new HttpError('Tanggal, waktu, dan ruangan wawancara wajib diisi.', 400);
       }
 
-      const wawancara = { tanggal, jam, ruang, pewawancara, status, konfirmasi: 'Menunggu' };
+      const prevW = (prev.wawancara && typeof prev.wawancara === 'object'
+        ? prev.wawancara
+        : null) as Record<string, string> | null;
+      const slotUnchanged =
+        prevW && prevW.tanggal === tanggal && prevW.jam === jam && prevW.ruang === ruang;
+      const status =
+        body.status === 'Lolos'
+          ? 'Lolos'
+          : body.status === 'Dijadwalkan'
+          ? 'Dijadwalkan'
+          : prevW?.status === 'Lolos'
+          ? 'Lolos'
+          : 'Dijadwalkan';
+      const konfirmasi = slotUnchanged ? prevW?.konfirmasi || 'Menunggu' : 'Menunggu';
+
+      const wawancara = { tanggal, jam, ruang, pewawancara, status, konfirmasi };
       const { error: updErr } = await db
         .from('applications')
         .update({ wawancara })
@@ -1475,13 +1586,27 @@ async function handleRequest(req: Request): Promise<Response> {
       if (prev.status_berkas !== 'Terverifikasi') {
         throw new HttpError('Verifikasi berkas terlebih dahulu sebelum menjadwalkan upgrading.', 422);
       }
+      if (prev.diumumkan) {
+        throw new HttpError('Jadwal upgrading tidak dapat diubah setelah hasil diumumkan.', 422);
+      }
       const tanggal = sanitizeText(body.tanggal, 40);
       const jam = sanitizeText(body.jam, 30);
       const ruang = sanitizeText(body.ruang, 50);
-      const status = body.status === 'Lolos' ? 'Lolos' : 'Dijadwalkan';
       if (!tanggal || !jam || !ruang) {
         throw new HttpError('Tanggal, waktu, dan ruangan upgrading wajib diisi.', 400);
       }
+
+      const prevU = (prev.upgrading && typeof prev.upgrading === 'object'
+        ? prev.upgrading
+        : null) as Record<string, string> | null;
+      const status =
+        body.status === 'Lolos'
+          ? 'Lolos'
+          : body.status === 'Dijadwalkan'
+          ? 'Dijadwalkan'
+          : prevU?.status === 'Lolos'
+          ? 'Lolos'
+          : 'Dijadwalkan';
 
       const upgrading = { tanggal, jam, ruang, status };
       const updateObj: Record<string, unknown> = { upgrading };
@@ -1503,7 +1628,7 @@ async function handleRequest(req: Request): Promise<Response> {
       return jsonResponse(origin, await fetchApplicationById(db, appId));
     }
 
-    // action === 'grades' — Strict Mass Assignment whitelist
+    // action === 'grades'
     if (approved) {
       throw new HttpError('Nilai & kelulusan terkunci setelah jadwal periode ini disahkan.', 422);
     }
@@ -1516,12 +1641,13 @@ async function handleRequest(req: Request): Promise<Response> {
       return jsonResponse(origin, await fetchApplicationById(db, appId));
     }
 
-    const dbUpdates: Record<string, number | string | null> = {};
+    const dbUpdates: Record<string, unknown> = {};
     const auditPayload: Record<string, number | string> = {};
 
     for (const key of keys) {
       if (!(ALLOWED_GRADE_FIELDS as readonly string[]).includes(key)) {
-        throw new HttpError(`Field "${key}" tidak diizinkan diubah.`, 400);
+        const safeKey = sanitizeText(key, 40) || 'unknown';
+        throw new HttpError(`Field "${safeKey}" tidak diizinkan diubah.`, 400);
       }
       const val = body[key];
       if (key === 'statusKelulusan') {
@@ -1537,20 +1663,33 @@ async function handleRequest(req: Request): Promise<Response> {
             : key === 'nilaiLatihan'
             ? 'nilai_latihan'
             : 'nilai_tb';
-        if (val === '' || val === null || val === undefined) {
+        if (val === '' || val === null || val === undefined || (typeof val === 'string' && val.trim() === '')) {
           dbUpdates[col] = null;
           auditPayload[key] = '';
         } else {
-          const num = Number(val);
-          if (!Number.isFinite(num)) {
-            throw new HttpError('Nilai harus berupa angka 0–100.', 400);
-          }
-          const clamped = Math.max(0, Math.min(100, Math.round(num)));
-          dbUpdates[col] = clamped;
-          auditPayload[key] = clamped;
+          const parsed = parseStrictInt(val, 0, 100, 'Nilai harus bilangan bulat antara 0 hingga 100.');
+          dbUpdates[col] = parsed;
+          auditPayload[key] = parsed;
         }
       }
     }
+
+    // M-01: Whenever status_kelulusan changes, reset diumumkan so student can't pick schedules before announce
+    const statusChanged =
+      'status_kelulusan' in dbUpdates && dbUpdates.status_kelulusan !== prev.status_kelulusan;
+    if (statusChanged) {
+      dbUpdates.diumumkan = false;
+      if (dbUpdates.status_kelulusan === '') {
+        dbUpdates.last_announced_status = '';
+        if (prev.upgrading && typeof prev.upgrading === 'object') {
+          dbUpdates.upgrading = { ...(prev.upgrading as Record<string, unknown>), status: 'Dijadwalkan' };
+        }
+      }
+    }
+
+    // Update application FIRST (C-03), THEN remove teaching schedules if demoted from Lulus
+    const { error: updErr } = await db.from('applications').update(dbUpdates).eq('id', appId);
+    if (updErr) throwPgError(updErr);
 
     if (
       prev.status_kelulusan === 'Lulus' &&
@@ -1559,9 +1698,6 @@ async function handleRequest(req: Request): Promise<Response> {
     ) {
       await removeUserFromPeriodClasses(db, prev.user_id, prev.periode_id);
     }
-
-    const { error: updErr } = await db.from('applications').update(dbUpdates).eq('id', appId);
-    if (updErr) throwPgError(updErr);
 
     await pushAudit(
       db,
@@ -1573,9 +1709,7 @@ async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse(origin, await fetchApplicationById(db, appId));
   }
 
-  /* =========================================================================
-   * 5. PRACTICUM SCHEDULE SELECTION (FR-08, FR-09, NFR-09 — ATOMIC)
-   * ========================================================================= */
+  /* 5. SCHEDULES */
   if (method === 'POST' && path === '/schedules/select') {
     const { user: actor } = await requireAuth(req, ['mahasiswa']);
     const body = await readJsonBody(req);
@@ -1594,17 +1728,17 @@ async function handleRequest(req: Request): Promise<Response> {
     const { user: actor } = await requireAuth(req, ['mahasiswa']);
     const classId = assertUuidParam(schedMatch[1], 'ID kelas');
 
-    const { data: cls } = await db
+    const { data: cls, error: clsErr } = await db
       .from('classes')
       .select('id, periode_id, mata_kuliah, kelas')
       .eq('id', classId)
       .maybeSingle();
+    if (clsErr) throwPgError(clsErr);
     if (!cls) throw new HttpError('Kelas tidak ditemukan.', 404);
     if (await isPeriodApproved(db, cls.periode_id)) {
       throw new HttpError('Jadwal periode ini sudah disahkan dan tidak dapat diubah.', 422);
     }
 
-    // DB trigger `trg_guard_approved_class_assistant` also acquires FOR SHARE on period_approvals
     const { data: removed, error: delErr } = await db
       .from('class_assistants')
       .delete()
@@ -1626,9 +1760,7 @@ async function handleRequest(req: Request): Promise<Response> {
     return noContentResponse(origin);
   }
 
-  /* =========================================================================
-   * 6. APPROVALS & HONORARIUM (FR-10, FR-11, BR-01, BR-10)
-   * ========================================================================= */
+  /* 6. APPROVALS & HONORARIUM */
   if (method === 'GET' && path === '/approvals/current') {
     const { user: actor } = await requireAuth(req);
     const targetPid = await resolvePeriodId(
@@ -1652,7 +1784,7 @@ async function handleRequest(req: Request): Promise<Response> {
     const body = await readJsonBody(req);
     const targetPid = await resolvePeriodId(
       db,
-      typeof body.periodeId === 'string' ? body.periodeId : null
+      body.periodeId === undefined || body.periodeId === null ? null : String(body.periodeId)
     );
     if (!targetPid) throw new HttpError('Belum ada periode rekrutmen.', 422);
 
@@ -1675,56 +1807,20 @@ async function handleRequest(req: Request): Promise<Response> {
 
     const targetPid = await resolvePeriodId(
       db,
-      typeof body.periodeId === 'string' ? body.periodeId : null
+      body.periodeId === undefined || body.periodeId === null ? null : String(body.periodeId)
     );
     if (!targetPid) throw new HttpError('Belum ada periode rekrutmen.', 422);
 
-    const { data: periodRow } = await db
-      .from('periods')
-      .select('id, nama')
-      .eq('id', targetPid)
-      .maybeSingle();
-    if (!periodRow) throw new HttpError('Periode tidak ditemukan.', 404);
-
-    const { data: curApproval } = await db
-      .from('period_approvals')
-      .select('status')
-      .eq('periode_id', targetPid)
-      .maybeSingle();
-    const prevStatus = curApproval?.status || 'Menunggu Pengesahan';
-    if (prevStatus === 'Disahkan') {
-      throw new HttpError('Jadwal yang sudah disahkan tidak dapat dikembalikan untuk revisi.', 422);
-    }
-
-    const { count: clsCount } = await db
-      .from('classes')
-      .select('id', { count: 'exact', head: true })
-      .eq('periode_id', targetPid);
-    if ((clsCount || 0) === 0) {
-      throw new HttpError('Belum ada jadwal praktikum pada periode ini untuk direvisi.', 422);
-    }
-
-    const { data: saved, error } = await db
-      .from('period_approvals')
-      .upsert(
-        {
-          periode_id: targetPid,
-          status: 'Perlu Revisi',
-          tanggal: null,
-          catatan_revisi: clean,
-          disahkan_oleh: null,
-          disahkan_oleh_user_id: null,
-        },
-        { onConflict: 'periode_id' }
-      )
-      .select('status, tanggal, catatan_revisi, disahkan_oleh')
-      .single();
-    if (error || !saved) throwPgError(error);
-
-    await pushAudit(db, actor, 'Revisi Daftar', `${periodRow.nama}: ${prevStatus}`, clean);
-    await pushNotification(db, null, 'mahasiswa', `Revisi Jadwal (${periodRow.nama})`, clean);
-    await pushNotification(db, null, 'koordinator', `Revisi Jadwal (${periodRow.nama})`, clean);
-    return jsonResponse(origin, mapApproval(saved));
+    // Atomic RPC + trg_guard_approved_period_immutable (eliminates C-01 TOCTOU race!)
+    const { data, error } = await db.rpc('revise_period_schedules', {
+      p_periode_id: targetPid,
+      p_catatan: clean,
+      p_actor_id: actor.id,
+      p_actor_name: actor.nama,
+      p_actor_role: actor.role,
+    });
+    if (error) throwPgError(error);
+    return jsonResponse(origin, data);
   }
 
   if (method === 'GET' && path === '/honorarium/config') {
@@ -1744,19 +1840,22 @@ async function handleRequest(req: Request): Promise<Response> {
   if (method === 'PUT' && path === '/honorarium/tariff') {
     const { user: actor } = await requireAuth(req, ['kepala']);
     const body = await readJsonBody(req);
-    const numTarif = Number(body.tarifPerJam);
-    const numPert = Number(body.pertemuanPerSemester);
-
-    if (!Number.isInteger(numTarif) || numTarif < 1 || numTarif > 10_000_000) {
-      throw new HttpError('Tarif honorarium harus bilangan bulat Rp 1 hingga Rp 10.000.000.', 400);
-    }
-    if (!Number.isInteger(numPert) || numPert < 1 || numPert > 32) {
-      throw new HttpError('Jumlah pertemuan harus bilangan bulat 1 hingga 32.', 400);
-    }
+    const numTarif = parseStrictInt(
+      body.tarifPerJam,
+      1,
+      10_000_000,
+      'Tarif honorarium harus bilangan bulat Rp 1 hingga Rp 10.000.000.'
+    );
+    const numPert = parseStrictInt(
+      body.pertemuanPerSemester,
+      1,
+      32,
+      'Jumlah pertemuan harus bilangan bulat 1 hingga 32.'
+    );
 
     const targetPid = await resolvePeriodId(
       db,
-      typeof body.periodeId === 'string' ? body.periodeId : null
+      body.periodeId === undefined || body.periodeId === null ? null : String(body.periodeId)
     );
     if (!targetPid) throw new HttpError('Belum ada periode rekrutmen.', 422);
     if (!(await isPeriodApproved(db, targetPid))) {
@@ -1766,11 +1865,12 @@ async function handleRequest(req: Request): Promise<Response> {
       );
     }
 
-    const { data: prev } = await db
+    const { data: prev, error: prevErr } = await db
       .from('honorarium_configs')
       .select('tarif_per_jam, pertemuan_per_semester')
       .eq('periode_id', targetPid)
       .maybeSingle();
+    if (prevErr) throwPgError(prevErr);
 
     const { data: saved, error } = await db
       .from('honorarium_configs')
@@ -1798,9 +1898,7 @@ async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse(origin, mapHonor(saved));
   }
 
-  /* =========================================================================
-   * 7. NOTIFICATIONS & AUDIT LOGS (FR-17, NFR-06)
-   * ========================================================================= */
+  /* 7. NOTIFICATIONS & AUDIT LOGS */
   if (method === 'GET' && path === '/notifications') {
     const { user: actor } = await requireAuth(req);
     const { data: rows, error } = await db
@@ -1814,11 +1912,12 @@ async function handleRequest(req: Request): Promise<Response> {
     const ids = (rows || []).map((n) => n.id);
     const readSet = new Set<string>();
     if (ids.length > 0) {
-      const { data: reads } = await db
+      const { data: reads, error: readErr } = await db
         .from('notification_reads')
         .select('notification_id')
         .eq('user_id', actor.id)
         .in('notification_id', ids);
+      if (readErr) throwPgError(readErr);
       for (const r of reads || []) readSet.add(r.notification_id);
     }
 
@@ -1859,10 +1958,15 @@ async function handleRequest(req: Request): Promise<Response> {
 }
 
 function validateClassBody(body: Record<string, unknown>) {
-  const rawMin = body.minAsisten === undefined ? 6 : Number(body.minAsisten);
-  if (!Number.isFinite(rawMin) || rawMin < 6 || rawMin > 50) {
-    throw new HttpError('Minimal asisten harus antara 6 hingga 50 orang.', 400);
-  }
+  const minAsisten =
+    body.minAsisten === undefined
+      ? 6
+      : parseStrictInt(
+          body.minAsisten,
+          6,
+          50,
+          'Minimal asisten harus bilangan bulat antara 6 hingga 50 orang.'
+        );
   const kodeMk = sanitizeText(body.kodeMk || '', 16).toUpperCase();
   const mataKuliah = sanitizeText(body.mataKuliah, 80);
   const kelas = sanitizeText(body.kelas, 10).toUpperCase();
@@ -1892,23 +1996,57 @@ function validateClassBody(body: Record<string, unknown>) {
     jamMulai,
     jamSelesai,
     lokasi,
-    minAsisten: Math.round(rawMin),
+    minAsisten,
   };
 }
 
 // deno-lint-ignore no-explicit-any
+async function assertNotAssignedInApprovedPeriod(db: any, userId: string, errMsg: string) {
+  const { data: assignments, error: aErr } = await db
+    .from('class_assistants')
+    .select('classes!inner ( periode_id )')
+    .eq('user_id', userId);
+  if (aErr) throwPgError(aErr);
+
+  const assignedPeriodIds = Array.from(
+    new Set(
+      // deno-lint-ignore no-explicit-any
+      (assignments || []).map((r: any) => {
+        const c = Array.isArray(r.classes) ? r.classes[0] : r.classes;
+        return c?.periode_id;
+      }).filter(Boolean)
+    )
+  );
+
+  if (assignedPeriodIds.length > 0) {
+    const { data: approvedHits, error: hitErr } = await db
+      .from('period_approvals')
+      .select('periode_id')
+      .in('periode_id', assignedPeriodIds)
+      .eq('status', 'Disahkan')
+      .limit(1);
+    if (hitErr) throwPgError(hitErr);
+    if (approvedHits && approvedHits.length > 0) {
+      throw new HttpError(errMsg, 422);
+    }
+  }
+}
+
+// deno-lint-ignore no-explicit-any
 async function removeUserFromPeriodClasses(db: any, userId: string, periodeId: string) {
-  const { data: periodClasses } = await db
+  const { data: periodClasses, error: clsErr } = await db
     .from('classes')
     .select('id')
     .eq('periode_id', periodeId);
+  if (clsErr) throwPgError(clsErr);
   const classIds = (periodClasses || []).map((c: { id: string }) => c.id);
   if (classIds.length > 0) {
-    await db
+    const { error: delErr } = await db
       .from('class_assistants')
       .delete()
       .eq('user_id', userId)
       .in('class_id', classIds);
+    if (delErr) throwPgError(delErr);
   }
 }
 
@@ -1918,13 +2056,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return await handleRequest(req);
   } catch (err) {
     if (err instanceof HttpError) {
+      const extra: Record<string, string> = {};
+      if (err.status === 429 && err.retryAfter) {
+        extra['Retry-After'] = String(err.retryAfter);
+      }
       return jsonResponse(
         origin,
         {
           message: err.message,
           ...(err.details ? { errors: err.details } : {}),
         },
-        err.status
+        err.status,
+        extra
       );
     }
     console.error('[UNHANDLED_ERR]', err instanceof Error ? err.message : String(err));

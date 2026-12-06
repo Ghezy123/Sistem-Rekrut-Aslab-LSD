@@ -16,13 +16,17 @@ const DEFAULT_TIMEOUT = Math.max(
 
 function normalizeBaseUrl(raw) {
   const trimmed = (raw || '').trim().replace(/\/+$/, '');
-  if (!trimmed) return '';
+  if (!trimmed || trimmed.includes('\\')) return '';
   if (trimmed.startsWith('/')) {
     return trimmed.startsWith('//') ? '' : trimmed;
   }
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+    if (parsed.search || parsed.hash || parsed.username || parsed.password) return '';
+    if (parsed.protocol === 'https:') return trimmed;
+    if (parsed.protocol === 'http:') {
+      const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+      if (import.meta.env.PROD && !isLocal) return '';
       return trimmed;
     }
   } catch {
@@ -73,8 +77,14 @@ async function parseErrorMessage(res) {
       return { message: `Permintaan gagal (${res.status}).`, details: null };
     }
     const data = JSON.parse(text);
+    const msg =
+      typeof data?.message === 'string' && data.message.trim()
+        ? data.message
+        : typeof data?.error === 'string' && data.error.trim()
+        ? data.error
+        : `Terjadi kesalahan (${res.status}).`;
     return {
-      message: data?.message || data?.error || `Terjadi kesalahan (${res.status}).`,
+      message: msg,
       details: data?.errors || data?.details || null,
     };
   } catch {
@@ -95,12 +105,10 @@ export async function request(path, options = {}) {
     timeout = DEFAULT_TIMEOUT,
     credentials = 'include',
     skipAuthHandler = false,
+    omitAuth = false,
   } = options;
 
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeout);
-
-  const token = getAuthToken();
+  const token = omitAuth ? '' : getAuthToken();
   const finalHeaders = {
     Accept: responseType === 'blob' ? 'application/pdf,application/octet-stream' : 'application/json',
     'X-Requested-With': 'XMLHttpRequest',
@@ -120,6 +128,9 @@ export async function request(path, options = {}) {
     payload = JSON.stringify(body);
   }
 
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeout);
+
   try {
     const res = await fetch(`${API_BASE_URL}${path}`, {
       method,
@@ -131,7 +142,8 @@ export async function request(path, options = {}) {
 
     if (res.status === 401) {
       const err = await parseErrorMessage(res);
-      if (!skipAuthHandler) {
+      const matchesActiveToken = token ? getAuthToken() === token : true;
+      if (!skipAuthHandler && matchesActiveToken) {
         setAuthToken('');
         if (onUnauthorizedCallback) onUnauthorizedCallback();
       }

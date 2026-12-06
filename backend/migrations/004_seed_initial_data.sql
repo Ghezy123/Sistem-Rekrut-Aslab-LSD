@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Seed 004: Initial Open Recruitment Period & Primary Admin Account (Idempotent)
 -- ============================================================================
--- Initial administrator stored in public.users (hashed via RFC 7914
+-- Initial administrator stored in public.users (hashed via RFC 8018
 -- PBKDF2-HMAC-SHA256, 100,000 iterations, 16-byte CSPRNG hex salt — NOT hardcoded
 -- in frontend). Create Koordinator Lab & Kepala Lab accounts from Admin panel.
 -- IMPORTANT: Change the initial password immediately via Profil / Kelola Akun!

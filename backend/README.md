@@ -7,7 +7,7 @@ Backend **RekrutAslab** (*Laboratory of System Development*) berjalan **100% di 
 | **Project Name** | `rekrutaslab` |
 | **Project Ref** | `injyvbdekhprgfrtovan` |
 | **Region** | `ap-southeast-1` (Singapore — latensi terendah ke Indonesia) |
-| **Database** | PostgreSQL 17 (13 tabel ternormalisasi 3NF + 12 fungsi/trigger atomik) |
+| **Database** | PostgreSQL 17 (13 tabel ternormalisasi 3NF + RPC atomik & trigger lock `Disahkan`) |
 | **Storage Bucket** | `berkas-pdf` (**private**, maks. **5 MB**, `application/pdf` only, UUID key) |
 | **REST API URL** | `https://injyvbdekhprgfrtovan.supabase.co/functions/v1/api` |
 | **Health Check** | `GET https://injyvbdekhprgfrtovan.supabase.co/functions/v1/api/health` |
@@ -23,7 +23,8 @@ backend/
 │   ├── 001_init_rekrutaslab_schema.sql      # 13 tabel 3NF, CHECK/UNIQUE/FK index, RLS default-deny, bucket private
 │   ├── 002_rekrutaslab_atomic_rpcs.sql      # 11 fungsi RPC transaksi atomik & rate limiter
 │   ├── 003_approved_period_delete_guards.sql # Trigger BEFORE DELETE kunci periode Disahkan
-│   └── 004_seed_initial_data.sql            # Seed periode awal + 4 akun bootstrap (PBKDF2-SHA256)
+│   ├── 004_seed_initial_data.sql            # Seed periode awal + 1 akun Admin bootstrap (PBKDF2-SHA256)
+│   └── 005_audit_hardening.sql              # CHECK constraint, immutability triggers, anti-deadlock RPCs
 └── functions/
     └── api/
         ├── deno.json                        # Pinned @supabase/supabase-js@2.95.0
@@ -38,7 +39,7 @@ backend/
 
 1. **Zero Direct PostgREST Exposure (Default-Deny):** Seluruh 13 tabel di schema `public` mengaktifkan **Row-Level Security (RLS)** tanpa policy permisif dan mencabut (`REVOKE ALL`) hak akses `PUBLIC`, `anon`, serta `authenticated`. Seluruh akses data lewat Edge Function `api` (`service_role` / `SUPABASE_SECRET_KEYS`).
 2. **Autentikasi Sesi Revocable (256-bit CSPRNG):** Login menerbitkan token opaque acak 32 byte (`Authorization: Bearer <token>`) dan hanya menyimpan digest **SHA-256**-nya di `public.user_sessions` (TTL 24 jam). Logout, ganti password, reset password oleh Admin, ubah role, atau hapus akun **langsung mencabut sesi lama di server**.
-3. **Password Hashing Standar RFC 7914:** `PBKDF2-HMAC-SHA256` (`100.000` iterasi, salt acak 16 byte unik per akun, rotasi salt saat ganti/reset password, perbandingan constant-time).
+3. **Password Hashing Standar RFC 8018:** `PBKDF2-HMAC-SHA256` (`100.000` iterasi, salt acak 16 byte unik per akun, rotasi salt saat ganti/reset password, perbandingan constant-time).
 4. **Anti-Enumerasi Akun:** Login melakukan dummy PBKDF2 jika akun tidak ditemukan dan **selalu memverifikasi hash password terlebih dahulu** sebelum menampilkan pesan status `Pending`. Pendaftaran publik memakai pesan duplikat netral.
 5. **Distributed Rate Limiting:** Disimpan persisten di tabel `public.rate_limits` (login: `15/menit` per IP & `8/menit` per identifier; pendaftaran publik: `5/menit` & `20/jam` per IP).
 6. **Upload PDF Aman:** Validasi ukuran `≤ 5 MB`, ekstensi ganda berbahaya (`.php.pdf`, `.html.pdf`, `.svg.pdf`, dll.), magic bytes `%PDF-1.x / 2.x`, key penyimpanan UUID tanpa nama file user, rollback otomatis jika transaksi DB gagal, serta streaming ulang dengan guard IDOR (`GET /applications/:id/files/:type`), `X-Content-Type-Options: nosniff`, dan `Content-Security-Policy: default-src 'none'; sandbox`.
@@ -64,7 +65,8 @@ Jika ada domain tambahan / custom domain di masa depan:
 1. Buka **Supabase Dashboard → Project `rekrutaslab` → Edge Functions → Secrets**.
 2. Tambahkan secret baru:
    - **Name:** `ALLOWED_ORIGINS`
-   - **Value:** `https://rekrutaslab.vercel.app` *(pisahkan dengan koma jika lebih dari satu; mendukung wildcard subdomain eksplisit seperti `https://*.vercel.app`)*.
+   - **Value:** `https://rekrutaslab.vercel.app` *(pisahkan dengan koma jika lebih dari satu; **jangan** gunakan wildcard multi-tenant seperti `https://*.vercel.app` karena mengizinkan subdomain milik orang lain — gunakan wildcard hanya pada domain milik sendiri seperti `https://*.lab-anda.ac.id`)*.
+   - *(Opsional produksi ketat)* Set secret `DISABLE_LOCAL_ORIGINS=true` untuk memblokir origin `http://localhost:*` / `http://127.0.0.1:*`.
 3. Tidak perlu re-deploy — secret aktif seketika.
 4. Di Vercel/Netlify, set environment variable frontend:
    - `VITE_API_BASE_URL=https://injyvbdekhprgfrtovan.supabase.co/functions/v1/api`

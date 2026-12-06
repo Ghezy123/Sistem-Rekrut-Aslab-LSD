@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, Save, Download, Lock } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import { StatusBadge, Avatar, EmptyState, ConfirmModal } from '../../components/UI';
@@ -13,11 +13,24 @@ function parseScore(raw) {
 }
 
 function calcFinalScore(w, l, tb) {
-  if (w === '' || l === '' || tb === '') return null;
+  if (
+    w === '' ||
+    w === null ||
+    w === undefined ||
+    l === '' ||
+    l === null ||
+    l === undefined ||
+    tb === '' ||
+    tb === null ||
+    tb === undefined
+  ) {
+    return null;
+  }
   const n1 = Number(w);
   const n2 = Number(l);
   const n3 = Number(tb);
   if (![n1, n2, n3].every(Number.isFinite)) return null;
+  if (n1 < 0 || n1 > 100 || n2 < 0 || n2 > 100 || n3 < 0 || n3 > 100) return null;
   return Math.round((n1 + n2 + n3) / 3);
 }
 
@@ -26,6 +39,7 @@ export default function InputNilaiPage() {
     applicants,
     selectedPeriod,
     selectedPeriodId,
+    loading,
     pengesahan,
     hasilDiumumkan,
     updateApplicantGrade,
@@ -37,12 +51,21 @@ export default function InputNilaiPage() {
   const [statusFilter, setStatusFilter] = useState('Semua');
   const [sortBy, setSortBy] = useState('nama');
   const [confirmAnnounce, setConfirmAnnounce] = useState(false);
+  const [demoteTarget, setDemoteTarget] = useState(null); // { app, nextStatus }
+  const [busyToolbar, setBusyToolbar] = useState(false);
 
-  // Local draft map `${appId}:${field}` -> string so typing stays responsive & audit log isn't spammed per keystroke
+  // Local draft map `${appId}:${field}` -> string so typing stays responsive & audit log isn't spammed
   const [drafts, setDrafts] = useState({});
+  const draftSeqRef = useRef(new Map());
+  const inFlightRef = useRef(new Set());
 
   useEffect(() => {
     setDrafts({});
+    setQuery('');
+    setStatusFilter('Semua');
+    setConfirmAnnounce(false);
+    setDemoteTarget(null);
+    draftSeqRef.current.clear();
   }, [selectedPeriodId]);
 
   const isLocked = pengesahan.status === 'Disahkan';
@@ -53,45 +76,99 @@ export default function InputNilaiPage() {
   };
 
   const handleDraftChange = (appId, field, raw) => {
+    const key = `${appId}:${field}`;
+    draftSeqRef.current.set(key, (draftSeqRef.current.get(key) || 0) + 1);
     if (raw === '') {
-      setDrafts((prev) => ({ ...prev, [`${appId}:${field}`]: '' }));
+      setDrafts((prev) => ({ ...prev, [key]: '' }));
       return;
     }
     if (!/^\d{0,3}$/.test(raw)) return;
-    const clamped = Math.min(100, Number(raw));
-    setDrafts((prev) => ({ ...prev, [`${appId}:${field}`]: String(clamped) }));
+    // Allow natural multi-digit editing without mid-keystroke jump to 100; clamp safely on blur/flush
+    setDrafts((prev) => ({ ...prev, [key]: raw }));
+  };
+
+  const trackInFlight = (promise) => {
+    inFlightRef.current.add(promise);
+    promise.finally(() => {
+      inFlightRef.current.delete(promise);
+    });
+    return promise;
   };
 
   const commitDraft = async (app, field) => {
     const key = `${app.id}:${field}`;
     if (!(key in drafts)) return;
-    const parsed = parseScore(drafts[key]);
+    const rawVal = drafts[key];
+    const seq = draftSeqRef.current.get(key) || 0;
+    const parsed = parseScore(rawVal);
+
+    if (parsed === null || parsed === (app[field] ?? '')) {
+      setDrafts((prev) => {
+        if ((draftSeqRef.current.get(key) || 0) !== seq) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      return;
+    }
+
+    // Keep clamped value visible while PATCH is in flight so UI never flashes stale score
+    setDrafts((prev) =>
+      (draftSeqRef.current.get(key) || 0) === seq ? { ...prev, [key]: String(parsed) } : prev
+    );
+    const req = trackInFlight(updateApplicantGrade(app.id, field, parsed));
+    await req;
     setDrafts((prev) => {
+      if ((draftSeqRef.current.get(key) || 0) !== seq) return prev;
       const next = { ...prev };
       delete next[key];
       return next;
     });
-    if (parsed === null || parsed === (app[field] ?? '')) return;
-    await updateApplicantGrade(app.id, field, parsed);
   };
 
   const flushAllDrafts = async () => {
     const entries = Object.entries(drafts);
-    if (entries.length === 0) return;
     const grouped = new Map();
+    const seqSnapshot = new Map();
+
     entries.forEach(([key, raw]) => {
       const [appId, field] = key.split(':');
       const parsed = parseScore(raw);
+      seqSnapshot.set(key, draftSeqRef.current.get(key) || 0);
       if (parsed === null) return;
       const app = applicants.find((a) => a.id === appId);
       if (!app || parsed === (app[field] ?? '')) return;
       if (!grouped.has(appId)) grouped.set(appId, {});
       grouped.get(appId)[field] = parsed;
     });
-    setDrafts({});
+
+    const tasks = [];
     for (const [appId, patch] of grouped.entries()) {
-      await updateApplicantGrade(appId, patch);
+      tasks.push(trackInFlight(updateApplicantGrade(appId, patch)));
     }
+    if (tasks.length > 0) await Promise.allSettled(tasks);
+    if (inFlightRef.current.size > 0) {
+      await Promise.allSettled(Array.from(inFlightRef.current));
+    }
+
+    setDrafts((prev) => {
+      const next = { ...prev };
+      seqSnapshot.forEach((seq, key) => {
+        if ((draftSeqRef.current.get(key) || 0) === seq) {
+          delete next[key];
+        }
+      });
+      return next;
+    });
+  };
+
+  const handleStatusChange = (app, nextStatus) => {
+    if (loading || busyToolbar || isLocked) return;
+    if (app.diumumkan && app.statusKelulusan === 'Lulus' && nextStatus !== 'Lulus') {
+      setDemoteTarget({ app, nextStatus });
+      return;
+    }
+    trackInFlight(updateApplicantGrade(app.id, 'statusKelulusan', nextStatus));
   };
 
   const q = query.trim().toLowerCase();
@@ -114,41 +191,57 @@ export default function InputNilaiPage() {
   }, [applicants, q, statusFilter, sortBy]);
 
   const handleExportCsv = async () => {
-    if (filtered.length === 0) return;
-    await flushAllDrafts();
-    const headers = [
-      'NIM',
-      'Nama',
-      'Status Berkas',
-      'Wawancara',
-      'Latihan',
-      'Tugas Besar',
-      'Nilai Akhir',
-      'Kelulusan',
-    ];
-    const lines = [
-      headers.map(escapeCsvCell).join(','),
-      ...filtered.map((a) => {
-        const vw = getScoreValue(a, 'nilaiWawancara');
-        const vl = getScoreValue(a, 'nilaiLatihan');
-        const vtb = getScoreValue(a, 'nilaiTB');
-        return [
-          a.nim,
-          a.nama,
-          a.statusBerkas,
-          vw,
-          vl,
-          vtb,
-          calcFinalScore(vw, vl, vtb) ?? '',
-          a.statusKelulusan || 'Belum ditetapkan',
-        ]
-          .map(escapeCsvCell)
-          .join(',');
-      }),
-    ];
-    const periodSlug = (selectedPeriod?.nama || 'rekrutaslab').replace(/[^\w-]/g, '_');
-    downloadCsvFile(`rekap-nilai-${periodSlug}.csv`, lines);
-    showToast('CSV rekap nilai diunduh.');
+    if (filtered.length === 0 || busyToolbar || loading) return;
+    setBusyToolbar(true);
+    try {
+      const snapshotDrafts = { ...drafts };
+      await flushAllDrafts();
+      const headers = [
+        'NIM',
+        'Nama',
+        'Status Berkas',
+        'Wawancara',
+        'Latihan',
+        'Tugas Besar',
+        'Nilai Akhir',
+        'Kelulusan',
+      ];
+      const readScore = (a, field) => {
+        const key = `${a.id}:${field}`;
+        if (key in snapshotDrafts) {
+          const parsed = parseScore(snapshotDrafts[key]);
+          return parsed === null ? '' : parsed;
+        }
+        return a[field] ?? '';
+      };
+      const lines = [
+        headers.map(escapeCsvCell).join(','),
+        ...filtered.map((a) => {
+          const vw = readScore(a, 'nilaiWawancara');
+          const vl = readScore(a, 'nilaiLatihan');
+          const vtb = readScore(a, 'nilaiTB');
+          return [
+            a.nim,
+            a.nama,
+            a.statusBerkas,
+            vw,
+            vl,
+            vtb,
+            calcFinalScore(vw, vl, vtb) ?? '',
+            a.statusKelulusan || 'Belum ditetapkan',
+          ]
+            .map(escapeCsvCell)
+            .join(',');
+        }),
+      ];
+      const periodSlug = (selectedPeriod?.nama || 'rekrutaslab')
+        .replace(/[^\w-]/g, '_')
+        .slice(0, 48);
+      downloadCsvFile(`rekap-nilai-${periodSlug}.csv`, lines);
+      showToast('CSV rekap nilai diunduh.');
+    } finally {
+      setBusyToolbar(false);
+    }
   };
 
   const readyList = applicants.filter(
@@ -156,6 +249,10 @@ export default function InputNilaiPage() {
       a.statusBerkas === 'Terverifikasi' &&
       (a.statusKelulusan === 'Lulus' || a.statusKelulusan === 'Tidak Lulus')
   );
+  const pendingAnnounceList = readyList.filter(
+    (a) => !a.diumumkan || (a.lastAnnouncedStatus && a.lastAnnouncedStatus !== a.statusKelulusan)
+  );
+  const pendingAnnounceCount = pendingAnnounceList.length;
   const incompleteCount = readyList.filter(
     (a) => calcFinalScore(a.nilaiWawancara, a.nilaiLatihan, a.nilaiTB) === null
   ).length;
@@ -169,22 +266,42 @@ export default function InputNilaiPage() {
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge status={hasilDiumumkan ? 'Diumumkan' : 'Draf'} showDot />
           {filtered.length > 0 && (
-            <button type="button" onClick={handleExportCsv} className="btn-outline">
+            <button
+              type="button"
+              disabled={busyToolbar || loading}
+              onClick={handleExportCsv}
+              className="btn-outline"
+            >
               <Download className="h-4 w-4" />
               CSV
             </button>
           )}
           <button
             type="button"
-            disabled={readyList.length === 0 || isLocked}
+            disabled={pendingAnnounceCount === 0 || isLocked || loading || busyToolbar}
+            title={
+              readyList.length === 0
+                ? 'Tetapkan status Lulus/Tidak Lulus terlebih dahulu'
+                : pendingAnnounceCount === 0
+                ? 'Seluruh status peserta yang ditetapkan sudah diumumkan'
+                : `Umumkan ${pendingAnnounceCount} perubahan status baru`
+            }
             onClick={async () => {
-              await flushAllDrafts();
-              setConfirmAnnounce(true);
+              if (busyToolbar) return;
+              setBusyToolbar(true);
+              try {
+                await flushAllDrafts();
+                setConfirmAnnounce(true);
+              } finally {
+                setBusyToolbar(false);
+              }
             }}
             className="btn-primary"
           >
             <Save className="h-4 w-4" />
-            Umumkan Hasil
+            {pendingAnnounceCount > 0 && hasilDiumumkan
+              ? `Umumkan (${pendingAnnounceCount})`
+              : 'Umumkan Hasil'}
           </button>
         </div>
       }
@@ -308,7 +425,11 @@ export default function InputNilaiPage() {
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') e.currentTarget.blur();
                               }}
-                              className="input-field tabular mx-auto min-h-[36px] w-16 rounded-lg px-2 py-1 text-center text-xs font-semibold"
+                              className={`input-field tabular mx-auto min-h-[36px] w-16 rounded-lg px-2 py-1 text-center text-xs font-semibold ${
+                                val !== '' && Number(val) > 100
+                                  ? 'border-[var(--status-warn-border)] bg-[var(--status-warn-bg)]'
+                                  : ''
+                              }`}
                             />
                           </td>
                         ))}
@@ -319,12 +440,10 @@ export default function InputNilaiPage() {
                         </td>
                         <td className="px-6 py-3.5 text-right">
                           <select
-                            disabled={disabled}
+                            disabled={disabled || loading || busyToolbar}
                             aria-label={`Kelulusan ${a.nama}`}
-                            value={a.statusKelulusan}
-                            onChange={(e) =>
-                              updateApplicantGrade(a.id, 'statusKelulusan', e.target.value)
-                            }
+                            value={a.statusKelulusan ?? ''}
+                            onChange={(e) => handleStatusChange(a, e.target.value)}
                             className={`focus-ring min-h-[36px] w-32 rounded-lg border px-2.5 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
                               a.statusKelulusan === 'Lulus'
                                 ? 'border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-fg)]'
@@ -397,24 +516,36 @@ export default function InputNilaiPage() {
                             inputMode="numeric"
                             maxLength={3}
                             disabled={disabled}
+                            aria-label={`${f.label} ${a.nama}`}
                             value={f.val}
                             placeholder="—"
                             onChange={(e) => handleDraftChange(a.id, f.key, e.target.value)}
                             onBlur={() => commitDraft(a, f.key)}
-                            className="input-field tabular min-h-[38px] rounded-lg px-2 py-1 text-center text-xs font-semibold"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') e.currentTarget.blur();
+                            }}
+                            className={`input-field tabular min-h-[38px] rounded-lg px-2 py-1 text-center text-xs font-semibold ${
+                              f.val !== '' && Number(f.val) > 100
+                                ? 'border-[var(--status-warn-border)] bg-[var(--status-warn-bg)]'
+                                : ''
+                            }`}
                           />
                         </div>
                       ))}
                     </div>
 
                     <select
-                      disabled={disabled}
+                      disabled={disabled || loading || busyToolbar}
                       aria-label={`Kelulusan ${a.nama}`}
-                      value={a.statusKelulusan}
-                      onChange={(e) =>
-                        updateApplicantGrade(a.id, 'statusKelulusan', e.target.value)
-                      }
-                      className="input-field min-h-[38px] text-xs font-semibold"
+                      value={a.statusKelulusan ?? ''}
+                      onChange={(e) => handleStatusChange(a, e.target.value)}
+                      className={`focus-ring min-h-[38px] w-full rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+                        a.statusKelulusan === 'Lulus'
+                          ? 'border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-fg)]'
+                          : a.statusKelulusan === 'Tidak Lulus'
+                          ? 'border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]'
+                          : 'border-[var(--border-default)] bg-white text-[var(--ink-secondary)]'
+                      }`}
                     >
                       <option value="">Pilih status kelulusan</option>
                       <option value="Lulus">Lulus</option>
@@ -438,11 +569,28 @@ export default function InputNilaiPage() {
         title="Umumkan Hasil Seleksi"
         message={
           incompleteCount > 0
-            ? `Publikasikan hasil untuk ${readyList.length} peserta? (${incompleteCount} peserta belum memiliki 3 komponen nilai lengkap.)`
-            : `Publikasikan hasil seleksi untuk ${readyList.length} peserta yang sudah ditetapkan statusnya?`
+            ? `Publikasikan hasil untuk ${pendingAnnounceCount} peserta baru/diperbarui (total ${readyList.length} siap)? (${incompleteCount} peserta belum memiliki 3 komponen nilai lengkap.)`
+            : `Publikasikan hasil seleksi untuk ${pendingAnnounceCount} peserta baru/diperbarui (total ${readyList.length} siap)?`
         }
         confirmLabel="Umumkan"
         tone="primary"
+      />
+
+      <ConfirmModal
+        open={Boolean(demoteTarget)}
+        onClose={() => setDemoteTarget(null)}
+        onConfirm={async () => {
+          const target = demoteTarget;
+          if (target) {
+            await trackInFlight(
+              updateApplicantGrade(target.app.id, 'statusKelulusan', target.nextStatus)
+            );
+          }
+          setDemoteTarget(null);
+        }}
+        title="Ubah Status Peserta Lulus"
+        message={`"${demoteTarget?.app?.nama || ''}" sudah diumumkan Lulus. Mengubah status ke "${demoteTarget?.nextStatus || 'Belum ditetapkan'}" akan mereset status pengumuman peserta ini dan menghapus seluruh jadwal mengajar yang telah dipilihnya pada periode ini.`}
+        confirmLabel="Ya, Ubah Status"
       />
     </DashboardLayout>
   );

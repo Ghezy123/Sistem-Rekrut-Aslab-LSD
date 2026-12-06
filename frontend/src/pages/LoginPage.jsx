@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertCircle } from 'lucide-react';
 import { PublicLayout, ROLE_META, BrandMark } from '../components/Layout';
@@ -12,24 +12,43 @@ export default function LoginPage() {
   const [showPass, setShowPass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submittingRef.current || submitting) return;
     if (!identifier.trim() || !password) {
       setError('NIM/Email dan kata sandi wajib diisi.');
       return;
     }
+    submittingRef.current = true;
     setSubmitting(true);
     setError('');
-    const res = await login({ identifier, password });
-    setSubmitting(false);
-    if (!res.ok) {
-      setError(res.error);
-      return;
+    try {
+      const res = await login({ identifier, password });
+      if (!mountedRef.current) return;
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      const role = res.user?.role;
+      const target =
+        typeof role === 'string' && Object.prototype.hasOwnProperty.call(ROLE_META, role)
+          ? ROLE_META[role].defaultRoute
+          : '/';
+      navigate(target, { replace: true });
+    } finally {
+      submittingRef.current = false;
+      if (mountedRef.current) setSubmitting(false);
     }
-    const target = ROLE_META[res.user?.role]?.defaultRoute || '/';
-    navigate(target, { replace: true });
   };
 
   return (
@@ -69,6 +88,7 @@ export default function LoginPage() {
                 type="text"
                 autoComplete="username"
                 maxLength={100}
+                disabled={submitting}
                 value={identifier}
                 onChange={(e) => {
                   setIdentifier(e.target.value);
@@ -93,6 +113,7 @@ export default function LoginPage() {
                   type={showPass ? 'text' : 'password'}
                   autoComplete="current-password"
                   maxLength={128}
+                  disabled={submitting}
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value);

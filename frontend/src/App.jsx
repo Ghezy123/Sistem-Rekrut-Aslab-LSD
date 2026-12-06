@@ -26,14 +26,18 @@ function SplashLoader() {
   );
 }
 
+function hasKnownRole(role) {
+  return typeof role === 'string' && Object.prototype.hasOwnProperty.call(ROLE_META, role);
+}
+
 function getSafeDefaultRoute(role) {
-  return ROLE_META[role]?.defaultRoute || '/login';
+  return hasKnownRole(role) ? ROLE_META[role].defaultRoute : '/login';
 }
 
 function RequireRole({ role, children }) {
   const { currentUser, initializing } = useApp();
   if (initializing) return <SplashLoader />;
-  if (!currentUser || !ROLE_META[currentUser.role]) return <Navigate to="/login" replace />;
+  if (!currentUser || !hasKnownRole(currentUser.role)) return <Navigate to="/login" replace />;
   if (currentUser.role !== role) {
     return <Navigate to={getSafeDefaultRoute(currentUser.role)} replace />;
   }
@@ -43,7 +47,7 @@ function RequireRole({ role, children }) {
 function GuestOnly({ children }) {
   const { currentUser, initializing } = useApp();
   if (initializing) return <SplashLoader />;
-  if (currentUser && ROLE_META[currentUser.role]) {
+  if (currentUser && hasKnownRole(currentUser.role)) {
     return <Navigate to={getSafeDefaultRoute(currentUser.role)} replace />;
   }
   return children;

@@ -67,11 +67,17 @@ const STATUS_STYLE = {
   Admin: { pill: 'bg-[var(--bg-subtle)] text-[var(--ink-primary)]', dot: 'bg-[#0F172A]' },
 };
 
+const modalStack = [];
+let savedBodyOverflow = '';
+
 export function StatusBadge({ status, showDot = false, className = '' }) {
-  const token = STATUS_STYLE[status] || {
-    pill: 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]',
-    dot: 'bg-[#475569]',
-  };
+  const hasOwn = typeof status === 'string' && Object.prototype.hasOwnProperty.call(STATUS_STYLE, status);
+  const token = hasOwn
+    ? STATUS_STYLE[status]
+    : {
+        pill: 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]',
+        dot: 'bg-[#475569]',
+      };
   return (
     <span
       className={`inline-flex min-h-[26px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold leading-none ${token.pill} ${className}`}
@@ -167,16 +173,27 @@ export function Modal({ open, onClose, title, size = 'md', children }) {
   useEffect(() => {
     if (!open) return undefined;
     prevFocusRef.current = document.activeElement;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const token = {};
+    if (modalStack.length === 0) {
+      savedBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
+    modalStack.push(token);
 
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') onCloseRef.current?.();
+      if (e.key === 'Escape' && modalStack[modalStack.length - 1] === token) {
+        e.stopPropagation();
+        onCloseRef.current?.();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = prevOverflow;
+      const idx = modalStack.lastIndexOf(token);
+      if (idx !== -1) modalStack.splice(idx, 1);
+      if (modalStack.length === 0) {
+        document.body.style.overflow = savedBodyOverflow;
+      }
       const prev = prevFocusRef.current;
       if (prev && prev.isConnected && typeof prev.focus === 'function') {
         prev.focus();
@@ -236,17 +253,23 @@ export function ConfirmModal({
   tone = 'danger',
 }) {
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
 
   useEffect(() => {
-    if (!open) setBusy(false);
+    if (!open) {
+      busyRef.current = false;
+      setBusy(false);
+    }
   }, [open]);
 
   const handleClick = async () => {
-    if (busy) return;
+    if (busyRef.current || busy) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       await onConfirm();
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -271,14 +294,15 @@ export function ConfirmModal({
   );
 }
 
-export function AuditLogModal({ open, onClose, logs }) {
+export function AuditLogModal({ open, onClose, logs = [] }) {
+  const safeLogs = Array.isArray(logs) ? logs : [];
   return (
     <Modal open={open} onClose={onClose} title="Audit Log">
       <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
-        {logs.length === 0 ? (
+        {safeLogs.length === 0 ? (
           <p className="py-8 text-center text-xs text-[var(--ink-secondary)]">Belum ada aktivitas.</p>
         ) : (
-          logs.map((item) => (
+          safeLogs.map((item) => (
             <div
               key={item.id}
               className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3 text-xs"
@@ -329,7 +353,7 @@ export function Toast({ toast }) {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-4 left-4 right-4 z-50 sm:left-auto sm:right-4 sm:w-full sm:max-w-sm"
+      className="fixed bottom-4 left-4 right-4 z-50 sm:left-auto sm:right-4 sm:w-full sm:max-w-sm print:hidden"
     >
       <div
         className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-[13px] font-semibold shadow-elevated ${styles}`}

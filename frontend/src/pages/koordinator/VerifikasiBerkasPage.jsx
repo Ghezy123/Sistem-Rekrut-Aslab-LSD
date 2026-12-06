@@ -1,5 +1,14 @@
-import React, { useState } from 'react';
-import { Search, Check, X as XIcon, Calendar, Eye, AlertCircle, Lock } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Search,
+  Check,
+  X as XIcon,
+  Calendar,
+  Eye,
+  AlertCircle,
+  AlertTriangle,
+  Lock,
+} from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import { StatusBadge, Modal, Avatar, EmptyState } from '../../components/UI';
 import PdfViewerModal from '../../components/PdfViewerModal';
@@ -9,6 +18,8 @@ export default function VerifikasiBerkasPage() {
   const {
     applicants,
     selectedPeriod,
+    selectedPeriodId,
+    loading,
     pengesahan,
     verifyBerkas,
     setInterviewSchedule,
@@ -18,22 +29,37 @@ export default function VerifikasiBerkasPage() {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('Semua');
   const [busyId, setBusyId] = useState('');
+  const busyRef = useRef(false);
 
   // Schedule modal: { type: 'interview'|'upgrading', app }
   const [schedModal, setSchedModal] = useState(null);
   const [schedErr, setSchedErr] = useState('');
   const [savingSched, setSavingSched] = useState(false);
+  const savingSchedRef = useRef(false);
   const [schedForm, setSchedForm] = useState({
     tanggal: '',
     jam: '',
     ruang: 'Lab System Development',
     pewawancara: 'Tim Seleksi Lab',
+    status: 'Dijadwalkan',
   });
 
   // Reject note modal
   const [rejectModal, setRejectModal] = useState(null);
   const [rejectNote, setRejectNote] = useState('');
+  const [rejectErr, setRejectErr] = useState('');
   const [savingReject, setSavingReject] = useState(false);
+  const savingRejectRef = useRef(false);
+
+  useEffect(() => {
+    setQuery('');
+    setFilter('Semua');
+    setSchedModal(null);
+    setSchedErr('');
+    setRejectModal(null);
+    setRejectNote('');
+    setRejectErr('');
+  }, [selectedPeriodId]);
 
   const isPeriodLocked = pengesahan.status === 'Disahkan';
   const verifiedCount = applicants.filter((a) => a.statusBerkas === 'Terverifikasi').length;
@@ -49,6 +75,7 @@ export default function VerifikasiBerkasPage() {
   });
 
   const openScheduleModal = (type, app) => {
+    if (isPeriodLocked || loading || app.diumumkan) return;
     const existing = type === 'interview' ? app.wawancara : app.upgrading;
     setSchedErr('');
     setSchedForm({
@@ -56,43 +83,63 @@ export default function VerifikasiBerkasPage() {
       jam: existing?.jam || '09.00–10.00 WIB',
       ruang: existing?.ruang || 'Lab System Development',
       pewawancara: existing?.pewawancara || 'Tim Seleksi Lab',
+      status: existing?.status === 'Lolos' ? 'Lolos' : 'Dijadwalkan',
     });
     setSchedModal({ type, app });
   };
 
   const handleSaveSchedule = async (e) => {
     e.preventDefault();
-    if (!schedModal || savingSched) return;
+    if (!schedModal || savingSchedRef.current || savingSched) return;
     if (!schedForm.tanggal.trim() || !schedForm.jam.trim() || !schedForm.ruang.trim()) {
       return setSchedErr('Tanggal, waktu, dan ruangan wajib diisi.');
     }
+    savingSchedRef.current = true;
     setSavingSched(true);
     setSchedErr('');
-    const res =
-      schedModal.type === 'interview'
-        ? await setInterviewSchedule(schedModal.app.id, schedForm)
-        : await setUpgradingSchedule(schedModal.app.id, schedForm);
-    setSavingSched(false);
-    if (!res.ok) return setSchedErr(res.error);
-    setSchedModal(null);
+    try {
+      const res =
+        schedModal.type === 'interview'
+          ? await setInterviewSchedule(schedModal.app.id, schedForm)
+          : await setUpgradingSchedule(schedModal.app.id, schedForm);
+      if (!res.ok) return setSchedErr(res.error);
+      setSchedModal(null);
+    } finally {
+      savingSchedRef.current = false;
+      setSavingSched(false);
+    }
   };
 
   const handleApproveBerkas = async (item) => {
-    if (busyId) return;
+    if (busyRef.current || busyId || loading || item.statusBerkas === 'Terverifikasi') return;
+    busyRef.current = true;
     setBusyId(item.id);
-    await verifyBerkas(item.id, 'Terverifikasi');
-    setBusyId('');
+    try {
+      await verifyBerkas(item.id, 'Terverifikasi');
+    } finally {
+      busyRef.current = false;
+      setBusyId('');
+    }
   };
 
   const handleConfirmReject = async (e) => {
     e.preventDefault();
-    if (!rejectModal || savingReject) return;
+    if (!rejectModal || savingRejectRef.current || savingReject) return;
+    savingRejectRef.current = true;
     setSavingReject(true);
-    const res = await verifyBerkas(rejectModal.id, 'Tidak Lolos', rejectNote);
-    setSavingReject(false);
-    if (res.ok) {
-      setRejectModal(null);
-      setRejectNote('');
+    setRejectErr('');
+    try {
+      const res = await verifyBerkas(rejectModal.id, 'Tidak Lolos', rejectNote);
+      if (res.ok) {
+        setRejectModal(null);
+        setRejectNote('');
+        setRejectErr('');
+      } else {
+        setRejectErr(res.error || 'Gagal menolak berkas.');
+      }
+    } finally {
+      savingRejectRef.current = false;
+      setSavingReject(false);
     }
   };
 
@@ -156,8 +203,8 @@ export default function VerifikasiBerkasPage() {
           <>
             {/* Desktop Table */}
             <section className="card hidden overflow-x-auto lg:block">
-              <div className="min-w-[860px]">
-                <div className="table-head grid grid-cols-[1.4fr_126px_166px_190px_148px] items-center gap-3 px-6 py-3">
+              <div className="min-w-[890px]">
+                <div className="table-head grid grid-cols-[1.35fr_126px_162px_208px_148px] items-center gap-3 px-6 py-3">
                   <span>Pendaftar</span>
                   <span>Status</span>
                   <span>Berkas PDF</span>
@@ -168,10 +215,12 @@ export default function VerifikasiBerkasPage() {
                 <div className="divide-y divide-[var(--border-default)]">
                   {filtered.map((item) => {
                     const locked = isLockedAssistant(item.userId);
+                    const isVerified = item.statusBerkas === 'Terverifikasi';
+                    const schedDisabled = isPeriodLocked || loading || Boolean(item.diumumkan);
                     return (
                       <div
                         key={item.id}
-                        className="grid grid-cols-[1.4fr_126px_166px_190px_148px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                        className="grid grid-cols-[1.35fr_126px_162px_208px_148px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                       >
                         <div className="flex min-w-0 items-center gap-3">
                           <Avatar name={item.nama} tone="blue" />
@@ -198,8 +247,11 @@ export default function VerifikasiBerkasPage() {
                                 : item.statusBerkas
                             }
                           />
-                          {item.wawancara?.konfirmasi === 'Reschedule' && (
+                          {isVerified && item.wawancara?.konfirmasi === 'Reschedule' && (
                             <StatusBadge status="Reschedule" />
+                          )}
+                          {isVerified && item.wawancara?.konfirmasi === 'Hadir' && (
+                            <StatusBadge status="Hadir" />
                           )}
                         </div>
 
@@ -238,28 +290,45 @@ export default function VerifikasiBerkasPage() {
                           </button>
                         </div>
 
-                        <div className="flex items-center gap-1.5">
-                          {item.statusBerkas === 'Terverifikasi' ? (
+                        <div className="min-w-0 space-y-1">
+                          {isVerified ? (
                             <>
-                              <button
-                                type="button"
-                                disabled={isPeriodLocked}
-                                onClick={() => openScheduleModal('interview', item)}
-                                className="btn-action"
-                                title="Atur / reschedule wawancara"
-                              >
-                                <Calendar className="h-3.5 w-3.5" />
-                                Wawancara
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isPeriodLocked}
-                                onClick={() => openScheduleModal('upgrading', item)}
-                                className="btn-action"
-                                title="Atur jadwal upgrading"
-                              >
-                                Upgrading
-                              </button>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={schedDisabled}
+                                  onClick={() => openScheduleModal('interview', item)}
+                                  className="btn-action"
+                                  title={
+                                    item.diumumkan
+                                      ? 'Terkunci karena hasil sudah diumumkan'
+                                      : 'Atur / reschedule wawancara'
+                                  }
+                                >
+                                  <Calendar className="h-3.5 w-3.5" />
+                                  Wawancara
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={schedDisabled}
+                                  onClick={() => openScheduleModal('upgrading', item)}
+                                  className="btn-action"
+                                  title={
+                                    item.diumumkan
+                                      ? 'Terkunci karena hasil sudah diumumkan'
+                                      : 'Atur jadwal upgrading'
+                                  }
+                                >
+                                  Upgrading
+                                </button>
+                              </div>
+                              {(item.wawancara || item.upgrading) && (
+                                <p className="tabular truncate text-[10px] text-[var(--ink-muted)]">
+                                  {item.wawancara ? `W: ${item.wawancara.tanggal}` : ''}
+                                  {item.wawancara && item.upgrading ? ' · ' : ''}
+                                  {item.upgrading ? `U: ${item.upgrading.tanggal}` : ''}
+                                </p>
+                              )}
                             </>
                           ) : (
                             <span className="text-xs text-[var(--ink-muted)]">—</span>
@@ -269,17 +338,19 @@ export default function VerifikasiBerkasPage() {
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            disabled={isPeriodLocked || busyId === item.id}
+                            disabled={isPeriodLocked || loading || Boolean(busyId) || isVerified}
                             onClick={() => handleApproveBerkas(item)}
+                            title={isVerified ? 'Berkas sudah terverifikasi' : 'Loloskan berkas'}
                             className="btn-ghost-blue"
                           >
                             <Check className="h-3.5 w-3.5" />
-                            Lolos
+                            {busyId === item.id ? '…' : 'Lolos'}
                           </button>
                           <button
                             type="button"
-                            disabled={locked || busyId === item.id}
+                            disabled={locked || loading || Boolean(busyId)}
                             onClick={() => {
+                              setRejectErr('');
                               setRejectNote(item.catatanBerkas || '');
                               setRejectModal(item);
                             }}
@@ -323,9 +394,14 @@ export default function VerifikasiBerkasPage() {
                             : item.statusBerkas
                         }
                       />
-                      {item.wawancara?.konfirmasi === 'Reschedule' && (
-                        <StatusBadge status="Reschedule" />
-                      )}
+                      {item.statusBerkas === 'Terverifikasi' &&
+                        item.wawancara?.konfirmasi === 'Reschedule' && (
+                          <StatusBadge status="Reschedule" />
+                        )}
+                      {item.statusBerkas === 'Terverifikasi' &&
+                        item.wawancara?.konfirmasi === 'Hadir' && (
+                          <StatusBadge status="Hadir" />
+                        )}
                     </div>
 
                     {item.statusBerkas === 'Tidak Lolos' && item.catatanBerkas && (
@@ -390,7 +466,7 @@ export default function VerifikasiBerkasPage() {
                       <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
-                          disabled={isPeriodLocked}
+                          disabled={isPeriodLocked || loading || Boolean(item.diumumkan)}
                           onClick={() => openScheduleModal('interview', item)}
                           className="btn-action w-full"
                         >
@@ -398,7 +474,7 @@ export default function VerifikasiBerkasPage() {
                         </button>
                         <button
                           type="button"
-                          disabled={isPeriodLocked}
+                          disabled={isPeriodLocked || loading || Boolean(item.diumumkan)}
                           onClick={() => openScheduleModal('upgrading', item)}
                           className="btn-action w-full"
                         >
@@ -410,17 +486,23 @@ export default function VerifikasiBerkasPage() {
                     <div className="grid grid-cols-2 gap-2 border-t border-[var(--border-default)] pt-3">
                       <button
                         type="button"
-                        disabled={isPeriodLocked || busyId === item.id}
+                        disabled={
+                          isPeriodLocked ||
+                          loading ||
+                          Boolean(busyId) ||
+                          item.statusBerkas === 'Terverifikasi'
+                        }
                         onClick={() => handleApproveBerkas(item)}
                         className="btn-primary min-h-[36px] rounded-lg px-3 py-1.5 text-xs"
                       >
                         <Check className="h-3.5 w-3.5" />
-                        Lolos
+                        {busyId === item.id ? '…' : 'Lolos'}
                       </button>
                       <button
                         type="button"
-                        disabled={locked || busyId === item.id}
+                        disabled={locked || loading || Boolean(busyId)}
                         onClick={() => {
+                          setRejectErr('');
                           setRejectNote(item.catatanBerkas || '');
                           setRejectModal(item);
                         }}
@@ -448,7 +530,7 @@ export default function VerifikasiBerkasPage() {
       {/* Modal Jadwal Wawancara / Upgrading */}
       <Modal
         open={Boolean(schedModal)}
-        onClose={() => setSchedModal(null)}
+        onClose={savingSched ? () => {} : () => setSchedModal(null)}
         title={
           schedModal?.type === 'interview'
             ? `Jadwal Wawancara · ${schedModal?.app?.nama || ''}`
@@ -527,6 +609,7 @@ export default function VerifikasiBerkasPage() {
           <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
             <button
               type="button"
+              disabled={savingSched}
               onClick={() => setSchedModal(null)}
               className="btn-outline w-full sm:w-auto"
             >
@@ -542,10 +625,38 @@ export default function VerifikasiBerkasPage() {
       {/* Modal Tolak Berkas */}
       <Modal
         open={Boolean(rejectModal)}
-        onClose={() => setRejectModal(null)}
+        onClose={
+          savingReject
+            ? () => {}
+            : () => {
+                setRejectModal(null);
+                setRejectErr('');
+              }
+        }
         title={`Tolak Berkas · ${rejectModal?.nama || ''}`}
       >
         <form onSubmit={handleConfirmReject} className="space-y-4">
+          {rejectModal?.statusKelulusan === 'Lulus' && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-warn-fg)]"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                Peserta berstatus Lulus. Menolak berkas akan membatalkan kelulusan dan menghapus
+                seluruh pilihan jadwal mengajarnya di periode ini.
+              </span>
+            </div>
+          )}
+          {rejectErr && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{rejectErr}</span>
+            </div>
+          )}
           <div>
             <label htmlFor="rej-note" className="mb-1.5 block text-xs font-semibold">
               Alasan Penolakan (Opsional)
@@ -554,6 +665,7 @@ export default function VerifikasiBerkasPage() {
               id="rej-note"
               rows={3}
               maxLength={200}
+              disabled={savingReject}
               value={rejectNote}
               onChange={(e) => setRejectNote(e.target.value)}
               placeholder="Contoh: Transkrip belum terbaru."
@@ -563,7 +675,11 @@ export default function VerifikasiBerkasPage() {
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <button
               type="button"
-              onClick={() => setRejectModal(null)}
+              disabled={savingReject}
+              onClick={() => {
+                setRejectModal(null);
+                setRejectErr('');
+              }}
               className="btn-outline w-full sm:w-auto"
             >
               Batal

@@ -2,7 +2,8 @@
  * RekrutAslab Supabase Admin Client, Error Mapper, & DTO Serializers
  * - Reads SUPABASE_SECRET_KEYS['default'] (2026 key model) with fallback to legacy SUPABASE_SERVICE_ROLE_KEY
  * - Maps snake_case 3NF PostgreSQL rows to exact camelCase JSON objects expected by React frontend
- * - Never exposes password_hash, password_salt, raw storage paths, or internal SQL errors
+ * - Masks unannounced draft grades & statusKelulusan on student-facing responses (OWASP API3)
+ * - Fail-closed error handling on approval checks & explicit periodeId lookups
  */
 
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.95.0';
@@ -71,10 +72,14 @@ export function throwPgError(err: { code?: string; message?: string } | null): n
   const code = err.code || '';
   const msg = err.message || '';
 
-  // Custom business rule errors raised explicitly by our PL/pgSQL RPCs / triggers
   if (code === 'P0001') throw new HttpError(msg, 422);
-  if (code === 'P0002') throw new HttpError(msg, 404);
+  if (code === 'P0002' || code === 'PGRST116') {
+    throw new HttpError(code === 'P0002' ? msg : 'Data tidak ditemukan.', 404);
+  }
   if (code === '42501') throw new HttpError(msg || 'Akses ditolak untuk peran Anda.', 403);
+  if (code === '40P01' || code === '40001' || code === '55P03') {
+    throw new HttpError('Konflik transaksi bersamaan. Silakan ulangi.', 409);
+  }
   if (code === '23505') {
     if (msg.includes('sudah')) throw new HttpError(msg, 409);
     if (msg.includes('users_nim_nip') || msg.includes('users_email')) {
@@ -97,8 +102,8 @@ export function throwPgError(err: { code?: string; message?: string } | null): n
   if (code === '23503') {
     throw new HttpError('Data masih terhubung dengan entitas lain dan tidak dapat dihapus.', 409);
   }
-  if (code === '22P02') {
-    throw new HttpError('Format parameter atau ID tidak valid.', 400);
+  if (code === '22P02' || code === '22P05') {
+    throw new HttpError('Format karakter, parameter, atau ID tidak valid.', 400);
   }
   if (code === '23514') {
     throw new HttpError('Data melanggar batas validasi yang diizinkan.', 400);
@@ -108,7 +113,6 @@ export function throwPgError(err: { code?: string; message?: string } | null): n
   throw new HttpError('Terjadi kesalahan saat memproses data.', 500);
 }
 
-/* ---------------- RATE LIMITING ---------------- */
 export async function enforceRateLimit(
   db: SupabaseClient,
   key: string,
@@ -123,16 +127,15 @@ export async function enforceRateLimit(
   });
   if (error) {
     console.error('[RATE_LIMIT_ERR]', error.message);
-    return; // Fail-open only on transient DB hiccup
+    return;
   }
   const row = Array.isArray(data) ? data[0] : data;
   if (row && row.allowed === false) {
-    const wait = Number(row.retry_after_seconds) || windowSeconds;
-    throw new HttpError(`${errorPrefix} Coba ${wait} detik lagi.`, 429);
+    const wait = Math.max(1, Number(row.retry_after_seconds) || windowSeconds);
+    throw new HttpError(`${errorPrefix} Coba ${wait} detik lagi.`, 429, null, wait);
   }
 }
 
-/* ---------------- DTO MAPPERS ---------------- */
 // deno-lint-ignore no-explicit-any
 export function mapUser(row: any): Record<string, unknown> {
   const out: Record<string, unknown> = {
@@ -209,11 +212,26 @@ export function mapClass(row: any): Record<string, unknown> {
   };
 }
 
+export interface MapApplicationOptions {
+  maskUnannounced?: boolean;
+}
+
 // deno-lint-ignore no-explicit-any
-export function mapApplication(row: any): Record<string, unknown> {
+export function mapApplication(row: any, opts: MapApplicationOptions = {}): Record<string, unknown> {
   const u = Array.isArray(row.users) ? row.users[0] : row.users;
   const p = Array.isArray(row.periods) ? row.periods[0] : row.periods;
   const rawSchedules = Array.isArray(row.student_schedules) ? row.student_schedules : [];
+  const announced = Boolean(row.diumumkan);
+  const hideDraft = Boolean(opts.maskUnannounced) && !announced;
+
+  const nilaiOrEmpty = (v: unknown) =>
+    hideDraft || v === null || v === undefined ? '' : Number(v);
+
+  const visibleStatusKelulusan = hideDraft
+    ? row.status_berkas === 'Tidak Lolos'
+      ? 'Tidak Lulus'
+      : ''
+    : row.status_kelulusan || '';
 
   return {
     id: row.id,
@@ -249,12 +267,12 @@ export function mapApplication(row: any): Record<string, unknown> {
     })),
     wawancara: row.wawancara ?? null,
     upgrading: row.upgrading ?? null,
-    nilaiWawancara: row.nilai_wawancara === null || row.nilai_wawancara === undefined ? '' : Number(row.nilai_wawancara),
-    nilaiLatihan: row.nilai_latihan === null || row.nilai_latihan === undefined ? '' : Number(row.nilai_latihan),
-    nilaiTB: row.nilai_tb === null || row.nilai_tb === undefined ? '' : Number(row.nilai_tb),
-    statusKelulusan: row.status_kelulusan || '',
-    lastAnnouncedStatus: row.last_announced_status || '',
-    diumumkan: Boolean(row.diumumkan),
+    nilaiWawancara: nilaiOrEmpty(row.nilai_wawancara),
+    nilaiLatihan: nilaiOrEmpty(row.nilai_latihan),
+    nilaiTB: nilaiOrEmpty(row.nilai_tb),
+    statusKelulusan: visibleStatusKelulusan,
+    ...(opts.maskUnannounced ? {} : { lastAnnouncedStatus: row.last_announced_status || '' }),
+    diumumkan: announced,
     tanggalDaftar: row.tanggal_daftar,
   };
 }
@@ -293,7 +311,6 @@ export function mapAuditLog(row: any): Record<string, unknown> {
   };
 }
 
-/* ---------------- SHARED QUERIES ---------------- */
 export const CLASS_SELECT = `
   id, periode_id, kode_mk, mata_kuliah, kelas, hari, jam_mulai, jam_selesai, lokasi, min_asisten, created_at,
   class_assistants (
@@ -308,47 +325,61 @@ export const APPLICATION_SELECT = `
   transkrip_file_name, transkrip_size_label, transkrip_uploaded_at,
   wawancara, upgrading, nilai_wawancara, nilai_latihan, nilai_tb,
   status_kelulusan, last_announced_status, diumumkan, tanggal_daftar, created_at,
-  users!inner ( id, nim_nip, nama, email, status ),
+  users!inner ( id, nim_nip, nama, email, role, status ),
   periods ( id, nama ),
   student_schedules ( id, mata_kuliah, hari, jam_mulai, jam_selesai )
 `;
 
+/**
+ * Strict period resolution:
+ * - When an explicit `requestedId` is supplied (and `!forceActiveOnly`), never silently fall back
+ *   to another period if invalid or deleted (prevents mutating/exporting the wrong period).
+ */
 export async function resolvePeriodId(
   db: SupabaseClient,
   requestedId: string | null | undefined,
   forceActiveOnly = false
 ): Promise<string | null> {
-  if (!forceActiveOnly && requestedId && isValidUuid(requestedId)) {
-    const { data } = await db
+  const trimmed = typeof requestedId === 'string' ? requestedId.trim() : '';
+  if (!forceActiveOnly && trimmed) {
+    if (!isValidUuid(trimmed)) {
+      throw new HttpError('ID periode tidak valid.', 400);
+    }
+    const { data, error } = await db
       .from('periods')
       .select('id')
-      .eq('id', requestedId.trim())
+      .eq('id', trimmed)
       .maybeSingle();
-    if (data?.id) return data.id;
+    if (error) throwPgError(error);
+    if (!data?.id) throw new HttpError('Periode tidak ditemukan.', 404);
+    return data.id;
   }
 
-  const { data: openPeriod } = await db
+  const { data: openPeriod, error: openErr } = await db
     .from('periods')
     .select('id')
     .eq('status', 'Dibuka')
     .maybeSingle();
+  if (openErr) throwPgError(openErr);
   if (openPeriod?.id) return openPeriod.id;
 
-  const { data: latest } = await db
+  const { data: latest, error: latestErr } = await db
     .from('periods')
     .select('id')
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
+  if (latestErr) throwPgError(latestErr);
   return latest?.id ?? null;
 }
 
 export async function isPeriodApproved(db: SupabaseClient, periodeId: string): Promise<boolean> {
-  const { data } = await db
+  const { data, error } = await db
     .from('period_approvals')
     .select('status')
     .eq('periode_id', periodeId)
     .maybeSingle();
+  if (error) throwPgError(error);
   return data?.status === 'Disahkan';
 }
 
@@ -357,8 +388,9 @@ export async function fetchPeriodById(db: SupabaseClient, id: string): Promise<R
     .from('periods')
     .select('*, period_approvals ( status )')
     .eq('id', id)
-    .single();
-  if (error || !data) throwPgError(error);
+    .maybeSingle();
+  if (error) throwPgError(error);
+  if (!data) throw new HttpError('Periode tidak ditemukan.', 404);
   return mapPeriod(data);
 }
 
@@ -367,22 +399,25 @@ export async function fetchClassById(db: SupabaseClient, id: string): Promise<Re
     .from('classes')
     .select(CLASS_SELECT)
     .eq('id', id)
-    .single();
-  if (error || !data) throwPgError(error);
+    .maybeSingle();
+  if (error) throwPgError(error);
+  if (!data) throw new HttpError('Kelas tidak ditemukan.', 404);
   return mapClass(data);
 }
 
 export async function fetchApplicationById(
   db: SupabaseClient,
-  id: string
+  id: string,
+  opts: MapApplicationOptions = {}
 ): Promise<Record<string, unknown>> {
   const { data, error } = await db
     .from('applications')
     .select(APPLICATION_SELECT)
     .eq('id', id)
-    .single();
-  if (error || !data) throwPgError(error);
-  return mapApplication(data);
+    .maybeSingle();
+  if (error) throwPgError(error);
+  if (!data) throw new HttpError('Data pendaftaran tidak ditemukan.', 404);
+  return mapApplication(data, opts);
 }
 
 export async function pushAudit(

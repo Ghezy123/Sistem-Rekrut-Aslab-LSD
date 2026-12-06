@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ShieldCheck,
   Calendar,
@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   AlertCircle,
+  Lock,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import { StatusBadge, Modal, ConfirmModal, EmptyState } from '../../components/UI';
@@ -16,6 +17,8 @@ export default function PengesahanJadwalPage() {
   const {
     classes,
     selectedPeriod,
+    selectedPeriodId,
+    loading,
     pengesahan,
     approveAllSchedules,
     requestScheduleRevision,
@@ -27,10 +30,18 @@ export default function PengesahanJadwalPage() {
   const [revNote, setRevNote] = useState('');
   const [revErr, setRevErr] = useState('');
   const [savingRev, setSavingRev] = useState(false);
+  const savingRevRef = useRef(false);
+
+  useEffect(() => {
+    setRevModalOpen(false);
+    setConfirmApproveOpen(false);
+    setRevNote('');
+    setRevErr('');
+  }, [selectedPeriodId]);
 
   const isApproved = pengesahan.status === 'Disahkan';
-  const readyClasses = classes.filter((c) => c.asisten.length >= c.minAsisten);
-  const pendingClasses = classes.filter((c) => c.asisten.length < c.minAsisten);
+  const readyClasses = classes.filter((c) => (c.asisten || []).length >= c.minAsisten);
+  const pendingClasses = classes.filter((c) => (c.asisten || []).length < c.minAsisten);
   const allReady = classes.length > 0 && pendingClasses.length === 0;
 
   const getRowStatus = (ok) => {
@@ -44,19 +55,29 @@ export default function PengesahanJadwalPage() {
     if (!res.ok) showToast(res.error, 'error');
   };
 
+  const closeRevModal = () => {
+    setRevModalOpen(false);
+    setRevNote('');
+    setRevErr('');
+  };
+
   const handleSubmitRevision = async (e) => {
     e.preventDefault();
-    if (savingRev) return;
+    if (savingRevRef.current || savingRev) return;
     if (!revNote.trim()) return setRevErr('Catatan revisi wajib diisi.');
+    savingRevRef.current = true;
     setSavingRev(true);
     setRevErr('');
-    const res = await requestScheduleRevision(revNote);
-    setSavingRev(false);
-    if (res.ok) {
-      setRevModalOpen(false);
-      setRevNote('');
-    } else {
-      setRevErr(res.error);
+    try {
+      const res = await requestScheduleRevision(revNote);
+      if (res.ok) {
+        closeRevModal();
+      } else {
+        setRevErr(res.error);
+      }
+    } finally {
+      savingRevRef.current = false;
+      setSavingRev(false);
     }
   };
 
@@ -64,12 +85,12 @@ export default function PengesahanJadwalPage() {
     <DashboardLayout
       role="kepala"
       title="Pengesahan Jadwal"
-      subtitle={`${selectedPeriod?.nama ? `${selectedPeriod.nama} · ` : ''}Syarat sah: minimal 6 asisten di setiap kelas.`}
+      subtitle={`${selectedPeriod?.nama ? `${selectedPeriod.nama} · ` : ''}Syarat sah: setiap kelas memenuhi kuota minimal asisten (≥ 6 orang).`}
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={classes.length === 0 || isApproved}
+            disabled={classes.length === 0 || isApproved || loading}
             onClick={() => {
               setRevErr('');
               setRevModalOpen(true);
@@ -82,7 +103,7 @@ export default function PengesahanJadwalPage() {
           <button
             type="button"
             onClick={() => setConfirmApproveOpen(true)}
-            disabled={!allReady || isApproved}
+            disabled={!allReady || isApproved || loading}
             className="btn-primary"
           >
             <ShieldCheck className="h-4 w-4" />
@@ -125,8 +146,23 @@ export default function PengesahanJadwalPage() {
           </div>
         </section>
 
+        {isApproved && (
+          <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-success-fg)]">
+            <Lock className="h-4 w-4 shrink-0" />
+            <span className="min-w-0 break-words">
+              Daftar asisten resmi disahkan
+              {pengesahan.disahkanOleh ? ` oleh ${pengesahan.disahkanOleh}` : ''}
+              {pengesahan.tanggal ? ` pada ${pengesahan.tanggal}` : ''}. Jadwal &amp; nilai periode
+              ini terkunci.
+            </span>
+          </div>
+        )}
+
         {pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi && (
-          <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-warn-fg)]">
+          <div
+            role="alert"
+            className="flex items-center gap-2.5 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-warn-fg)]"
+          >
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span className="min-w-0 break-words">Catatan revisi: {pengesahan.catatanRevisi}</span>
           </div>
@@ -152,8 +188,9 @@ export default function PengesahanJadwalPage() {
 
                 <div className="divide-y divide-[var(--border-default)]">
                   {classes.map((cls) => {
-                    const ok = cls.asisten.length >= cls.minAsisten;
-                    const lack = cls.minAsisten - cls.asisten.length;
+                    const asisten = cls.asisten || [];
+                    const ok = asisten.length >= cls.minAsisten;
+                    const lack = cls.minAsisten - asisten.length;
                     return (
                       <div
                         key={cls.id}
@@ -181,8 +218,8 @@ export default function PengesahanJadwalPage() {
                           </p>
                         </div>
                         <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-[var(--ink-primary)]">
-                          {cls.asisten.length > 0 ? (
-                            cls.asisten.map((a) => (
+                          {asisten.length > 0 ? (
+                            asisten.map((a) => (
                               <span key={a.id} className="truncate">
                                 {a.nama}
                               </span>
@@ -193,7 +230,7 @@ export default function PengesahanJadwalPage() {
                         </div>
                         <div className="flex flex-col items-end gap-1">
                           <span className="tabular text-xs font-bold text-[var(--ink-primary)]">
-                            {cls.asisten.length} / {cls.minAsisten}
+                            {asisten.length} / {cls.minAsisten}
                           </span>
                           <StatusBadge status={getRowStatus(ok)} />
                           {!ok && (
@@ -212,8 +249,9 @@ export default function PengesahanJadwalPage() {
             {/* Mobile & Tablet Cards */}
             <section className="space-y-3 lg:hidden">
               {classes.map((cls) => {
-                const ok = cls.asisten.length >= cls.minAsisten;
-                const lack = cls.minAsisten - cls.asisten.length;
+                const asisten = cls.asisten || [];
+                const ok = asisten.length >= cls.minAsisten;
+                const lack = cls.minAsisten - asisten.length;
                 return (
                   <div key={cls.id} className="card space-y-3 p-4">
                     <div className="flex items-start justify-between gap-2">
@@ -226,7 +264,7 @@ export default function PengesahanJadwalPage() {
                         </p>
                       </div>
                       <span className="tabular shrink-0 rounded-lg bg-[var(--bg-subtle)] px-2 py-1 text-xs font-bold text-[var(--ink-primary)]">
-                        {cls.asisten.length}/{cls.minAsisten}
+                        {asisten.length}/{cls.minAsisten}
                       </span>
                     </div>
                     <p className="tabular flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)]">
@@ -234,7 +272,7 @@ export default function PengesahanJadwalPage() {
                       {cls.hari} · {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)} WIB
                     </p>
                     <div className="break-words rounded-xl bg-[var(--bg-canvas)] p-3 text-xs text-[var(--ink-primary)]">
-                      {cls.asisten.map((a) => a.nama).join(', ') || 'Belum ada asisten'}
+                      {asisten.map((a) => a.nama).join(', ') || 'Belum ada asisten'}
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <StatusBadge status={getRowStatus(ok)} />
@@ -252,7 +290,11 @@ export default function PengesahanJadwalPage() {
         )}
       </div>
 
-      <Modal open={revModalOpen} onClose={() => setRevModalOpen(false)} title="Catatan Revisi">
+      <Modal
+        open={revModalOpen}
+        onClose={savingRev ? () => {} : closeRevModal}
+        title="Catatan Revisi"
+      >
         <form onSubmit={handleSubmitRevision} className="space-y-4" noValidate>
           {revErr && (
             <div
@@ -271,8 +313,12 @@ export default function PengesahanJadwalPage() {
               id="rev-note"
               rows={3}
               maxLength={240}
+              disabled={savingRev}
               value={revNote}
-              onChange={(e) => setRevNote(e.target.value)}
+              onChange={(e) => {
+                setRevNote(e.target.value);
+                if (revErr) setRevErr('');
+              }}
               placeholder="Tulis catatan revisi singkat..."
               className="input-field"
               required
@@ -281,7 +327,8 @@ export default function PengesahanJadwalPage() {
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <button
               type="button"
-              onClick={() => setRevModalOpen(false)}
+              disabled={savingRev}
+              onClick={closeRevModal}
               className="btn-outline w-full sm:w-auto"
             >
               Batal
@@ -298,7 +345,7 @@ export default function PengesahanJadwalPage() {
         onClose={() => setConfirmApproveOpen(false)}
         onConfirm={handleApprove}
         title="Sahkan Daftar Asisten"
-        message="Setelah disahkan, jadwal mengajar asisten terkunci dan rekap honorarium akan dihitung otomatis."
+        message={`Sahkan daftar asisten untuk periode "${selectedPeriod?.nama || 'aktif'}"? Setelah disahkan, jadwal mengajar, verifikasi, dan nilai terkunci permanen, periode yang masih dibuka akan otomatis ditutup, dan rekap honorarium dibuka.`}
         confirmLabel="Ya, Sahkan"
         tone="primary"
       />

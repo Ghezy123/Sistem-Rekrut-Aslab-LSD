@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Download, ExternalLink, AlertCircle, Loader2 } from 'lucide-react';
 import { Modal } from './UI';
 import { useApp } from '../context/AppContext';
+import { sanitizeFilename } from '../utils/security';
 
 /**
  * Real PDF Viewer Modal — renders authentic PDF File/Blob via blob: URL inside iframe.
@@ -14,7 +15,12 @@ export default function PdfViewerModal({ open, onClose, doc }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!open || !doc) return undefined;
+    if (!open || !doc) {
+      setBlobUrl('');
+      setError('');
+      setLoading(false);
+      return undefined;
+    }
     let active = true;
     let createdUrl = '';
 
@@ -28,7 +34,9 @@ export default function PdfViewerModal({ open, onClose, doc }) {
           blob = await loadPdfBlob(doc.applicationId, doc.docType, doc.fileMeta);
         }
         if (!active) return;
-        createdUrl = URL.createObjectURL(blob);
+        const pdfBlob =
+          blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' });
+        createdUrl = URL.createObjectURL(pdfBlob);
         setBlobUrl(createdUrl);
       } catch (err) {
         if (active) setError(err?.message || 'Gagal membuka file PDF.');
@@ -43,7 +51,7 @@ export default function PdfViewerModal({ open, onClose, doc }) {
     };
   }, [open, doc, loadPdfBlob]);
 
-  const fileName = doc?.fileMeta?.name || doc?.fileObj?.name || 'dokumen.pdf';
+  const fileName = sanitizeFilename(doc?.fileMeta?.name || doc?.fileObj?.name || 'dokumen.pdf');
   const fileSize = doc?.fileMeta?.size || '';
 
   return (

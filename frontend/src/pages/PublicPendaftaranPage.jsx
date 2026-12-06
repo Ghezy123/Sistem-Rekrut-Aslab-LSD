@@ -12,6 +12,7 @@ import {
   Plus,
   Eye,
   Lock,
+  RefreshCw,
 } from 'lucide-react';
 import { PublicLayout } from '../components/Layout';
 import { StatusBadge } from '../components/UI';
@@ -33,8 +34,9 @@ import {
 const MAX_SCHEDULE_ROWS = 30;
 
 export default function PublicPendaftaranPage() {
-  const { publicPeriod, refreshPublicPeriod, submitPublicRegistration } = useApp();
+  const { publicPeriod, publicPeriodError, refreshPublicPeriod, submitPublicRegistration } = useApp();
   const submitLockRef = useRef(false);
+  const uploadSeqRef = useRef({ cv: 0, transkrip: 0 });
 
   useEffect(() => {
     refreshPublicPeriod();
@@ -49,7 +51,7 @@ export default function PublicPendaftaranPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
 
-  const [jadwalKuliah, setJadwalKuliah] = useState([
+  const [jadwalKuliah, setJadwalKuliah] = useState(() => [
     { id: generateId('jk'), mataKuliah: '', hari: 'Senin', jamMulai: '08:00', jamSelesai: '10:00' },
   ]);
 
@@ -60,17 +62,26 @@ export default function PublicPendaftaranPage() {
   const [formError, setFormError] = useState('');
   const [previewDoc, setPreviewDoc] = useState(null);
   const [receipt, setReceipt] = useState(null);
+  const formLocked = !isPeriodOpen || submitting;
 
   const validateSchedules = (rows) => {
     if (!rows.length) return 'Minimal 1 jadwal kuliah wajib diisi.';
+    // Pass 1: validate every row format & bounds before checking overlaps
     for (let i = 0; i < rows.length; i += 1) {
       const r = rows[i];
       if (!r.mataKuliah.trim()) return `Mata kuliah baris ${i + 1} belum diisi.`;
       const s = timeToMinutes(r.jamMulai);
       const e = timeToMinutes(r.jamSelesai);
-      if (Number.isNaN(s) || Number.isNaN(e) || s >= e) {
+      if (Number.isNaN(s) || Number.isNaN(e)) {
+        return `Format jam baris ${i + 1} belum lengkap.`;
+      }
+      if (s >= e) {
         return `Jam selesai baris ${i + 1} harus setelah jam mulai.`;
       }
+    }
+    // Pass 2: pairwise conflict check
+    for (let i = 0; i < rows.length; i += 1) {
+      const r = rows[i];
       for (let j = i + 1; j < rows.length; j += 1) {
         const other = rows[j];
         if (
@@ -85,7 +96,7 @@ export default function PublicPendaftaranPage() {
   };
 
   const handleAddRow = () => {
-    if (jadwalKuliah.length >= MAX_SCHEDULE_ROWS) return;
+    if (formLocked || jadwalKuliah.length >= MAX_SCHEDULE_ROWS) return;
     setJadwalKuliah((prev) => [
       ...prev,
       { id: generateId('jk'), mataKuliah: '', hari: 'Senin', jamMulai: '08:00', jamSelesai: '10:00' },
@@ -98,12 +109,17 @@ export default function PublicPendaftaranPage() {
   };
 
   const handleDeleteRow = (id) => {
+    if (formLocked) return;
     setJadwalKuliah((prev) => (prev.length <= 1 ? prev : prev.filter((r) => r.id !== id)));
+    if (formError) setFormError('');
   };
 
-  const processFile = async (file, setter) => {
-    if (!file) return;
+  const processFile = async (slot, file, setter) => {
+    if (!file || formLocked) return;
+    const seq = (uploadSeqRef.current[slot] || 0) + 1;
+    uploadSeqRef.current[slot] = seq;
     const meta = await validatePdfFile(file);
+    if (uploadSeqRef.current[slot] !== seq) return;
     setter({ fileObj: meta.valid ? file : null, meta });
     setFormError('');
   };
@@ -111,9 +127,9 @@ export default function PublicPendaftaranPage() {
   const handleDrop = (key, setter) => async (e) => {
     e.preventDefault();
     setDragKey('');
-    if (!isPeriodOpen) return;
+    if (formLocked) return;
     const file = e.dataTransfer?.files?.[0];
-    if (file) await processFile(file, setter);
+    if (file) await processFile(key, file, setter);
   };
 
   const handleSubmit = async (e) => {
@@ -155,12 +171,21 @@ export default function PublicPendaftaranPage() {
       });
       if (!res.ok) {
         setFormError(res.error);
+        if (typeof res.error === 'string' && res.error.toLowerCase().includes('ditutup')) {
+          refreshPublicPeriod(true);
+        }
         return;
       }
-      // Clear sensitive password fields immediately after submission
+      // Clear sensitive PII, passwords & file references immediately after submission
+      setNim('');
+      setNama('');
+      setEmail('');
       setPassword('');
       setConfirmPassword('');
       setShowPass(false);
+      setCv({ fileObj: null, meta: null });
+      setTranskrip({ fileObj: null, meta: null });
+      setPreviewDoc(null);
       setReceipt(res.receipt);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
@@ -185,7 +210,7 @@ export default function PublicPendaftaranPage() {
         <div
           onDragOver={(e) => {
             e.preventDefault();
-            if (isPeriodOpen) setDragKey(key);
+            if (!formLocked) setDragKey(key);
           }}
           onDragLeave={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget)) setDragKey('');
@@ -221,6 +246,7 @@ export default function PublicPendaftaranPage() {
                 {isOk && (
                   <button
                     type="button"
+                    disabled={submitting}
                     onClick={() =>
                       setPreviewDoc({ label, fileObj: state.fileObj, fileMeta: meta })
                     }
@@ -230,11 +256,17 @@ export default function PublicPendaftaranPage() {
                     Lihat
                   </button>
                 )}
-                <label htmlFor={inputId} className="btn-action flex-1 cursor-pointer sm:flex-none">
+                <label
+                  htmlFor={inputId}
+                  className={`btn-action flex-1 sm:flex-none ${
+                    formLocked ? 'pointer-events-none opacity-50' : 'cursor-pointer'
+                  }`}
+                >
                   Ganti
                 </label>
                 <button
                   type="button"
+                  disabled={formLocked}
                   onClick={() => setter({ fileObj: null, meta: null })}
                   className="btn-danger-outline w-9 px-0"
                   aria-label={`Hapus ${label}`}
@@ -247,7 +279,7 @@ export default function PublicPendaftaranPage() {
             <label
               htmlFor={inputId}
               className={`flex flex-col items-center py-4 text-center ${
-                isPeriodOpen ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+                !formLocked ? 'cursor-pointer' : 'pointer-events-none cursor-not-allowed opacity-60'
               }`}
             >
               <Upload className="h-5 w-5 text-[var(--accent-primary)]" />
@@ -265,10 +297,10 @@ export default function PublicPendaftaranPage() {
             type="file"
             accept=".pdf,application/pdf"
             onChange={(e) => {
-              processFile(e.target.files?.[0], setter);
+              processFile(key, e.target.files?.[0], setter);
               e.target.value = '';
             }}
-            disabled={!isPeriodOpen}
+            disabled={formLocked}
             className="sr-only"
           />
         </div>
@@ -303,21 +335,29 @@ export default function PublicPendaftaranPage() {
             </div>
 
             <dl className="divide-y divide-[var(--border-default)] rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] text-left text-xs">
-              <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-                <dt className="text-[var(--ink-secondary)]">NIM</dt>
-                <dd className="tabular font-semibold text-[var(--ink-primary)]">{receipt.nim}</dd>
+              <div className="flex items-start justify-between gap-3 px-4 py-2.5">
+                <dt className="shrink-0 text-[var(--ink-secondary)]">NIM</dt>
+                <dd className="tabular min-w-0 break-all text-right font-semibold text-[var(--ink-primary)]">
+                  {receipt.nim}
+                </dd>
               </div>
-              <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-                <dt className="text-[var(--ink-secondary)]">Nama</dt>
-                <dd className="truncate font-semibold text-[var(--ink-primary)]">{receipt.nama}</dd>
+              <div className="flex items-start justify-between gap-3 px-4 py-2.5">
+                <dt className="shrink-0 text-[var(--ink-secondary)]">Nama</dt>
+                <dd className="min-w-0 break-words text-right font-semibold text-[var(--ink-primary)]">
+                  {receipt.nama}
+                </dd>
               </div>
-              <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-                <dt className="text-[var(--ink-secondary)]">Email</dt>
-                <dd className="truncate font-semibold text-[var(--ink-primary)]">{receipt.email}</dd>
+              <div className="flex items-start justify-between gap-3 px-4 py-2.5">
+                <dt className="shrink-0 text-[var(--ink-secondary)]">Email</dt>
+                <dd className="min-w-0 break-all text-right font-semibold text-[var(--ink-primary)]">
+                  {receipt.email}
+                </dd>
               </div>
-              <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-                <dt className="text-[var(--ink-secondary)]">Periode</dt>
-                <dd className="font-semibold text-[var(--ink-primary)]">{receipt.periodeNama}</dd>
+              <div className="flex items-start justify-between gap-3 px-4 py-2.5">
+                <dt className="shrink-0 text-[var(--ink-secondary)]">Periode</dt>
+                <dd className="min-w-0 break-words text-right font-semibold text-[var(--ink-primary)]">
+                  {receipt.periodeNama}
+                </dd>
               </div>
             </dl>
 
@@ -334,6 +374,33 @@ export default function PublicPendaftaranPage() {
                 Ke Halaman Masuk
                 <ArrowRight className="h-4 w-4" />
               </Link>
+            </div>
+          </section>
+        ) : !publicPeriod && publicPeriodError ? (
+          <section className="card mx-auto my-8 max-w-md space-y-4 p-6 text-center sm:p-8">
+            <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]">
+              <AlertCircle className="h-6 w-6" aria-hidden="true" />
+            </span>
+            <div>
+              <h1 className="text-xl font-extrabold text-[var(--ink-primary)]">
+                Gagal Memuat Status Periode
+              </h1>
+              <p className="mt-1.5 break-words text-[13px] text-[var(--ink-secondary)]">
+                {publicPeriodError}
+              </p>
+            </div>
+            <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-center">
+              <Link to="/" className="btn-outline w-full sm:w-auto">
+                Beranda
+              </Link>
+              <button
+                type="button"
+                onClick={() => refreshPublicPeriod(true)}
+                className="btn-primary w-full sm:w-auto"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Coba Lagi
+              </button>
             </div>
           </section>
         ) : !isPeriodOpen ? (
@@ -410,7 +477,7 @@ export default function PublicPendaftaranPage() {
                           if (formError) setFormError('');
                         }}
                         placeholder="Contoh: 2310511042"
-                        disabled={!isPeriodOpen}
+                        disabled={formLocked}
                         className="input-field tabular"
                         required
                       />
@@ -429,7 +496,7 @@ export default function PublicPendaftaranPage() {
                           if (formError) setFormError('');
                         }}
                         placeholder="Nama sesuai KTM"
-                        disabled={!isPeriodOpen}
+                        disabled={formLocked}
                         className="input-field"
                         required
                       />
@@ -451,7 +518,7 @@ export default function PublicPendaftaranPage() {
                         if (formError) setFormError('');
                       }}
                       placeholder="nama@student.ac.id"
-                      disabled={!isPeriodOpen}
+                      disabled={formLocked}
                       className="input-field"
                       required
                     />
@@ -474,13 +541,14 @@ export default function PublicPendaftaranPage() {
                             if (formError) setFormError('');
                           }}
                           placeholder="Min. 8 karakter (huruf & angka)"
-                          disabled={!isPeriodOpen}
+                          disabled={formLocked}
                           className="input-field pr-16"
                           required
                         />
                         <button
                           type="button"
                           onClick={() => setShowPass((s) => !s)}
+                          aria-label={showPass ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
                           className="focus-ring absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[var(--accent-primary)] hover:bg-[var(--accent-soft)]"
                         >
                           {showPass ? 'Tutup' : 'Lihat'}
@@ -502,7 +570,7 @@ export default function PublicPendaftaranPage() {
                           if (formError) setFormError('');
                         }}
                         placeholder="Ulangi kata sandi"
-                        disabled={!isPeriodOpen}
+                        disabled={formLocked}
                         className="input-field"
                         required
                       />
@@ -524,7 +592,7 @@ export default function PublicPendaftaranPage() {
                     <button
                       type="button"
                       onClick={handleAddRow}
-                      disabled={!isPeriodOpen || jadwalKuliah.length >= MAX_SCHEDULE_ROWS}
+                      disabled={formLocked || jadwalKuliah.length >= MAX_SCHEDULE_ROWS}
                       className="btn-ghost-blue"
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -553,14 +621,14 @@ export default function PublicPendaftaranPage() {
                           value={row.mataKuliah}
                           onChange={(e) => handleUpdateRow(row.id, 'mataKuliah', e.target.value)}
                           placeholder="Nama mata kuliah"
-                          disabled={!isPeriodOpen}
+                          disabled={formLocked}
                           className="input-field"
                         />
                         <select
                           aria-label={`Hari ${idx + 1}`}
                           value={row.hari}
                           onChange={(e) => handleUpdateRow(row.id, 'hari', e.target.value)}
-                          disabled={!isPeriodOpen}
+                          disabled={formLocked}
                           className="input-field"
                         >
                           {HARI_OPTIONS.map((h) => (
@@ -574,7 +642,7 @@ export default function PublicPendaftaranPage() {
                           aria-label={`Mulai ${idx + 1}`}
                           value={row.jamMulai}
                           onChange={(e) => handleUpdateRow(row.id, 'jamMulai', e.target.value)}
-                          disabled={!isPeriodOpen}
+                          disabled={formLocked}
                           className="input-field tabular"
                         />
                         <input
@@ -582,13 +650,13 @@ export default function PublicPendaftaranPage() {
                           aria-label={`Selesai ${idx + 1}`}
                           value={row.jamSelesai}
                           onChange={(e) => handleUpdateRow(row.id, 'jamSelesai', e.target.value)}
-                          disabled={!isPeriodOpen}
+                          disabled={formLocked}
                           className="input-field tabular"
                         />
                         <button
                           type="button"
                           onClick={() => handleDeleteRow(row.id)}
-                          disabled={!isPeriodOpen || jadwalKuliah.length <= 1}
+                          disabled={formLocked || jadwalKuliah.length <= 1}
                           className="focus-ring inline-flex h-10 w-[38px] items-center justify-center rounded-xl text-[var(--status-danger-fg)] transition hover:bg-[var(--status-danger-bg)] disabled:opacity-30"
                           aria-label={`Hapus jadwal ${idx + 1}`}
                         >
@@ -612,7 +680,7 @@ export default function PublicPendaftaranPage() {
                           <button
                             type="button"
                             onClick={() => handleDeleteRow(row.id)}
-                            disabled={!isPeriodOpen || jadwalKuliah.length <= 1}
+                            disabled={formLocked || jadwalKuliah.length <= 1}
                             className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)] disabled:opacity-30"
                             aria-label={`Hapus jadwal ${idx + 1}`}
                           >
@@ -633,7 +701,7 @@ export default function PublicPendaftaranPage() {
                             value={row.mataKuliah}
                             onChange={(e) => handleUpdateRow(row.id, 'mataKuliah', e.target.value)}
                             placeholder="Nama mata kuliah"
-                            disabled={!isPeriodOpen}
+                            disabled={formLocked}
                             className="input-field"
                           />
                         </div>
@@ -648,7 +716,7 @@ export default function PublicPendaftaranPage() {
                             id={`pm-hari-${row.id}`}
                             value={row.hari}
                             onChange={(e) => handleUpdateRow(row.id, 'hari', e.target.value)}
-                            disabled={!isPeriodOpen}
+                            disabled={formLocked}
                             className="input-field"
                           >
                             {HARI_OPTIONS.map((h) => (
@@ -671,7 +739,7 @@ export default function PublicPendaftaranPage() {
                               type="time"
                               value={row.jamMulai}
                               onChange={(e) => handleUpdateRow(row.id, 'jamMulai', e.target.value)}
-                              disabled={!isPeriodOpen}
+                              disabled={formLocked}
                               className="input-field tabular"
                             />
                           </div>
@@ -687,7 +755,7 @@ export default function PublicPendaftaranPage() {
                               type="time"
                               value={row.jamSelesai}
                               onChange={(e) => handleUpdateRow(row.id, 'jamSelesai', e.target.value)}
-                              disabled={!isPeriodOpen}
+                              disabled={formLocked}
                               className="input-field tabular"
                             />
                           </div>

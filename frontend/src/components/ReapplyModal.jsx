@@ -15,11 +15,12 @@ const MAX_SCHEDULE_ROWS = 30;
  * In-place re-application modal for existing active students on a new recruitment period.
  * Avoids orphan registration tabs/routes after Opsi B moved initial registration to /daftar.
  */
-export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
+export default function ReapplyModal({ open, onClose, onPreviewDoc, isFirstTime = false }) {
   const { activePeriod, submitPendaftaran } = useApp();
   const lockRef = useRef(false);
+  const uploadSeqRef = useRef({ cv: 0, transkrip: 0 });
 
-  const [jadwalKuliah, setJadwalKuliah] = useState([
+  const [jadwalKuliah, setJadwalKuliah] = useState(() => [
     { id: generateId('jk'), mataKuliah: '', hari: 'Senin', jamMulai: '08:00', jamSelesai: '10:00' },
   ]);
   const [cv, setCv] = useState({ fileObj: null, meta: null });
@@ -53,11 +54,15 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
 
   const handleDeleteRow = (id) => {
     setJadwalKuliah((prev) => (prev.length <= 1 ? prev : prev.filter((r) => r.id !== id)));
+    if (error) setError('');
   };
 
-  const processFile = async (file, setter) => {
-    if (!file) return;
+  const processFile = async (slot, file, setter) => {
+    if (!file || submitting) return;
+    const seq = (uploadSeqRef.current[slot] || 0) + 1;
+    uploadSeqRef.current[slot] = seq;
     const meta = await validatePdfFile(file);
+    if (uploadSeqRef.current[slot] !== seq) return;
     setter({ fileObj: meta.valid ? file : null, meta });
     setError('');
   };
@@ -66,12 +71,22 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
     e.preventDefault();
     if (lockRef.current || submitting || !activePeriod) return;
 
+    // Pass 1: validate every row format & bounds before checking pairwise overlaps
     for (let i = 0; i < jadwalKuliah.length; i += 1) {
       const r = jadwalKuliah[i];
       if (!r.mataKuliah.trim()) return setError(`Mata kuliah baris ${i + 1} belum diisi.`);
-      if (timeToMinutes(r.jamMulai) >= timeToMinutes(r.jamSelesai)) {
+      const startMin = timeToMinutes(r.jamMulai);
+      const endMin = timeToMinutes(r.jamSelesai);
+      if (Number.isNaN(startMin) || Number.isNaN(endMin)) {
+        return setError(`Format jam baris ${i + 1} belum lengkap.`);
+      }
+      if (startMin >= endMin) {
         return setError(`Jam selesai baris ${i + 1} harus setelah jam mulai.`);
       }
+    }
+    // Pass 2: pairwise conflict check
+    for (let i = 0; i < jadwalKuliah.length; i += 1) {
+      const r = jadwalKuliah[i];
       for (let j = i + 1; j < jadwalKuliah.length; j += 1) {
         const o = jadwalKuliah[j];
         if (r.hari === o.hari && isTimeOverlap(r.jamMulai, r.jamSelesai, o.jamMulai, o.jamSelesai)) {
@@ -92,9 +107,7 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
         periodeId: activePeriod.id,
         jadwalKuliah,
         cvFileObj: cv.fileObj,
-        cvMeta: cv.meta,
         transkripFileObj: transkrip.fileObj,
-        transkripMeta: transkrip.meta,
       });
       if (!res.ok) return setError(res.error);
       onClose();
@@ -104,7 +117,7 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
     }
   };
 
-  const renderUpload = (label, state, setter, inputId) => {
+  const renderUpload = (slot, label, state, setter, inputId) => {
     const meta = state.meta;
     const isErr = meta && !meta.valid;
     const isOk = meta && meta.valid && state.fileObj;
@@ -139,20 +152,29 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
                 {isOk && onPreviewDoc && (
                   <button
                     type="button"
+                    disabled={submitting}
                     onClick={() => onPreviewDoc({ label, fileObj: state.fileObj, fileMeta: meta })}
-                    className="btn-ghost-blue"
+                    className="btn-ghost-blue disabled:opacity-50"
                   >
                     <Eye className="h-3.5 w-3.5" />
                     Lihat
                   </button>
                 )}
-                <label htmlFor={inputId} className="btn-action cursor-pointer">
+                <label
+                  htmlFor={inputId}
+                  className={`btn-action ${submitting ? 'pointer-events-none opacity-50' : 'cursor-pointer'}`}
+                >
                   Ganti
                 </label>
               </div>
             </div>
           ) : (
-            <label htmlFor={inputId} className="flex cursor-pointer items-center justify-center gap-2 py-2.5 text-xs font-semibold text-[var(--ink-primary)]">
+            <label
+              htmlFor={inputId}
+              className={`flex items-center justify-center gap-2 py-2.5 text-xs font-semibold text-[var(--ink-primary)] ${
+                submitting ? 'pointer-events-none opacity-50' : 'cursor-pointer'
+              }`}
+            >
               <Upload className="h-4 w-4 text-[var(--accent-primary)]" />
               Pilih file PDF
             </label>
@@ -160,9 +182,10 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
           <input
             id={inputId}
             type="file"
+            disabled={submitting}
             accept=".pdf,application/pdf"
             onChange={(e) => {
-              processFile(e.target.files?.[0], setter);
+              processFile(slot, e.target.files?.[0], setter);
               e.target.value = '';
             }}
             className="sr-only"
@@ -178,7 +201,7 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
       open={open}
       onClose={submitting ? () => {} : onClose}
       size="xl"
-      title={`Daftar Ulang · ${activePeriod?.nama || ''}`}
+      title={`${isFirstTime ? 'Pendaftaran' : 'Daftar Ulang'} · ${activePeriod?.nama || ''}`}
     >
       <form onSubmit={handleSubmit} className="space-y-5" noValidate>
         {error && (
@@ -197,8 +220,8 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
             <button
               type="button"
               onClick={handleAddRow}
-              disabled={jadwalKuliah.length >= MAX_SCHEDULE_ROWS}
-              className="btn-ghost-blue"
+              disabled={submitting || jadwalKuliah.length >= MAX_SCHEDULE_ROWS}
+              className="btn-ghost-blue disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" />
               Tambah
@@ -214,6 +237,7 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
                 <input
                   type="text"
                   maxLength={80}
+                  disabled={submitting}
                   aria-label={`Mata kuliah ${idx + 1}`}
                   value={row.mataKuliah}
                   onChange={(e) => handleUpdateRow(row.id, 'mataKuliah', e.target.value)}
@@ -222,6 +246,7 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
                 />
                 <select
                   aria-label={`Hari ${idx + 1}`}
+                  disabled={submitting}
                   value={row.hari}
                   onChange={(e) => handleUpdateRow(row.id, 'hari', e.target.value)}
                   className="input-field"
@@ -234,6 +259,7 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
                 </select>
                 <input
                   type="time"
+                  disabled={submitting}
                   aria-label={`Mulai ${idx + 1}`}
                   value={row.jamMulai}
                   onChange={(e) => handleUpdateRow(row.id, 'jamMulai', e.target.value)}
@@ -241,6 +267,7 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
                 />
                 <input
                   type="time"
+                  disabled={submitting}
                   aria-label={`Selesai ${idx + 1}`}
                   value={row.jamSelesai}
                   onChange={(e) => handleUpdateRow(row.id, 'jamSelesai', e.target.value)}
@@ -249,7 +276,7 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
                 <button
                   type="button"
                   onClick={() => handleDeleteRow(row.id)}
-                  disabled={jadwalKuliah.length <= 1}
+                  disabled={submitting || jadwalKuliah.length <= 1}
                   className="focus-ring inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)] disabled:opacity-30"
                   aria-label={`Hapus jadwal ${idx + 1}`}
                 >
@@ -261,8 +288,8 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc }) {
         </div>
 
         <div className="grid gap-3 md:grid-cols-2">
-          {renderUpload('CV', cv, setCv, 'reapply-cv')}
-          {renderUpload('Transkrip Nilai', transkrip, setTranskrip, 'reapply-transkrip')}
+          {renderUpload('cv', 'CV', cv, setCv, 'reapply-cv')}
+          {renderUpload('transkrip', 'Transkrip Nilai', transkrip, setTranskrip, 'reapply-transkrip')}
         </div>
 
         <div className="flex flex-col-reverse gap-2 border-t border-[var(--border-default)] pt-4 sm:flex-row sm:justify-end">

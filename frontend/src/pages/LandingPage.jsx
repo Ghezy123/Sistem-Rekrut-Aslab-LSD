@@ -13,9 +13,14 @@ const STEPS = [
 ];
 
 export default function LandingPage() {
-  const { currentUser, publicPeriod, refreshPublicPeriod } = useApp();
-  const dashboardPath = currentUser && ROLE_META[currentUser.role]?.defaultRoute;
+  const { currentUser, initializing, publicPeriod, refreshPublicPeriod } = useApp();
+  const hasKnownRole =
+    currentUser &&
+    typeof currentUser.role === 'string' &&
+    Object.prototype.hasOwnProperty.call(ROLE_META, currentUser.role);
+  const dashboardPath = hasKnownRole ? ROLE_META[currentUser.role].defaultRoute : null;
   const isPeriodOpen = publicPeriod?.status === 'Dibuka';
+  const isKnownClosed = !initializing && publicPeriod && !isPeriodOpen;
 
   useEffect(() => {
     refreshPublicPeriod();
@@ -42,7 +47,11 @@ export default function LandingPage() {
               </h1>
 
               <div className="mt-6 flex flex-col gap-2.5 sm:mt-7 sm:flex-row sm:items-center">
-                {dashboardPath ? (
+                {initializing ? (
+                  <span className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-white/25 bg-white/10 px-5 py-2.5 text-[13px] font-semibold text-white/90">
+                    Memeriksa status…
+                  </span>
+                ) : dashboardPath ? (
                   <Link
                     to={dashboardPath}
                     className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-white px-5 py-2.5 text-[13px] font-semibold text-[#1D63ED] transition hover:bg-[#EEF4FF]"
@@ -54,14 +63,22 @@ export default function LandingPage() {
                   <>
                     <Link
                       to="/daftar"
-                      className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-white px-5 py-2.5 text-[13px] font-semibold text-[#1D63ED] transition hover:bg-[#EEF4FF]"
+                      className={`inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-[13px] font-semibold transition ${
+                        isKnownClosed
+                          ? 'border border-white/30 bg-white/15 text-white/90 hover:bg-white/25'
+                          : 'bg-white text-[#1D63ED] hover:bg-[#EEF4FF]'
+                      }`}
                     >
-                      Daftar Sekarang
+                      {isKnownClosed ? 'Info Pendaftaran' : 'Daftar Sekarang'}
                       <ArrowRight className="h-4 w-4" aria-hidden="true" />
                     </Link>
                     <Link
                       to="/login"
-                      className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-white/35 bg-white/10 px-5 py-2.5 text-[13px] font-semibold text-white transition hover:bg-white/20"
+                      className={`inline-flex min-h-[42px] items-center justify-center rounded-xl px-5 py-2.5 text-[13px] font-semibold transition ${
+                        isKnownClosed
+                          ? 'bg-white text-[#1D63ED] hover:bg-[#EEF4FF]'
+                          : 'border border-white/35 bg-white/10 text-white hover:bg-white/20'
+                      }`}
                     >
                       Masuk Akun
                     </Link>
@@ -93,9 +110,9 @@ export default function LandingPage() {
         {/* Period Date Bar */}
         {publicPeriod && (
           <section className="card mt-5 flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
               <StatusBadge status={isPeriodOpen ? 'Dibuka' : 'Ditutup'} showDot />
-              <span className="text-[13px] font-bold text-[var(--ink-primary)]">
+              <span className="min-w-0 break-words text-[13px] font-bold text-[var(--ink-primary)]">
                 Periode {publicPeriod.nama}
               </span>
             </div>

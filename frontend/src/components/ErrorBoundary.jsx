@@ -3,7 +3,7 @@ import React from 'react';
 export default class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false, logoSrc: '/logo-lab.png' };
+    this.state = { hasError: false };
   }
 
   static getDerivedStateFromError() {
@@ -23,13 +23,8 @@ export default class ErrorBoundary extends React.Component {
         <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] p-4 sm:p-6">
           <div className="card w-full max-w-md space-y-4 p-6 text-center sm:p-8">
             <img
-              src={this.state.logoSrc}
+              src="/logo-lab.svg"
               alt="Logo Laboratory of System Development"
-              onError={() => {
-                if (this.state.logoSrc !== '/logo-lab.svg') {
-                  this.setState({ logoSrc: '/logo-lab.svg' });
-                }
-              }}
               className="mx-auto h-11 w-11 object-contain"
             />
             <h1 className="text-lg font-bold text-[var(--ink-primary)]">Halaman gagal dimuat</h1>

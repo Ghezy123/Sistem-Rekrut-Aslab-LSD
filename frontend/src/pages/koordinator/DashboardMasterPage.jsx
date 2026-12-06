@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Users,
   Clock,
@@ -22,7 +22,12 @@ import {
   QuotaProgressBar,
   EmptyState,
 } from '../../components/UI';
-import { useApp, HARI_OPTIONS, formatTimeDisplay } from '../../context/AppContext';
+import {
+  useApp,
+  HARI_OPTIONS,
+  formatTimeDisplay,
+  timeToMinutes,
+} from '../../context/AppContext';
 
 const EMPTY_CLASS = {
   id: '',
@@ -44,11 +49,20 @@ function addDaysIso(isoDate, days) {
 }
 
 function getTodayIso() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
 }
 
 function getExtendBaseDate(currentClose) {
@@ -70,6 +84,8 @@ export default function DashboardMasterPage() {
     applicants,
     periods,
     selectedPeriod,
+    selectedPeriodId,
+    loading,
     selectPeriod,
     classes,
     pengesahan,
@@ -97,11 +113,21 @@ export default function DashboardMasterPage() {
 
   const [confirmDelete, setConfirmDelete] = useState(null); // { type: 'class'|'period', id, label }
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+
+  useEffect(() => {
+    setQuery('');
+    setClassModal(false);
+    setClassErr('');
+    setConfirmDelete(null);
+  }, [selectedPeriodId]);
 
   const isLocked = pengesahan.status === 'Disahkan';
   const waitingCount = applicants.filter((a) => a.statusBerkas === 'Menunggu Verifikasi').length;
-  const magangCount = applicants.filter((a) => a.upgrading).length;
-  const underMinCount = classes.filter((c) => c.asisten.length < c.minAsisten).length;
+  const magangCount = applicants.filter(
+    (a) => a.statusBerkas === 'Terverifikasi' && Boolean(a.upgrading)
+  ).length;
+  const underMinCount = classes.filter((c) => (c.asisten || []).length < c.minAsisten).length;
 
   const q = query.trim().toLowerCase();
   const filteredClasses = classes.filter(
@@ -113,6 +139,7 @@ export default function DashboardMasterPage() {
   );
 
   const openPeriodModal = (period = null) => {
+    if (period?.isApproved || loading) return;
     setPeriodErr('');
     setPeriodForm(
       period
@@ -130,7 +157,7 @@ export default function DashboardMasterPage() {
   };
 
   const openClassModal = (cls = null) => {
-    if (isLocked) return;
+    if (isLocked || loading) return;
     setClassErr('');
     setClassForm(
       cls
@@ -152,23 +179,31 @@ export default function DashboardMasterPage() {
 
   const handleSavePeriod = async (e) => {
     e.preventDefault();
-    if (saving) return;
+    if (savingRef.current || saving) return;
     if (!periodForm.nama.trim() || !periodForm.tanggalMulai || !periodForm.tanggalTutup) {
       return setPeriodErr('Lengkapi nama dan rentang tanggal periode.');
     }
+    if (periodForm.tanggalMulai > periodForm.tanggalTutup) {
+      return setPeriodErr('Tanggal tutup harus sama atau setelah tanggal mulai.');
+    }
+    savingRef.current = true;
     setSaving(true);
     setPeriodErr('');
-    const res = await savePeriod({
-      ...periodForm,
-      id: periodForm.id || undefined,
-    });
-    setSaving(false);
-    if (!res.ok) return setPeriodErr(res.error);
-    setPeriodModal(false);
+    try {
+      const res = await savePeriod({
+        ...periodForm,
+        id: periodForm.id || undefined,
+      });
+      if (!res.ok) return setPeriodErr(res.error);
+      setPeriodModal(false);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   const openExtendModal = (period) => {
-    if (period.isApproved) return;
+    if (period.isApproved || loading) return;
     setExtendErr('');
     setExtendTarget(period);
     setExtendDate(addDaysIso(getExtendBaseDate(period.tanggalTutup), 7));
@@ -178,42 +213,64 @@ export default function DashboardMasterPage() {
 
   const handleExtendPeriod = async (e) => {
     e.preventDefault();
-    if (!extendTarget || saving) return;
+    if (!extendTarget || savingRef.current || saving) return;
     if (!extendDate) return setExtendErr('Pilih tanggal tutup baru.');
     if (extendTarget.tanggalTutup && extendDate <= extendTarget.tanggalTutup) {
       return setExtendErr(`Tanggal baru harus setelah ${extendTarget.tanggalTutup}.`);
     }
+    const todayWib = getTodayIso();
+    const willBeOpen = extendTarget.status === 'Dibuka' || extendReopen;
+    if (willBeOpen && extendDate < todayWib) {
+      return setExtendErr(`Tanggal tutup baru minimal hari ini (${todayWib} WIB) saat dibuka.`);
+    }
+    savingRef.current = true;
     setSaving(true);
     setExtendErr('');
-    const res = await extendPeriod(extendTarget.id, {
-      tanggalTutup: extendDate,
-      bukaKembali: extendReopen,
-      alasan: extendReason,
-    });
-    setSaving(false);
-    if (!res.ok) return setExtendErr(res.error);
-    setExtendTarget(null);
+    try {
+      const res = await extendPeriod(extendTarget.id, {
+        tanggalTutup: extendDate,
+        bukaKembali: extendReopen,
+        alasan: extendReason,
+      });
+      if (!res.ok) return setExtendErr(res.error);
+      setExtendTarget(null);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   const handleSaveClass = async (e) => {
     e.preventDefault();
-    if (saving) return;
+    if (savingRef.current || saving) return;
     if (!classForm.mataKuliah.trim() || !classForm.kelas.trim()) {
       return setClassErr('Mata kuliah dan kelas wajib diisi.');
     }
-    const minNum = Number(classForm.minAsisten);
-    if (!Number.isFinite(minNum) || minNum < 6 || minNum > 50) {
-      return setClassErr('Minimal asisten harus antara 6 hingga 50 orang.');
+    const startMin = timeToMinutes(classForm.jamMulai);
+    const endMin = timeToMinutes(classForm.jamSelesai);
+    if (Number.isNaN(startMin) || Number.isNaN(endMin) || startMin >= endMin) {
+      return setClassErr('Jam selesai harus lebih besar dari jam mulai.');
     }
+    const rawMinStr = String(classForm.minAsisten ?? '').trim();
+    const minNum = Number(rawMinStr);
+    if (!/^\d+$/.test(rawMinStr) || !Number.isInteger(minNum) || minNum < 6 || minNum > 50) {
+      return setClassErr('Minimal asisten harus bilangan bulat antara 6 hingga 50 orang.');
+    }
+    savingRef.current = true;
     setSaving(true);
     setClassErr('');
-    const res = await saveClass({
-      ...classForm,
-      id: classForm.id || undefined,
-    });
-    setSaving(false);
-    if (!res.ok) return setClassErr(res.error);
-    setClassModal(false);
+    try {
+      const res = await saveClass({
+        ...classForm,
+        minAsisten: minNum,
+        id: classForm.id || undefined,
+      });
+      if (!res.ok) return setClassErr(res.error);
+      setClassModal(false);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   const handleConfirmDelete = async () => {
@@ -266,13 +323,18 @@ export default function DashboardMasterPage() {
       subtitle="Data master periode & kelas praktikum."
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => openPeriodModal(null)} className="btn-outline">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => openPeriodModal(null)}
+            className="btn-outline"
+          >
             <Settings2 className="h-4 w-4" />
             Periode Baru
           </button>
           <button
             type="button"
-            disabled={isLocked || !selectedPeriod}
+            disabled={isLocked || !selectedPeriod || loading}
             onClick={() => openClassModal(null)}
             className="btn-primary"
             title={
@@ -353,8 +415,9 @@ export default function DashboardMasterPage() {
                   >
                     <button
                       type="button"
+                      disabled={loading}
                       onClick={() => selectPeriod(p.id)}
-                      className={`truncate font-semibold ${
+                      className={`truncate font-semibold disabled:opacity-60 ${
                         isViewing
                           ? 'text-[var(--accent-primary)]'
                           : 'text-[var(--ink-primary)] hover:text-[var(--accent-primary)]'
@@ -366,9 +429,9 @@ export default function DashboardMasterPage() {
                     <StatusBadge status={p.status} />
                     <button
                       type="button"
-                      disabled={Boolean(p.isApproved)}
+                      disabled={Boolean(p.isApproved) || loading}
                       onClick={() => openExtendModal(p)}
-                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-white hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-35"
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-white hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-35"
                       aria-label={`Perpanjang periode ${p.nama}`}
                       title={
                         p.isApproved
@@ -380,19 +443,25 @@ export default function DashboardMasterPage() {
                     </button>
                     <button
                       type="button"
+                      disabled={Boolean(p.isApproved) || loading}
                       onClick={() => openPeriodModal(p)}
-                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-white hover:text-[var(--accent-primary)]"
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-white hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-35"
                       aria-label={`Edit periode ${p.nama}`}
-                      title="Edit periode"
+                      title={
+                        p.isApproved ? 'Terkunci (jadwal periode sudah disahkan)' : 'Edit periode'
+                      }
                     >
                       <Pencil className="h-3 w-3" />
                     </button>
                     <button
                       type="button"
+                      disabled={Boolean(p.isApproved) || loading}
                       onClick={() => setConfirmDelete({ type: 'period', id: p.id, label: p.nama })}
-                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-fg)]"
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-fg)] disabled:cursor-not-allowed disabled:opacity-35"
                       aria-label={`Hapus periode ${p.nama}`}
-                      title="Hapus periode"
+                      title={
+                        p.isApproved ? 'Terkunci (jadwal periode sudah disahkan)' : 'Hapus periode'
+                      }
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
@@ -473,11 +542,11 @@ export default function DashboardMasterPage() {
                       <span className="tabular text-xs font-medium text-[var(--ink-secondary)]">
                         {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
                       </span>
-                      <QuotaProgressBar count={cls.asisten.length} min={cls.minAsisten} />
+                      <QuotaProgressBar count={(cls.asisten || []).length} min={cls.minAsisten} />
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          disabled={isLocked}
+                          disabled={isLocked || loading}
                           onClick={() => openClassModal(cls)}
                           className="btn-ghost-blue w-9 px-0"
                           aria-label={`Edit ${cls.mataKuliah}`}
@@ -486,7 +555,7 @@ export default function DashboardMasterPage() {
                         </button>
                         <button
                           type="button"
-                          disabled={isLocked}
+                          disabled={isLocked || loading}
                           onClick={() =>
                             setConfirmDelete({
                               type: 'class',
@@ -527,7 +596,7 @@ export default function DashboardMasterPage() {
                     <div className="flex shrink-0 gap-1.5">
                       <button
                         type="button"
-                        disabled={isLocked}
+                        disabled={isLocked || loading}
                         onClick={() => openClassModal(cls)}
                         className="btn-ghost-blue w-9 px-0"
                         aria-label={`Edit ${cls.mataKuliah}`}
@@ -536,7 +605,7 @@ export default function DashboardMasterPage() {
                       </button>
                       <button
                         type="button"
-                        disabled={isLocked}
+                        disabled={isLocked || loading}
                         onClick={() =>
                           setConfirmDelete({
                             type: 'class',
@@ -551,7 +620,7 @@ export default function DashboardMasterPage() {
                       </button>
                     </div>
                   </div>
-                  <QuotaProgressBar count={cls.asisten.length} min={cls.minAsisten} />
+                  <QuotaProgressBar count={(cls.asisten || []).length} min={cls.minAsisten} />
                 </div>
               ))}
             </section>
@@ -562,7 +631,7 @@ export default function DashboardMasterPage() {
       {/* Modal Periode */}
       <Modal
         open={periodModal}
-        onClose={() => setPeriodModal(false)}
+        onClose={saving ? () => {} : () => setPeriodModal(false)}
         title={periodForm.id ? 'Edit Periode' : 'Periode Baru'}
       >
         <form onSubmit={handleSavePeriod} className="space-y-4" noValidate>
@@ -583,8 +652,12 @@ export default function DashboardMasterPage() {
               id="m-per-nama"
               type="text"
               maxLength={60}
+              disabled={saving}
               value={periodForm.nama}
-              onChange={(e) => setPeriodForm({ ...periodForm, nama: e.target.value })}
+              onChange={(e) => {
+                setPeriodForm({ ...periodForm, nama: e.target.value });
+                if (periodErr) setPeriodErr('');
+              }}
               placeholder="Contoh: Genap 2026/2027"
               className="input-field"
               required
@@ -598,8 +671,12 @@ export default function DashboardMasterPage() {
               <input
                 id="m-per-mulai"
                 type="date"
+                disabled={saving}
                 value={periodForm.tanggalMulai}
-                onChange={(e) => setPeriodForm({ ...periodForm, tanggalMulai: e.target.value })}
+                onChange={(e) => {
+                  setPeriodForm({ ...periodForm, tanggalMulai: e.target.value });
+                  if (periodErr) setPeriodErr('');
+                }}
                 className="input-field tabular"
                 required
               />
@@ -611,8 +688,13 @@ export default function DashboardMasterPage() {
               <input
                 id="m-per-tutup"
                 type="date"
+                min={periodForm.tanggalMulai || undefined}
+                disabled={saving}
                 value={periodForm.tanggalTutup}
-                onChange={(e) => setPeriodForm({ ...periodForm, tanggalTutup: e.target.value })}
+                onChange={(e) => {
+                  setPeriodForm({ ...periodForm, tanggalTutup: e.target.value });
+                  if (periodErr) setPeriodErr('');
+                }}
                 className="input-field tabular"
                 required
               />
@@ -624,8 +706,12 @@ export default function DashboardMasterPage() {
             </label>
             <select
               id="m-per-status"
+              disabled={saving}
               value={periodForm.status}
-              onChange={(e) => setPeriodForm({ ...periodForm, status: e.target.value })}
+              onChange={(e) => {
+                setPeriodForm({ ...periodForm, status: e.target.value });
+                if (periodErr) setPeriodErr('');
+              }}
               className="input-field"
             >
               <option value="Dibuka" disabled={Boolean(periodForm.isApproved)}>
@@ -642,6 +728,7 @@ export default function DashboardMasterPage() {
           <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
             <button
               type="button"
+              disabled={saving}
               onClick={() => setPeriodModal(false)}
               className="btn-outline w-full sm:w-auto"
             >
@@ -657,7 +744,7 @@ export default function DashboardMasterPage() {
       {/* Modal Kelas */}
       <Modal
         open={classModal}
-        onClose={() => setClassModal(false)}
+        onClose={saving ? () => {} : () => setClassModal(false)}
         title={classForm.id ? 'Edit Kelas Praktikum' : 'Tambah Kelas Praktikum'}
       >
         <form onSubmit={handleSaveClass} className="space-y-4" noValidate>
@@ -782,10 +869,15 @@ export default function DashboardMasterPage() {
               <input
                 id="m-cls-min"
                 type="number"
+                step={1}
                 min={6}
                 max={50}
+                disabled={saving}
                 value={classForm.minAsisten}
-                onChange={(e) => setClassForm({ ...classForm, minAsisten: e.target.value })}
+                onChange={(e) => {
+                  setClassForm({ ...classForm, minAsisten: e.target.value });
+                  if (classErr) setClassErr('');
+                }}
                 className="input-field tabular"
               />
             </div>
@@ -794,6 +886,7 @@ export default function DashboardMasterPage() {
           <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
             <button
               type="button"
+              disabled={saving}
               onClick={() => setClassModal(false)}
               className="btn-outline w-full sm:w-auto"
             >
@@ -809,7 +902,7 @@ export default function DashboardMasterPage() {
       {/* Modal Perpanjang Periode */}
       <Modal
         open={Boolean(extendTarget)}
-        onClose={() => setExtendTarget(null)}
+        onClose={saving ? () => {} : () => setExtendTarget(null)}
         title={`Perpanjang Periode · ${extendTarget?.nama || ''}`}
       >
         {extendTarget && (
@@ -906,6 +999,7 @@ export default function DashboardMasterPage() {
             <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
               <button
                 type="button"
+                disabled={saving}
                 onClick={() => setExtendTarget(null)}
                 className="btn-outline w-full sm:w-auto"
               >
