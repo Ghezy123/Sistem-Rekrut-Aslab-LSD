@@ -370,7 +370,10 @@ export function getClientIp(req: Request): string {
 }
 
 const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/i;
-const DEFAULT_ALLOWED_ORIGINS = ['https://sistem-rekrut-aslab-lsd.vercel.app'];
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://sistem-rekrut-aslab-lsd.vercel.app',
+  'https://frontend-two-ochre-57.vercel.app',
+];
 
 function matchesConfiguredOrigin(origin: string, pattern: string): boolean {
   const clean = pattern.trim().replace(/\/+$/, '');

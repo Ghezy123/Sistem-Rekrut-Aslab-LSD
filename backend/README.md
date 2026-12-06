@@ -61,7 +61,7 @@ backend/
 
 ## Konfigurasi CORS saat Deploy Frontend ke Produksi (Vercel / Netlify)
 
-Secara default, CORS mengizinkan `https://sistem-rekrut-aslab-lsd.vercel.app`, `http://localhost:*`, dan `http://127.0.0.1:*` dengan `Access-Control-Allow-Credentials: true`.
+Secara default, CORS mengizinkan `https://sistem-rekrut-aslab-lsd.vercel.app`, `https://frontend-two-ochre-57.vercel.app`, `http://localhost:*`, dan `http://127.0.0.1:*` dengan `Access-Control-Allow-Credentials: true`.
 
 Jika ada domain tambahan / custom domain di masa depan:
 1. Buka **Supabase Dashboard → Project `rekrutaslab` → Edge Functions → Secrets**.
