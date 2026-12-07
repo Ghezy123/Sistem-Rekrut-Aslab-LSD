@@ -68,31 +68,41 @@ export default function SawDetailModal({ open, onClose, saw, periodName = '' }) 
         ) : (
           <div className="overflow-x-auto rounded-xl border border-[var(--border-default)] bg-white">
             {tab === 'rank' && (
-              <table className="w-full min-w-[600px] text-left text-xs">
+              <table className="w-full min-w-[600px] border-collapse text-left text-xs">
                 <thead className="table-head">
                   <tr>
-                    <th className="w-16 px-4 py-2.5 text-center font-semibold">Rank</th>
-                    <th className="px-4 py-2.5 font-semibold">Peserta</th>
+                    <th className="sticky left-0 z-10 w-14 min-w-[56px] bg-[var(--bg-canvas)] px-3 py-2.5 text-center font-semibold">
+                      Rank
+                    </th>
+                    <th className="sticky left-14 z-10 min-w-[150px] shadow-[inset_-1px_0_0_0_var(--border-default)] bg-[var(--bg-canvas)] px-3 py-2.5 font-semibold">
+                      Peserta
+                    </th>
                     {criteria.map((c) => (
-                      <th key={c.id} className="px-3 py-2.5 text-center font-semibold" title={c.nama}>
+                      <th key={c.id} className="whitespace-nowrap px-3 py-2.5 text-center font-semibold" title={c.nama}>
                         <div>{c.kode}</div>
                         <div className="tabular mt-0.5 text-[10px] font-medium normal-case text-[var(--ink-muted)]">
                           w = {(Number(c.bobot) / 100).toFixed(2)}
                         </div>
                       </th>
                     ))}
-                    <th className="px-4 py-2.5 text-center font-semibold">Skor (V)</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Status</th>
+                    <th className="whitespace-nowrap px-3.5 py-2.5 text-center font-semibold">
+                      Skor (V)
+                    </th>
+                    <th className="whitespace-nowrap px-4 py-2.5 text-right font-semibold">
+                      Status
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-default)]">
                   {rankedRows.map((row) => (
-                    <tr key={row.app.id} className="hover:bg-[var(--bg-canvas)]">
-                      <td className="tabular px-4 py-2.5 text-center font-bold text-[var(--ink-primary)]">
+                    <tr key={row.app.id} className="group hover:bg-[var(--bg-canvas)]">
+                      <td className="tabular sticky left-0 z-10 w-14 min-w-[56px] bg-white px-3 py-2.5 text-center font-bold text-[var(--ink-primary)] group-hover:bg-[var(--bg-canvas)]">
                         #{row.rank}
                       </td>
-                      <td className="px-4 py-2.5">
-                        <p className="font-semibold text-[var(--ink-primary)]">{row.app.nama}</p>
+                      <td className="sticky left-14 z-10 min-w-[150px] shadow-[inset_-1px_0_0_0_var(--border-default)] bg-white px-3 py-2.5 group-hover:bg-[var(--bg-canvas)]">
+                        <p className="truncate font-semibold text-[var(--ink-primary)]">
+                          {row.app.nama}
+                        </p>
                         <p className="tabular text-[11px] text-[var(--ink-muted)]">{row.app.nim}</p>
                       </td>
                       {criteria.map((c) => (
@@ -122,14 +132,22 @@ export default function SawDetailModal({ open, onClose, saw, periodName = '' }) 
             )}
 
             {tab === 'matrix' && (
-              <table className="w-full min-w-[540px] text-left text-xs">
+              <table className="w-full min-w-[540px] border-collapse text-left text-xs">
                 <thead className="table-head">
                   <tr>
-                    <th className="px-4 py-2.5 font-semibold">Peserta</th>
+                    <th className="sticky left-0 z-10 min-w-[160px] shadow-[inset_-1px_0_0_0_var(--border-default)] bg-[var(--bg-canvas)] px-4 py-2.5 font-semibold">
+                      Peserta
+                    </th>
                     {criteria.map((c) => (
-                      <th key={c.id} className="px-3 py-2.5 text-center font-semibold">
-                        <div className="truncate">{c.kode} · {c.nama}</div>
-                        <div className="mt-0.5 text-[10px] font-medium normal-case text-[var(--ink-muted)]">
+                      <th
+                        key={c.id}
+                        title={`${c.kode} · ${c.nama}`}
+                        className="min-w-[96px] px-3 py-2.5 text-center font-semibold"
+                      >
+                        <div className="mx-auto max-w-[104px] truncate">
+                          {c.kode} · {c.nama}
+                        </div>
+                        <div className="mt-0.5 whitespace-nowrap text-[10px] font-medium normal-case text-[var(--ink-muted)]">
                           {c.tipe === 'cost' ? 'Cost' : 'Benefit'} · maks {formatRawScore(c.nilaiMaks)}
                         </div>
                       </th>
@@ -138,9 +156,11 @@ export default function SawDetailModal({ open, onClose, saw, periodName = '' }) 
                 </thead>
                 <tbody className="divide-y divide-[var(--border-default)]">
                   {rankedRows.map((row) => (
-                    <tr key={row.app.id} className="hover:bg-[var(--bg-canvas)]">
-                      <td className="px-4 py-2.5">
-                        <p className="font-semibold text-[var(--ink-primary)]">{row.app.nama}</p>
+                    <tr key={row.app.id} className="group hover:bg-[var(--bg-canvas)]">
+                      <td className="sticky left-0 z-10 min-w-[160px] shadow-[inset_-1px_0_0_0_var(--border-default)] bg-white px-4 py-2.5 group-hover:bg-[var(--bg-canvas)]">
+                        <p className="truncate font-semibold text-[var(--ink-primary)]">
+                          {row.app.nama}
+                        </p>
                         <p className="tabular text-[11px] text-[var(--ink-muted)]">{row.app.nim}</p>
                       </td>
                       {criteria.map((c) => (
@@ -156,7 +176,7 @@ export default function SawDetailModal({ open, onClose, saw, periodName = '' }) 
                 </tbody>
                 <tfoot className="border-t border-[var(--border-default)] bg-[var(--bg-canvas)]">
                   <tr>
-                    <td className="px-4 py-2.5 font-semibold text-[var(--ink-secondary)]">
+                    <td className="sticky left-0 z-10 shadow-[inset_-1px_0_0_0_var(--border-default)] bg-[var(--bg-canvas)] px-4 py-2.5 font-semibold text-[var(--ink-secondary)]">
                       Pembagi (max / min)
                     </td>
                     {criteria.map((c) => {
@@ -177,14 +197,22 @@ export default function SawDetailModal({ open, onClose, saw, periodName = '' }) 
             )}
 
             {tab === 'norm' && (
-              <table className="w-full min-w-[540px] text-left text-xs">
+              <table className="w-full min-w-[540px] border-collapse text-left text-xs">
                 <thead className="table-head">
                   <tr>
-                    <th className="px-4 py-2.5 font-semibold">Peserta</th>
+                    <th className="sticky left-0 z-10 min-w-[160px] shadow-[inset_-1px_0_0_0_var(--border-default)] bg-[var(--bg-canvas)] px-4 py-2.5 font-semibold">
+                      Peserta
+                    </th>
                     {criteria.map((c) => (
-                      <th key={c.id} className="px-3 py-2.5 text-center font-semibold" title={c.nama}>
-                        <div>{c.kode} · {c.nama}</div>
-                        <div className="mt-0.5 text-[10px] font-medium normal-case text-[var(--ink-muted)]">
+                      <th
+                        key={c.id}
+                        className="min-w-[96px] px-3 py-2.5 text-center font-semibold"
+                        title={`${c.kode} · ${c.nama}`}
+                      >
+                        <div className="mx-auto max-w-[104px] truncate">
+                          {c.kode} · {c.nama}
+                        </div>
+                        <div className="mt-0.5 whitespace-nowrap text-[10px] font-medium normal-case text-[var(--ink-muted)]">
                           {c.tipe === 'cost' ? 'min / x' : 'x / max'}
                         </div>
                       </th>
@@ -193,9 +221,11 @@ export default function SawDetailModal({ open, onClose, saw, periodName = '' }) 
                 </thead>
                 <tbody className="divide-y divide-[var(--border-default)]">
                   {rankedRows.map((row) => (
-                    <tr key={row.app.id} className="hover:bg-[var(--bg-canvas)]">
-                      <td className="px-4 py-2.5">
-                        <p className="font-semibold text-[var(--ink-primary)]">{row.app.nama}</p>
+                    <tr key={row.app.id} className="group hover:bg-[var(--bg-canvas)]">
+                      <td className="sticky left-0 z-10 min-w-[160px] shadow-[inset_-1px_0_0_0_var(--border-default)] bg-white px-4 py-2.5 group-hover:bg-[var(--bg-canvas)]">
+                        <p className="truncate font-semibold text-[var(--ink-primary)]">
+                          {row.app.nama}
+                        </p>
                         <p className="tabular text-[11px] text-[var(--ink-muted)]">{row.app.nim}</p>
                       </td>
                       {criteria.map((c) => (
@@ -211,7 +241,7 @@ export default function SawDetailModal({ open, onClose, saw, periodName = '' }) 
                 </tbody>
                 <tfoot className="border-t border-[var(--border-default)] bg-[var(--bg-canvas)]">
                   <tr>
-                    <td className="px-4 py-2.5 font-semibold text-[var(--ink-secondary)]">
+                    <td className="sticky left-0 z-10 shadow-[inset_-1px_0_0_0_var(--border-default)] bg-[var(--bg-canvas)] px-4 py-2.5 font-semibold text-[var(--ink-secondary)]">
                       Bobot (w)
                     </td>
                     {criteria.map((c) => (

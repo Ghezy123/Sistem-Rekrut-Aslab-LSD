@@ -6,6 +6,7 @@ import {
   Lock,
   SlidersHorizontal,
   Calculator,
+  ChevronDown,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import { StatusBadge, Avatar, EmptyState, ConfirmModal } from '../../components/UI';
@@ -33,6 +34,7 @@ export default function InputNilaiPage() {
   const {
     applicants,
     criteria,
+    periods,
     selectedPeriod,
     selectedPeriodId,
     loading,
@@ -362,38 +364,43 @@ export default function InputNilaiPage() {
     <DashboardLayout
       role="koordinator"
       title="Rekap Nilai"
-      subtitle={selectedPeriod?.nama ? `Periode ${selectedPeriod.nama} · SPK SAW` : undefined}
+      subtitle={
+        periods.length > 1
+          ? 'SPK SAW'
+          : selectedPeriod?.nama
+          ? `Periode ${selectedPeriod.nama} · SPK SAW`
+          : undefined
+      }
       headerRight={
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge status={hasilDiumumkan ? 'Diumumkan' : 'Draf'} showDot />
-          <button
-            type="button"
-            disabled={pendingAnnounceCount === 0 || isLocked || loading || busyToolbar}
-            title={
-              readyList.length === 0
-                ? 'Tetapkan status Lulus/Tidak Lulus terlebih dahulu'
-                : pendingAnnounceCount === 0
-                ? 'Seluruh status peserta yang ditetapkan sudah diumumkan'
-                : `Umumkan ${pendingAnnounceCount} perubahan status baru`
+        <button
+          type="button"
+          disabled={pendingAnnounceCount === 0 || isLocked || loading || busyToolbar}
+          title={
+            readyList.length === 0
+              ? 'Tetapkan status Lulus/Tidak Lulus terlebih dahulu'
+              : pendingAnnounceCount === 0
+              ? 'Seluruh status peserta yang ditetapkan sudah diumumkan'
+              : `Umumkan ${pendingAnnounceCount} perubahan status baru`
+          }
+          onClick={async () => {
+            if (busyToolbar) return;
+            setBusyToolbar(true);
+            try {
+              await flushAllDrafts();
+              setConfirmAnnounce(true);
+            } finally {
+              setBusyToolbar(false);
             }
-            onClick={async () => {
-              if (busyToolbar) return;
-              setBusyToolbar(true);
-              try {
-                await flushAllDrafts();
-                setConfirmAnnounce(true);
-              } finally {
-                setBusyToolbar(false);
-              }
-            }}
-            className="btn-primary"
-          >
-            <Save className="h-4 w-4" />
-            {pendingAnnounceCount > 0 && hasilDiumumkan
-              ? `Umumkan (${pendingAnnounceCount})`
-              : 'Umumkan Hasil'}
-          </button>
-        </div>
+          }}
+          className="btn-primary"
+        >
+          <Save className="h-4 w-4" />
+          {pendingAnnounceCount > 0 && hasilDiumumkan
+            ? `Umumkan (${pendingAnnounceCount})`
+            : hasilDiumumkan && pendingAnnounceCount === 0
+            ? 'Diumumkan'
+            : 'Umumkan Hasil'}
+        </button>
       }
     >
       <div className="space-y-5">
@@ -490,139 +497,170 @@ export default function InputNilaiPage() {
           />
         ) : (
           <>
-            {/* Desktop Table */}
-            <section className="card hidden overflow-x-auto lg:block">
-              <table className="w-full min-w-[780px] text-left">
-                <thead className="table-head">
-                  <tr>
-                    <th className="px-6 py-3 font-semibold">Mahasiswa</th>
-                    <th className="px-3 py-3 font-semibold">Berkas</th>
-                    {criteria.map((c) => (
+            {/* Desktop Table — sticky left column supports up to 10 dynamic SAW criteria */}
+            <section className="card hidden overflow-hidden lg:block">
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left">
+                  <thead className="table-head">
+                    <tr>
                       <th
-                        key={c.id}
-                        className="px-2.5 py-2.5 text-center font-semibold"
-                        title={`${c.kode} · ${c.nama} (${c.tipe === 'cost' ? 'Cost' : 'Benefit'}, bobot ${c.bobot}%, maks. ${formatRawScore(c.nilaiMaks)})`}
+                        className={`sticky left-0 z-10 min-w-[184px] max-w-[220px] bg-[var(--bg-canvas)] py-3 pl-5 pr-3 font-semibold ${
+                          criteria.length > 5 ? 'shadow-[inset_-1px_0_0_0_var(--border-default)]' : ''
+                        }`}
                       >
-                        <div className="mx-auto max-w-[108px] truncate">{c.nama}</div>
-                        <div className="tabular mt-0.5 text-[10px] font-medium normal-case text-[var(--ink-muted)]">
-                          {c.bobot}%{c.tipe === 'cost' ? ' · Cost' : ''}
-                        </div>
+                        Mahasiswa
                       </th>
-                    ))}
-                    <th className="px-3 py-3 text-center font-semibold">Skor</th>
-                    <th className="w-16 px-2.5 py-3 text-center font-semibold">Rank</th>
-                    <th className="px-6 py-3 text-right font-semibold">Kelulusan</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border-default)]">
-                  {filtered.map((a) => {
-                    const sawRow = sawLive.byAppId.get(a.id);
-                    const disabled = isLocked || a.statusBerkas !== 'Terverifikasi';
-                    const hasScore = sawRow?.score !== null && sawRow?.score !== undefined;
-                    return (
-                      <tr key={a.id} className="transition hover:bg-[var(--bg-canvas)]">
-                        <td className="px-6 py-3.5">
-                          <div className="flex min-w-0 items-center gap-3">
-                            <Avatar name={a.nama} tone="blue" />
-                            <div className="min-w-0 leading-tight">
-                              <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
-                                {a.nama}
-                              </p>
-                              <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
-                                {a.nim}
-                              </p>
-                            </div>
+                      <th className="whitespace-nowrap px-2.5 py-3 font-semibold">Berkas</th>
+                      {criteria.map((c) => (
+                        <th
+                          key={c.id}
+                          className="min-w-[76px] px-1.5 py-2.5 text-center font-semibold"
+                          title={`${c.kode} · ${c.nama} (${c.tipe === 'cost' ? 'Cost' : 'Benefit'}, bobot ${c.bobot}%, maks. ${formatRawScore(c.nilaiMaks)})`}
+                        >
+                          <div className="mx-auto max-w-[84px] truncate">{c.nama}</div>
+                          <div className="tabular mt-0.5 text-[10px] font-medium normal-case text-[var(--ink-muted)]">
+                            {c.bobot}%{c.tipe === 'cost' ? ' · Cost' : ''}
                           </div>
-                        </td>
-                        <td className="px-3 py-3.5">
-                          <StatusBadge
-                            status={
-                              a.statusBerkas === 'Menunggu Verifikasi' ? 'Menunggu' : a.statusBerkas
-                            }
-                          />
-                        </td>
-                        {criteria.map((c) => {
-                          const val = getScoreDisplay(a, c);
-                          const over = isExceedingMax(val, c.nilaiMaks);
-                          return (
-                            <td key={c.id} className="px-2 py-3.5 text-center">
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                maxLength={8}
-                                disabled={disabled}
-                                aria-label={`${c.nama} ${a.nama}`}
-                                value={val}
-                                placeholder="—"
-                                onChange={(e) => handleDraftChange(a.id, c.id, e.target.value)}
-                                onBlur={() => commitDraft(a, c)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') e.currentTarget.blur();
-                                }}
-                                className={`input-field tabular mx-auto min-h-[36px] w-16 rounded-lg px-2 py-1 text-center text-xs font-semibold ${
-                                  over
-                                    ? 'border-[var(--status-warn-border)] bg-[var(--status-warn-bg)]'
-                                    : ''
-                                }`}
-                              />
-                            </td>
-                          );
-                        })}
-                        <td className="px-3 py-3.5 text-center">
-                          <span
-                            title={
-                              hasScore
-                                ? `Skor SAW: ${formatSawScore(sawRow.score, 4)}`
-                                : 'Lengkapi semua nilai kriteria'
-                            }
-                            className={`tabular inline-flex min-h-[36px] min-w-[56px] items-center justify-center rounded-lg px-2.5 text-xs font-bold ${
-                              hasScore
-                                ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-                                : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)]'
+                        </th>
+                      ))}
+                      <th className="whitespace-nowrap px-2 py-3 text-center font-semibold">Skor</th>
+                      <th className="w-12 whitespace-nowrap px-1.5 py-3 text-center font-semibold">
+                        Rank
+                      </th>
+                      <th className="whitespace-nowrap py-3 pl-2.5 pr-5 text-right font-semibold">
+                        Kelulusan
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-default)]">
+                    {filtered.map((a) => {
+                      const sawRow = sawLive.byAppId.get(a.id);
+                      const disabled = isLocked || a.statusBerkas !== 'Terverifikasi';
+                      const hasScore = sawRow?.score !== null && sawRow?.score !== undefined;
+                      return (
+                        <tr key={a.id} className="group transition hover:bg-[var(--bg-canvas)]">
+                          <td
+                            className={`sticky left-0 z-10 min-w-[184px] max-w-[220px] bg-white py-3 pl-5 pr-3 transition group-hover:bg-[var(--bg-canvas)] ${
+                              criteria.length > 5 ? 'shadow-[inset_-1px_0_0_0_var(--border-default)]' : ''
                             }`}
                           >
-                            {hasScore ? formatSawScore(sawRow.score, 3) : '—'}
-                          </span>
-                        </td>
-                        <td className="px-2.5 py-3.5 text-center">
-                          {sawRow?.rank ? (
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <Avatar name={a.nama} tone="blue" size="sm" />
+                              <div className="min-w-0 leading-tight">
+                                <p
+                                  title={a.nama}
+                                  className="truncate text-[13px] font-semibold text-[var(--ink-primary)]"
+                                >
+                                  {a.nama}
+                                </p>
+                                <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                                  {a.nim}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-2.5 py-3">
+                            <StatusBadge
+                              status={
+                                a.statusBerkas === 'Menunggu Verifikasi' ? 'Menunggu' : a.statusBerkas
+                              }
+                            />
+                          </td>
+                          {criteria.map((c) => {
+                            const val = getScoreDisplay(a, c);
+                            const over = isExceedingMax(val, c.nilaiMaks);
+                            return (
+                              <td key={c.id} className="px-1.5 py-3 text-center">
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  maxLength={8}
+                                  disabled={disabled}
+                                  aria-label={`${c.nama} ${a.nama}`}
+                                  value={val}
+                                  placeholder="—"
+                                  onChange={(e) => handleDraftChange(a.id, c.id, e.target.value)}
+                                  onBlur={() => commitDraft(a, c)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') e.currentTarget.blur();
+                                  }}
+                                  className={`input-field tabular mx-auto min-h-[36px] w-[58px] rounded-lg px-1.5 py-1 text-center text-xs font-semibold ${
+                                    over
+                                      ? 'border-[var(--status-warn-border)] bg-[var(--status-warn-bg)]'
+                                      : ''
+                                  }`}
+                                />
+                              </td>
+                            );
+                          })}
+                          <td className="whitespace-nowrap px-2 py-3 text-center">
                             <span
-                              className={`tabular text-xs ${
-                                sawRow.rank === 1
-                                  ? 'font-bold text-[var(--accent-primary)]'
-                                  : 'font-semibold text-[var(--ink-secondary)]'
+                              title={
+                                hasScore
+                                  ? `Skor SAW: ${formatSawScore(sawRow.score, 4)}`
+                                  : 'Lengkapi semua nilai kriteria'
+                              }
+                              className={`tabular inline-flex min-h-[36px] min-w-[54px] items-center justify-center rounded-lg px-2 text-xs font-bold ${
+                                hasScore
+                                  ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                                  : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)]'
                               }`}
                             >
-                              #{sawRow.rank}
+                              {hasScore ? formatSawScore(sawRow.score, 3) : '—'}
                             </span>
-                          ) : (
-                            <span className="text-xs text-[var(--ink-muted)]">—</span>
-                          )}
-                        </td>
-                        <td className="px-6 py-3.5 text-right">
-                          <select
-                            disabled={disabled || loading || busyToolbar}
-                            aria-label={`Kelulusan ${a.nama}`}
-                            value={a.statusKelulusan ?? ''}
-                            onChange={(e) => handleStatusChange(a, e.target.value)}
-                            className={`focus-ring min-h-[36px] w-auto min-w-[136px] rounded-lg border py-1 pl-2.5 pr-7 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
-                              a.statusKelulusan === 'Lulus'
-                                ? 'border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-fg)]'
-                                : a.statusKelulusan === 'Tidak Lulus'
-                                ? 'border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]'
-                                : 'border-[var(--border-default)] bg-white text-[var(--ink-secondary)]'
-                            }`}
-                          >
-                            <option value="">Pilih</option>
-                            <option value="Lulus">Lulus</option>
-                            <option value="Tidak Lulus">Tidak Lulus</option>
-                          </select>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                          </td>
+                          <td className="whitespace-nowrap px-1.5 py-3 text-center">
+                            {sawRow?.rank ? (
+                              <span
+                                className={`tabular text-xs ${
+                                  sawRow.rank === 1
+                                    ? 'font-bold text-[var(--accent-primary)]'
+                                    : 'font-semibold text-[var(--ink-secondary)]'
+                                }`}
+                              >
+                                #{sawRow.rank}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-[var(--ink-muted)]">—</span>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap py-3 pl-2.5 pr-5 text-right">
+                            <div className="relative inline-flex">
+                              <select
+                                disabled={disabled || loading || busyToolbar}
+                                aria-label={`Kelulusan ${a.nama}`}
+                                value={a.statusKelulusan ?? ''}
+                                onChange={(e) => handleStatusChange(a, e.target.value)}
+                                className={`focus-ring min-h-[36px] min-w-[116px] cursor-pointer appearance-none rounded-lg border py-1 pl-2.5 pr-7 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+                                  a.statusKelulusan === 'Lulus'
+                                    ? 'border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-fg)]'
+                                    : a.statusKelulusan === 'Tidak Lulus'
+                                    ? 'border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]'
+                                    : 'border-[var(--border-default)] bg-white text-[var(--ink-secondary)]'
+                                }`}
+                              >
+                                <option value="">Pilih</option>
+                                <option value="Lulus">Lulus</option>
+                                <option value="Tidak Lulus">Tidak Lulus</option>
+                              </select>
+                              <ChevronDown
+                                className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 opacity-65"
+                                aria-hidden="true"
+                              />
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {criteria.length > 5 && (
+                <div className="border-t border-[var(--border-default)] bg-[var(--bg-canvas)] px-5 py-2 text-[11px] text-[var(--ink-muted)]">
+                  Geser tabel ke samping untuk mengisi seluruh {criteria.length} kriteria (kolom
+                  Mahasiswa tetap menempel di kiri).
+                </div>
+              )}
             </section>
 
             {/* Mobile & Tablet Cards */}

@@ -26,6 +26,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
   const {
     currentUser,
     activePeriod,
+    semesters,
     activeSemester,
     selectedSemester,
     applicants,
@@ -114,10 +115,6 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
   const activeDay = dayFilter === 'Semua' || dayOptions.includes(dayFilter) ? dayFilter : 'Semua';
   const visibleClasses =
     activeDay === 'Semua' ? classes : classes.filter((c) => c.hari === activeDay);
-  const headerStatus =
-    !isKoordinator && pengesahan.status === 'Perlu Revisi'
-      ? 'Menunggu Pengesahan'
-      : pengesahan.status;
 
   const getClassConflict = (cls) => {
     if ((cls.asisten || []).some((a) => a.id === currentUser?.id)) {
@@ -248,14 +245,16 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
     <DashboardLayout
       role={role}
       title="Jadwal Mengajar"
-      subtitle={semesterView?.nama ? `Semester ${semesterView.nama}` : undefined}
+      subtitle={
+        !(isKoordinator && semesters.length > 1) && semesterView?.nama
+          ? `Semester ${semesterView.nama}`
+          : undefined
+      }
       switcherMode={isKoordinator ? 'semester' : 'none'}
       headerRight={
         isKoordinator && pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi ? (
           <RevisionBadge note={pengesahan.catatanRevisi} periodName={semesterView?.nama} />
-        ) : (
-          <StatusBadge status={headerStatus} showDot />
-        )
+        ) : null
       }
     >
       <div className="space-y-5">
