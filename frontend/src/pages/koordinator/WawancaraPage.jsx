@@ -55,7 +55,6 @@ export default function WawancaraPage() {
     selectedPeriod,
     selectedPeriodId,
     loading,
-    pengesahan,
     setInterviewSchedule,
     setInterviewStatus,
   } = useApp();
@@ -81,7 +80,7 @@ export default function WawancaraPage() {
   const [compareModal, setCompareModal] = useState(null);
 
   const todayWib = getTodayIsoWib();
-  const isPeriodLocked = pengesahan.status === 'Disahkan';
+  const isPeriodLocked = Boolean(selectedPeriod?.isFinalized);
 
   useEffect(() => {
     setQuery('');
@@ -241,7 +240,7 @@ export default function WawancaraPage() {
         {isPeriodLocked && (
           <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-success-fg)]">
             <Lock className="h-4 w-4 shrink-0" />
-            <span>Terkunci — jadwal periode ini sudah disahkan.</span>
+            <span>Periode OR ini sudah selesai dan terkunci.</span>
           </div>
         )}
 

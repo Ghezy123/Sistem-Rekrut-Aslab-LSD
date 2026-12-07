@@ -20,8 +20,8 @@ import { useApp, formatTimeDisplay } from '../../context/AppContext';
 export default function PengesahanJadwalPage() {
   const {
     classes,
-    selectedPeriod,
-    selectedPeriodId,
+    selectedSemester,
+    selectedSemesterId,
     loading,
     pengesahan,
     approveAllSchedules,
@@ -44,7 +44,7 @@ export default function PengesahanJadwalPage() {
     setConfirmApproveOpen(false);
     setRevNote('');
     setRevErr('');
-  }, [selectedPeriodId]);
+  }, [selectedSemesterId]);
 
   const isApproved = pengesahan.status === 'Disahkan';
   const readyClasses = classes.filter((c) => (c.asisten || []).length >= c.minAsisten);
@@ -109,7 +109,8 @@ export default function PengesahanJadwalPage() {
     <DashboardLayout
       role="kepala"
       title="Pengesahan Jadwal"
-      subtitle={selectedPeriod?.nama ? `Periode ${selectedPeriod.nama}` : undefined}
+      subtitle={selectedSemester?.nama ? `Semester ${selectedSemester.nama}` : undefined}
+      switcherMode="semester"
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
           {pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi && (
@@ -117,7 +118,7 @@ export default function PengesahanJadwalPage() {
               title="Catatan Revisi Terkirim"
               subtitle="Dikirim ke Koordinator Lab"
               note={pengesahan.catatanRevisi}
-              periodName={selectedPeriod?.nama}
+              periodName={selectedSemester?.nama}
               onClear={handleClearRevision}
               clearing={clearingRev}
             />
@@ -174,7 +175,7 @@ export default function PengesahanJadwalPage() {
             <Lock className="h-4 w-4 shrink-0" />
             <span className="min-w-0 break-words">
               Disahkan{pengesahan.disahkanOleh ? ` oleh ${pengesahan.disahkanOleh}` : ''}
-              {pengesahan.tanggal ? ` (${pengesahan.tanggal})` : ''}. Data periode terkunci.
+              {pengesahan.tanggal ? ` (${pengesahan.tanggal})` : ''}. Jadwal semester terkunci.
             </span>
           </div>
         )}
@@ -364,7 +365,7 @@ export default function PengesahanJadwalPage() {
         onClose={() => setConfirmApproveOpen(false)}
         onConfirm={handleApprove}
         title="Sahkan Daftar Asisten"
-        message={`Sahkan daftar asisten ${selectedPeriod?.nama || 'periode ini'}? Jadwal & nilai akan terkunci dan periode otomatis ditutup.`}
+        message={`Sahkan daftar asisten semester ${selectedSemester?.nama || 'ini'}? Jadwal mengajar semester ini akan terkunci secara permanen.`}
         confirmLabel="Ya, Sahkan"
         tone="primary"
       />

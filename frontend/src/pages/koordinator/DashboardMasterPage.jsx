@@ -7,6 +7,7 @@ import {
   AlertCircle,
   Lock,
   Users,
+  CheckCircle2,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import ClassAssistantsModal from '../../components/ClassAssistantsModal';
@@ -47,6 +48,14 @@ const EMPTY_PERIOD = {
   origTanggalTutup: '',
   origStatus: 'Dibuka',
   status: 'Dibuka',
+  isFinalized: false,
+};
+
+const EMPTY_SEMESTER = {
+  id: '',
+  nama: '',
+  tanggalMulai: '',
+  tanggalSelesai: '',
   isApproved: false,
 };
 
@@ -56,13 +65,19 @@ export default function DashboardMasterPage() {
     upgradingSchedules,
     periods,
     selectedPeriod,
-    selectedPeriodId,
+    semesters,
+    selectedSemester,
+    selectedSemesterId,
     loading,
     selectPeriod,
+    selectSemester,
     classes,
     pengesahan,
     savePeriod,
     deletePeriod,
+    finalizePeriod,
+    saveSemester,
+    deleteSemester,
     saveClass,
     deleteClass,
   } = useApp();
@@ -72,11 +87,16 @@ export default function DashboardMasterPage() {
   const [periodForm, setPeriodForm] = useState(EMPTY_PERIOD);
   const [periodErr, setPeriodErr] = useState('');
 
+  const [semesterModal, setSemesterModal] = useState(false);
+  const [semesterForm, setSemesterForm] = useState(EMPTY_SEMESTER);
+  const [semesterErr, setSemesterErr] = useState('');
+
   const [classModal, setClassModal] = useState(false);
   const [classForm, setClassForm] = useState(EMPTY_CLASS);
   const [classErr, setClassErr] = useState('');
 
-  const [confirmDelete, setConfirmDelete] = useState(null); // { type: 'class'|'period', id, label }
+  const [confirmDelete, setConfirmDelete] = useState(null); // { type: 'class'|'period'|'semester', id, label }
+  const [confirmFinalize, setConfirmFinalize] = useState(null); // { id, nama }
   const [manageClassId, setManageClassId] = useState('');
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -87,12 +107,13 @@ export default function DashboardMasterPage() {
     setClassErr('');
     setConfirmDelete(null);
     setManageClassId('');
-  }, [selectedPeriodId]);
+  }, [selectedSemesterId]);
 
   const managedClass = manageClassId ? classes.find((c) => c.id === manageClassId) || null : null;
 
   const isLocked = pengesahan.status === 'Disahkan';
-  const unfinishedPeriod = periods.find((p) => !p.isApproved) || null;
+  const unfinishedPeriod = periods.find((p) => !p.isFinalized) || null;
+  const unfinishedSemester = semesters.find((s) => !s.isApproved) || null;
   const waitingCount = applicants.filter((a) => a.statusBerkas === 'Menunggu Verifikasi').length;
   const verifiedCount = applicants.filter((a) => a.statusBerkas === 'Terverifikasi').length;
   const magangCount =
@@ -111,7 +132,7 @@ export default function DashboardMasterPage() {
   );
 
   const openPeriodModal = (period = null) => {
-    if (period?.isApproved || (!period && unfinishedPeriod) || loading) return;
+    if (period?.isFinalized || (!period && unfinishedPeriod) || loading) return;
     setPeriodErr('');
     setPeriodForm(
       period
@@ -123,11 +144,28 @@ export default function DashboardMasterPage() {
             origTanggalTutup: period.tanggalTutup,
             origStatus: period.status,
             status: period.status,
-            isApproved: Boolean(period.isApproved),
+            isFinalized: Boolean(period.isFinalized),
           }
         : EMPTY_PERIOD
     );
     setPeriodModal(true);
+  };
+
+  const openSemesterModal = (semester = null) => {
+    if (semester?.isApproved || (!semester && unfinishedSemester) || loading) return;
+    setSemesterErr('');
+    setSemesterForm(
+      semester
+        ? {
+            id: semester.id,
+            nama: semester.nama,
+            tanggalMulai: semester.tanggalMulai || '',
+            tanggalSelesai: semester.tanggalSelesai || '',
+            isApproved: Boolean(semester.isApproved),
+          }
+        : EMPTY_SEMESTER
+    );
+    setSemesterModal(true);
   };
 
   const openClassModal = (cls = null) => {
@@ -155,7 +193,7 @@ export default function DashboardMasterPage() {
   const isCloseDatePast = Boolean(periodForm.tanggalTutup && periodForm.tanggalTutup < todayWib);
   const isAutoReopened = Boolean(
     periodForm.id &&
-      !periodForm.isApproved &&
+      !periodForm.isFinalized &&
       periodForm.origStatus === 'Ditutup' &&
       periodForm.tanggalTutup &&
       periodForm.tanggalTutup >= todayWib &&
@@ -227,11 +265,49 @@ export default function DashboardMasterPage() {
     }
   };
 
+  const handleSaveSemester = async (e) => {
+    e.preventDefault();
+    if (savingRef.current || saving) return;
+    if (!semesterForm.nama.trim()) {
+      return setSemesterErr('Nama semester wajib diisi.');
+    }
+    if (
+      semesterForm.tanggalMulai &&
+      semesterForm.tanggalSelesai &&
+      semesterForm.tanggalMulai > semesterForm.tanggalSelesai
+    ) {
+      return setSemesterErr('Tanggal selesai harus sama atau setelah tanggal mulai.');
+    }
+    savingRef.current = true;
+    setSaving(true);
+    setSemesterErr('');
+    try {
+      const res = await saveSemester({
+        id: semesterForm.id || undefined,
+        nama: semesterForm.nama,
+        tanggalMulai: semesterForm.tanggalMulai || null,
+        tanggalSelesai: semesterForm.tanggalSelesai || null,
+      });
+      if (!res.ok) return setSemesterErr(res.error);
+      setSemesterModal(false);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
   const handleConfirmDelete = async () => {
     if (!confirmDelete) return;
     if (confirmDelete.type === 'class') await deleteClass(confirmDelete.id);
+    else if (confirmDelete.type === 'semester') await deleteSemester(confirmDelete.id);
     else await deletePeriod(confirmDelete.id);
     setConfirmDelete(null);
+  };
+
+  const handleConfirmFinalize = async () => {
+    if (!confirmFinalize) return;
+    await finalizePeriod(confirmFinalize.id);
+    setConfirmFinalize(null);
   };
 
   const kpis = [
@@ -265,11 +341,12 @@ export default function DashboardMasterPage() {
     <DashboardLayout
       role="koordinator"
       title="Dashboard"
+      switcherMode="none"
       headerRight={
         pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi ? (
           <RevisionBadge
             note={pengesahan.catatanRevisi}
-            periodName={selectedPeriod?.nama}
+            periodName={selectedSemester?.nama}
           />
         ) : null
       }
@@ -278,7 +355,9 @@ export default function DashboardMasterPage() {
         {isLocked && (
           <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-success-fg)]">
             <Lock className="h-4 w-4 shrink-0" />
-            <span>Jadwal {selectedPeriod?.nama || ''} sudah disahkan dan terkunci.</span>
+            <span>
+              Jadwal semester {selectedSemester?.nama || ''} sudah disahkan dan terkunci.
+            </span>
           </div>
         )}
 
@@ -295,87 +374,193 @@ export default function DashboardMasterPage() {
           ))}
         </section>
 
-        {/* Periode Chips */}
-        <section className="space-y-2">
-          <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-            Periode Rekrutmen
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {periods.length === 0 ? (
-              <span className="text-xs text-[var(--ink-secondary)]">Belum ada periode.</span>
-            ) : (
-              periods.map((p) => {
-                const isViewing = p.id === selectedPeriod?.id;
-                return (
-                  <div
-                    key={p.id}
-                    className={`inline-flex max-w-full items-center gap-1.5 rounded-full border py-1 pl-3.5 pr-1.5 text-xs shadow-surface transition ${
-                      isViewing
-                        ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]'
-                        : 'border-[var(--border-default)] bg-white'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={() => selectPeriod(p.id)}
-                      className={`truncate font-semibold disabled:opacity-60 ${
+        {/* Independent Switchers: Periode OR vs Semester Praktikum */}
+        <div className="grid gap-4 lg:grid-cols-2">
+          {/* Periode OR Chips */}
+          <section className="space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+              Periode OR
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {periods.length === 0 ? (
+                <span className="text-xs text-[var(--ink-secondary)]">Belum ada periode OR.</span>
+              ) : (
+                periods.map((p) => {
+                  const isViewing = p.id === selectedPeriod?.id;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`inline-flex max-w-full items-center gap-1.5 rounded-full border py-1 pl-3.5 pr-1.5 text-xs shadow-surface transition ${
                         isViewing
-                          ? 'text-[var(--accent-primary)]'
-                          : 'text-[var(--ink-primary)] hover:text-[var(--accent-primary)]'
+                          ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]'
+                          : 'border-[var(--border-default)] bg-white'
                       }`}
-                      title="Tampilkan data periode ini"
                     >
-                      {p.nama}
-                    </button>
-                    <StatusBadge status={p.isApproved ? 'Disahkan' : p.status} />
-                    <button
-                      type="button"
-                      disabled={Boolean(p.isApproved) || loading}
-                      onClick={() => openPeriodModal(p)}
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-white hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-35"
-                      aria-label={`Edit periode ${p.nama}`}
-                      title={
-                        p.isApproved ? 'Terkunci (jadwal periode sudah disahkan)' : 'Edit periode'
-                      }
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => selectPeriod(p.id)}
+                        className={`truncate font-semibold disabled:opacity-60 ${
+                          isViewing
+                            ? 'text-[var(--accent-primary)]'
+                            : 'text-[var(--ink-primary)] hover:text-[var(--accent-primary)]'
+                        }`}
+                        title="Tampilkan data rekrutmen periode ini"
+                      >
+                        {p.nama}
+                      </button>
+                      <StatusBadge status={p.isFinalized ? 'Selesai' : p.status} />
+                      {!p.isFinalized && (
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => setConfirmFinalize({ id: p.id, nama: p.nama })}
+                          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--status-success-bg)] hover:text-[var(--status-success-fg)] disabled:cursor-not-allowed disabled:opacity-35"
+                          aria-label={`Selesaikan periode OR ${p.nama}`}
+                          title="Tandai periode OR selesai & kunci"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={Boolean(p.isFinalized) || loading}
+                        onClick={() => openPeriodModal(p)}
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-white hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-35"
+                        aria-label={`Edit periode OR ${p.nama}`}
+                        title={
+                          p.isFinalized ? 'Terkunci (periode OR sudah selesai)' : 'Edit periode OR'
+                        }
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(p.isFinalized) || loading}
+                        onClick={() => setConfirmDelete({ type: 'period', id: p.id, label: p.nama })}
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-fg)] disabled:cursor-not-allowed disabled:opacity-35"
+                        aria-label={`Hapus periode OR ${p.nama}`}
+                        title={
+                          p.isFinalized ? 'Terkunci (periode OR sudah selesai)' : 'Hapus periode OR'
+                        }
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+              <button
+                type="button"
+                disabled={loading || Boolean(unfinishedPeriod)}
+                onClick={() => openPeriodModal(null)}
+                title={
+                  unfinishedPeriod
+                    ? `Tandai selesai ${unfinishedPeriod.nama} terlebih dahulu sebelum membuat periode OR baru`
+                    : 'Tambah periode OR baru'
+                }
+                aria-label="Tambah periode OR baru"
+                className={`focus-ring inline-flex h-[38px] shrink-0 items-center justify-center rounded-full border border-dashed border-[var(--border-strong)] bg-white text-xs font-medium text-[var(--ink-secondary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[var(--border-strong)] disabled:hover:bg-white disabled:hover:text-[var(--ink-secondary)] ${
+                  periods.length > 0 ? 'w-[38px]' : 'gap-1.5 px-3.5'
+                }`}
+              >
+                <Plus className="h-4 w-4" />
+                {periods.length === 0 && <span>Periode OR</span>}
+              </button>
+            </div>
+          </section>
+
+          {/* Semester Praktikum Chips */}
+          <section className="space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+              Semester Praktikum
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {semesters.length === 0 ? (
+                <span className="text-xs text-[var(--ink-secondary)]">Belum ada semester.</span>
+              ) : (
+                semesters.map((s) => {
+                  const isViewing = s.id === selectedSemester?.id;
+                  const semBadge = s.isApproved
+                    ? 'Disahkan'
+                    : s.approvalStatus === 'Perlu Revisi'
+                    ? 'Perlu Revisi'
+                    : 'Aktif';
+                  return (
+                    <div
+                      key={s.id}
+                      className={`inline-flex max-w-full items-center gap-1.5 rounded-full border py-1 pl-3.5 pr-1.5 text-xs shadow-surface transition ${
+                        isViewing
+                          ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]'
+                          : 'border-[var(--border-default)] bg-white'
+                      }`}
                     >
-                      <Pencil className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={Boolean(p.isApproved) || loading}
-                      onClick={() => setConfirmDelete({ type: 'period', id: p.id, label: p.nama })}
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-fg)] disabled:cursor-not-allowed disabled:opacity-35"
-                      aria-label={`Hapus periode ${p.nama}`}
-                      title={
-                        p.isApproved ? 'Terkunci (jadwal periode sudah disahkan)' : 'Hapus periode'
-                      }
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                );
-              })
-            )}
-            <button
-              type="button"
-              disabled={loading || Boolean(unfinishedPeriod)}
-              onClick={() => openPeriodModal(null)}
-              title={
-                unfinishedPeriod
-                  ? `Sahkan periode ${unfinishedPeriod.nama} terlebih dahulu sebelum membuat periode baru`
-                  : 'Tambah periode baru'
-              }
-              aria-label="Tambah periode baru"
-              className={`focus-ring inline-flex h-[38px] shrink-0 items-center justify-center rounded-full border border-dashed border-[var(--border-strong)] bg-white text-xs font-medium text-[var(--ink-secondary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[var(--border-strong)] disabled:hover:bg-white disabled:hover:text-[var(--ink-secondary)] ${
-                periods.length > 0 ? 'w-[38px]' : 'gap-1.5 px-3.5'
-              }`}
-            >
-              <Plus className="h-4 w-4" />
-              {periods.length === 0 && <span>Periode Baru</span>}
-            </button>
-          </div>
-        </section>
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => selectSemester(s.id)}
+                        className={`truncate font-semibold disabled:opacity-60 ${
+                          isViewing
+                            ? 'text-[var(--accent-primary)]'
+                            : 'text-[var(--ink-primary)] hover:text-[var(--accent-primary)]'
+                        }`}
+                        title="Tampilkan kelas praktikum semester ini"
+                      >
+                        {s.nama}
+                      </button>
+                      <StatusBadge status={semBadge} />
+                      <button
+                        type="button"
+                        disabled={Boolean(s.isApproved) || loading}
+                        onClick={() => openSemesterModal(s)}
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-white hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-35"
+                        aria-label={`Edit semester ${s.nama}`}
+                        title={
+                          s.isApproved ? 'Terkunci (jadwal semester sudah disahkan)' : 'Edit semester'
+                        }
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(s.isApproved) || loading}
+                        onClick={() =>
+                          setConfirmDelete({ type: 'semester', id: s.id, label: s.nama })
+                        }
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-fg)] disabled:cursor-not-allowed disabled:opacity-35"
+                        aria-label={`Hapus semester ${s.nama}`}
+                        title={
+                          s.isApproved
+                            ? 'Terkunci (jadwal semester sudah disahkan)'
+                            : 'Hapus semester'
+                        }
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+              <button
+                type="button"
+                disabled={loading || Boolean(unfinishedSemester)}
+                onClick={() => openSemesterModal(null)}
+                title={
+                  unfinishedSemester
+                    ? `Sahkan semester ${unfinishedSemester.nama} terlebih dahulu sebelum membuat semester baru`
+                    : 'Tambah semester praktikum baru'
+                }
+                aria-label="Tambah semester baru"
+                className={`focus-ring inline-flex h-[38px] shrink-0 items-center justify-center rounded-full border border-dashed border-[var(--border-strong)] bg-white text-xs font-medium text-[var(--ink-secondary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[var(--border-strong)] disabled:hover:bg-white disabled:hover:text-[var(--ink-secondary)] ${
+                  semesters.length > 0 ? 'w-[38px]' : 'gap-1.5 px-3.5'
+                }`}
+              >
+                <Plus className="h-4 w-4" />
+                {semesters.length === 0 && <span>Semester Baru</span>}
+              </button>
+            </div>
+          </section>
+        </div>
 
         {/* Search & Add Class Toolbar */}
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
@@ -392,14 +577,14 @@ export default function DashboardMasterPage() {
           </div>
           <button
             type="button"
-            disabled={isLocked || !selectedPeriod || loading}
+            disabled={isLocked || !selectedSemester || loading}
             onClick={() => openClassModal(null)}
             className="btn-primary w-full sm:w-auto"
             title={
-              !selectedPeriod
-                ? 'Buat periode terlebih dahulu'
+              !selectedSemester
+                ? 'Buat semester praktikum terlebih dahulu'
                 : isLocked
-                ? 'Terkunci karena jadwal sudah disahkan'
+                ? 'Terkunci karena jadwal semester sudah disahkan'
                 : 'Tambah kelas praktikum'
             }
           >
@@ -414,11 +599,11 @@ export default function DashboardMasterPage() {
             title={classes.length === 0 ? 'Belum ada kelas praktikum' : 'Kelas tidak ditemukan'}
             description={
               classes.length === 0
-                ? 'Tambahkan kelas praktikum untuk periode ini.'
+                ? 'Tambahkan kelas praktikum untuk semester ini.'
                 : 'Coba ubah kata kunci pencarian.'
             }
             action={
-              classes.length === 0 && !isLocked && selectedPeriod ? (
+              classes.length === 0 && !isLocked && selectedSemester ? (
                 <button type="button" onClick={() => openClassModal(null)} className="btn-primary">
                   <Plus className="h-4 w-4" />
                   Tambah Kelas
@@ -583,11 +768,11 @@ export default function DashboardMasterPage() {
         )}
       </div>
 
-      {/* Modal Periode */}
+      {/* Modal Periode OR */}
       <Modal
         open={periodModal}
         onClose={saving ? () => {} : () => setPeriodModal(false)}
-        title={periodForm.id ? 'Edit Periode' : 'Periode Baru'}
+        title={periodForm.id ? 'Edit Periode OR' : 'Periode OR Baru'}
       >
         <form onSubmit={handleSavePeriod} className="space-y-4" noValidate>
           {periodErr && (
@@ -613,7 +798,7 @@ export default function DashboardMasterPage() {
                 setPeriodForm({ ...periodForm, nama: e.target.value });
                 if (periodErr) setPeriodErr('');
               }}
-              placeholder="Contoh: Genap 2026/2027"
+              placeholder="Contoh: OR LSD 2026"
               className="input-field"
               required
             />
@@ -654,7 +839,7 @@ export default function DashboardMasterPage() {
                       nextStatus = 'Ditutup';
                     } else if (
                       prev.id &&
-                      !prev.isApproved &&
+                      !prev.isFinalized &&
                       prev.origStatus === 'Ditutup' &&
                       nextClose &&
                       nextClose >= todayWib &&
@@ -685,9 +870,9 @@ export default function DashboardMasterPage() {
               }}
               className="input-field"
             >
-              <option value="Dibuka" disabled={Boolean(periodForm.isApproved) || isCloseDatePast}>
+              <option value="Dibuka" disabled={Boolean(periodForm.isFinalized) || isCloseDatePast}>
                 Dibuka
-                {periodForm.isApproved
+                {periodForm.isFinalized
                   ? ' (Terkunci)'
                   : isCloseDatePast
                   ? ' (Tanggal lewat)'
@@ -704,8 +889,8 @@ export default function DashboardMasterPage() {
                   : 'text-[var(--ink-muted)]'
               }`}
             >
-              {periodForm.isApproved
-                ? 'Periode sudah disahkan Kepala Lab dan tidak dapat dibuka ulang.'
+              {periodForm.isFinalized
+                ? 'Periode OR sudah selesai dan tidak dapat dibuka ulang.'
                 : isCloseDatePast
                 ? 'Otomatis ditutup karena tanggal tutup sudah lewat.'
                 : isAutoReopened
@@ -887,11 +1072,108 @@ export default function DashboardMasterPage() {
         </form>
       </Modal>
 
+      {/* Modal Semester Praktikum */}
+      <Modal
+        open={semesterModal}
+        onClose={saving ? () => {} : () => setSemesterModal(false)}
+        title={semesterForm.id ? 'Edit Semester' : 'Semester Baru'}
+      >
+        <form onSubmit={handleSaveSemester} className="space-y-4" noValidate>
+          {semesterErr && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{semesterErr}</span>
+            </div>
+          )}
+          <div>
+            <label htmlFor="m-sem-nama" className="mb-1.5 block text-xs font-semibold">
+              Nama Semester
+            </label>
+            <input
+              id="m-sem-nama"
+              type="text"
+              maxLength={60}
+              disabled={saving}
+              value={semesterForm.nama}
+              onChange={(e) => {
+                setSemesterForm({ ...semesterForm, nama: e.target.value });
+                if (semesterErr) setSemesterErr('');
+              }}
+              placeholder="Contoh: Ganjil 2027/2028"
+              className="input-field"
+              required
+            />
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="m-sem-mulai" className="mb-1.5 block text-xs font-semibold">
+                Tanggal Mulai <span className="font-normal text-[var(--ink-muted)]">(opsional)</span>
+              </label>
+              <input
+                id="m-sem-mulai"
+                type="date"
+                disabled={saving}
+                value={semesterForm.tanggalMulai}
+                onChange={(e) => {
+                  setSemesterForm({ ...semesterForm, tanggalMulai: e.target.value });
+                  if (semesterErr) setSemesterErr('');
+                }}
+                className="input-field tabular"
+              />
+            </div>
+            <div>
+              <label htmlFor="m-sem-selesai" className="mb-1.5 block text-xs font-semibold">
+                Tanggal Selesai{' '}
+                <span className="font-normal text-[var(--ink-muted)]">(opsional)</span>
+              </label>
+              <input
+                id="m-sem-selesai"
+                type="date"
+                min={semesterForm.tanggalMulai || undefined}
+                disabled={saving}
+                value={semesterForm.tanggalSelesai}
+                onChange={(e) => {
+                  setSemesterForm({ ...semesterForm, tanggalSelesai: e.target.value });
+                  if (semesterErr) setSemesterErr('');
+                }}
+                className="input-field tabular"
+              />
+            </div>
+          </div>
+          <div className="modal-footer">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => setSemesterModal(false)}
+              className="btn-outline w-full sm:w-auto"
+            >
+              Batal
+            </button>
+            <button type="submit" disabled={saving} className="btn-primary w-full sm:w-auto">
+              {saving ? 'Menyimpan…' : 'Simpan'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
       <ClassAssistantsModal
         open={Boolean(managedClass)}
         onClose={() => setManageClassId('')}
         cls={managedClass}
         isLocked={isLocked}
+      />
+
+      <ConfirmModal
+        open={Boolean(confirmFinalize)}
+        onClose={() => setConfirmFinalize(null)}
+        onConfirm={handleConfirmFinalize}
+        title="Selesaikan Periode OR"
+        message={`Tandai "${confirmFinalize?.nama || ''}" selesai? Data berkas, wawancara, upgrading, kriteria & nilai SAW akan dikunci permanen agar Anda dapat membuka periode OR baru.`}
+        confirmLabel="Ya, Selesaikan"
+        tone="primary"
       />
 
       <ConfirmModal

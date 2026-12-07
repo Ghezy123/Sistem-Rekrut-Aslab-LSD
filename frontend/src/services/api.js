@@ -108,8 +108,14 @@ function sanitizeHonor(raw) {
 }
 
 function getDefaultPeriodId(periods = []) {
-  const active = periods.find((p) => p.status === 'Dibuka') || periods[0];
-  return active?.id || '';
+  const open = periods.find((p) => p.status === 'Dibuka' && !p.isFinalized);
+  const running = periods.find((p) => !p.isFinalized);
+  return (open || running || periods[0])?.id || '';
+}
+
+function getDefaultSemesterId(semesters = []) {
+  const running = semesters.find((s) => !s.isApproved);
+  return (running || semesters[0])?.id || '';
 }
 
 function resolvePeriodId(db, requestedId) {
@@ -117,6 +123,16 @@ function resolvePeriodId(db, requestedId) {
     return requestedId;
   }
   return getDefaultPeriodId(db.periods);
+}
+
+function resolveSemesterId(db, requestedId) {
+  const list = Array.isArray(db.semesters) ? db.semesters : [];
+  if (requestedId && list.some((s) => s.id === requestedId)) {
+    return requestedId;
+  }
+  return getDefaultSemesterId(
+    list.map((s) => ({ ...s, isApproved: isPeriodApproved(db, s.id) }))
+  );
 }
 
 function getPeriodApproval(db, periodeId) {
@@ -149,14 +165,32 @@ function normalizeDb(raw) {
     }));
   if (validUsers.length === 0) return null;
 
-  const periods = Array.isArray(raw.periods) ? raw.periods : [];
+  const periods = Array.isArray(raw.periods)
+    ? raw.periods.map((p) => ({
+        ...p,
+        isFinalized: Boolean(p?.isFinalized),
+        finalizedAt: p?.finalizedAt || null,
+      }))
+    : [];
   const defaultPeriodId = getDefaultPeriodId(periods);
 
-  // Backfill legacy global classes into default period
+  const semesters =
+    Array.isArray(raw.semesters) && raw.semesters.length > 0
+      ? raw.semesters
+      : periods.map((p) => ({
+          id: p.id,
+          nama: p.nama,
+          tanggalMulai: p.tanggalMulai || null,
+          tanggalSelesai: p.tanggalTutup || null,
+        }));
+  const defaultSemesterId = semesters[0]?.id || defaultPeriodId;
+
+  // Backfill legacy global classes into default semester
   const classes = Array.isArray(raw.classes)
     ? raw.classes.map((c) => ({
         ...c,
-        periodeId: c?.periodeId || defaultPeriodId,
+        semesterId: c?.semesterId || c?.periodeId || defaultSemesterId,
+        periodeId: c?.semesterId || c?.periodeId || defaultSemesterId,
         minAsisten: Math.max(6, Math.min(50, Math.round(Number(c?.minAsisten) || 6))),
         asisten: Array.isArray(c?.asisten) ? c.asisten : [],
       }))
@@ -199,6 +233,7 @@ function normalizeDb(raw) {
     seedVersion: Number(raw.seedVersion) || 1,
     users: validUsers,
     periods,
+    semesters,
     classes,
     applications,
     pengesahanByPeriod,
@@ -237,6 +272,16 @@ async function createInitialLocalDb() {
         tanggalMulai: '2026-12-01',
         tanggalTutup: '2026-12-20',
         status: 'Dibuka',
+        isFinalized: false,
+        finalizedAt: null,
+      },
+    ],
+    semesters: [
+      {
+        id: initialPeriodId,
+        nama: 'Genap 2026/2027',
+        tanggalMulai: '2026-12-01',
+        tanggalSelesai: '2026-12-20',
       },
     ],
     classes: [],
@@ -847,17 +892,22 @@ export const api = {
     return { schedules: cleanSchedules, updatedAt: new Date().toISOString(), changeReason: alasan, conflicts: [] };
   },
 
-  /* ---------------- BOOTSTRAP DATA (SCOPED PER PERIOD) ---------------- */
-  async fetchWorkspaceState(actor, requestedPeriodId = '') {
+  /* ---------------- BOOTSTRAP DATA (DECOUPLED: OR PERIOD vs PRAKTIKUM SEMESTER) ---------------- */
+  async fetchWorkspaceState(actor, requestedPeriodId = '', requestedSemesterId = '') {
     if (IS_REMOTE_API) {
-      const qs =
+      const pQs =
         actor.role !== 'mahasiswa' && requestedPeriodId
           ? `?periodeId=${enc(requestedPeriodId)}`
+          : '';
+      const sQs =
+        actor.role !== 'mahasiswa' && requestedSemesterId
+          ? `?semesterId=${enc(requestedSemesterId)}`
           : '';
       const isAdmin = actor.role === 'admin';
       const hasPersonalSchedule = actor.role === 'mahasiswa' || actor.role === 'koordinator';
       const [
         periodsRes,
+        semestersRes,
         classesRes,
         appsRes,
         approvalRes,
@@ -871,18 +921,19 @@ export const api = {
         criteriaRes,
       ] = await Promise.all([
         http.get('/periods'),
-        isAdmin ? Promise.resolve([]) : http.get(`/classes${qs}`),
+        http.get('/semesters'),
+        isAdmin ? Promise.resolve([]) : http.get(`/classes${sQs}`),
         actor.role === 'mahasiswa'
           ? http.get('/applications/me').then((r) => {
               const d = r?.data ?? r;
               return d ? (Array.isArray(d) ? d : [d]) : [];
             })
           : ['koordinator', 'kepala'].includes(actor.role)
-          ? http.get(`/applications${qs}`)
+          ? http.get(`/applications${pQs}`)
           : Promise.resolve([]),
-        isAdmin ? Promise.resolve({ ...DEFAULT_APPROVAL }) : http.get(`/approvals/current${qs}`),
+        isAdmin ? Promise.resolve({ ...DEFAULT_APPROVAL }) : http.get(`/approvals/current${sQs}`),
         actor.role === 'kepala'
-          ? http.get(`/honorarium/config${qs}`)
+          ? http.get(`/honorarium/config${sQs}`)
           : Promise.resolve({ ...DEFAULT_HONOR }),
         http.get('/notifications').catch(() => []),
         isAdmin ? http.get('/users') : Promise.resolve([]),
@@ -892,10 +943,10 @@ export const api = {
         hasPersonalSchedule
           ? http.get('/auth/schedules').catch(() => ({ schedules: [], updatedAt: null, changeReason: '' }))
           : Promise.resolve({ schedules: [], updatedAt: null, changeReason: '' }),
-        isAdmin ? Promise.resolve([]) : http.get(`/upgrading-schedules${qs}`).catch(() => []),
+        isAdmin ? Promise.resolve([]) : http.get(`/upgrading-schedules${pQs}`).catch(() => []),
         actor.role === 'koordinator' ? http.get('/interviewers').catch(() => []) : Promise.resolve([]),
         ['koordinator', 'kepala'].includes(actor.role)
-          ? http.get(`/criteria${qs}`).catch(() => [])
+          ? http.get(`/criteria${pQs}`).catch(() => [])
           : Promise.resolve([]),
       ]);
 
@@ -907,10 +958,20 @@ export const api = {
           ? requestedPeriodId
           : getDefaultPeriodId(periods);
 
+      const rawSemesters = unwrap(semestersRes);
+      const semesters = Array.isArray(rawSemesters) ? rawSemesters : [];
+      const resolvedSemesterId =
+        actor.role !== 'mahasiswa' && requestedSemesterId && semesters.some((s) => s.id === requestedSemesterId)
+          ? requestedSemesterId
+          : getDefaultSemesterId(semesters);
+
       const rawClasses = unwrap(classesRes);
       const classes =
-        resolvedPeriodId && Array.isArray(rawClasses)
-          ? rawClasses.filter((c) => !c.periodeId || c.periodeId === resolvedPeriodId)
+        resolvedSemesterId && Array.isArray(rawClasses)
+          ? rawClasses.filter((c) => {
+              const sid = c.semesterId || c.periodeId;
+              return !sid || sid === resolvedSemesterId;
+            })
           : [];
 
       const rawApps = unwrap(appsRes);
@@ -930,8 +991,10 @@ export const api = {
 
       return {
         resolvedPeriodId,
+        resolvedSemesterId,
         users: Array.isArray(rawUsers) ? rawUsers : [],
         periods,
+        semesters,
         classes,
         applications: scopedApps,
         allApplications: actor.role === 'mahasiswa' ? allAppsArr : [],
@@ -962,11 +1025,27 @@ export const api = {
 
     const db = await getDb();
     const realActor = resolveActor(db, actor);
-    // Mahasiswa always operates on active open period (past history stays accessible in allApplications)
     const targetPeriodId =
       realActor.role === 'mahasiswa'
         ? getDefaultPeriodId(db.periods)
         : resolvePeriodId(db, requestedPeriodId);
+
+    const mappedSemesters = (db.semesters || []).map((s) => {
+      const appr = getPeriodApproval(db, s.id);
+      const rawStatus = appr.status || 'Menunggu Pengesahan';
+      return {
+        ...s,
+        approvalStatus:
+          realActor.role === 'mahasiswa' && rawStatus === 'Perlu Revisi'
+            ? 'Menunggu Pengesahan'
+            : rawStatus,
+        isApproved: rawStatus === 'Disahkan',
+      };
+    });
+    const targetSemesterId =
+      realActor.role === 'mahasiswa'
+        ? getDefaultSemesterId(mappedSemesters)
+        : resolveSemesterId(db, requestedSemesterId);
 
     const allStudentApps =
       realActor.role === 'mahasiswa'
@@ -988,8 +1067,8 @@ export const api = {
           )
         : [];
 
-    const scopedClasses = targetPeriodId
-      ? db.classes.filter((c) => c.periodeId === targetPeriodId)
+    const scopedClasses = targetSemesterId
+      ? db.classes.filter((c) => (c.semesterId || c.periodeId) === targetSemesterId)
       : [];
 
     if (!db.criteriaByPeriod || typeof db.criteriaByPeriod !== 'object') {
@@ -1022,8 +1101,10 @@ export const api = {
 
     return {
       resolvedPeriodId: targetPeriodId,
+      resolvedSemesterId: targetSemesterId,
       users: realActor.role === 'admin' ? db.users.map(stripCreds) : [],
-      periods: db.periods.map((p) => ({ ...p, isApproved: isPeriodApproved(db, p.id) })),
+      periods: db.periods.map((p) => ({ ...p, isFinalized: Boolean(p.isFinalized) })),
+      semesters: mappedSemesters,
       classes: scopedClasses,
       applications: scopedApps,
       allApplications: allStudentApps,
@@ -1032,9 +1113,9 @@ export const api = {
       upgradingSchedules: [],
       interviewers: [],
       criteria: scopedCriteria,
-      pengesahan: getPeriodApproval(db, targetPeriodId),
+      pengesahan: getPeriodApproval(db, targetSemesterId),
       honorariumConfig:
-        realActor.role === 'kepala' ? getPeriodHonor(db, targetPeriodId) : { ...DEFAULT_HONOR },
+        realActor.role === 'kepala' ? getPeriodHonor(db, targetSemesterId) : { ...DEFAULT_HONOR },
       hasilDiumumkan: scopedApps.some((a) => a.diumumkan),
       notifications: db.notifications.filter(
         (n) =>
@@ -1524,8 +1605,119 @@ export const api = {
     return updated;
   },
 
-  /* ---------------- KOORDINATOR: CLASSES (FR-13, PER PERIOD) ---------------- */
-  async saveClass(data, actor, periodeId = '') {
+  async finalizePeriod(id, actor) {
+    if (IS_REMOTE_API) {
+      const res = await http.post(`/periods/${enc(id)}/finalize`);
+      return res?.data ?? res;
+    }
+    const db = await getDb();
+    const realActor = resolveActor(db, actor);
+    assertPerm(realActor, 'master:manage');
+    const idx = db.periods.findIndex((p) => p.id === id);
+    if (idx === -1) throw new Error('Periode OR tidak ditemukan.');
+    if (db.periods[idx].isFinalized) {
+      throw new Error('Periode OR ini sudah ditandai selesai sebelumnya.');
+    }
+    const prev = db.periods[idx];
+    db.periods[idx] = {
+      ...prev,
+      status: 'Ditutup',
+      isFinalized: true,
+      finalizedAt: new Date().toISOString(),
+    };
+    pushAudit(db, realActor, 'Selesaikan Periode OR', `${prev.nama} (${prev.status})`, 'Selesai (terkunci)');
+    writeLocalDb(db);
+    return { ...db.periods[idx], pendingCount: 0 };
+  },
+
+  /* ---------------- KOORDINATOR: SEMESTERS (PRAKTIKUM) ---------------- */
+  async saveSemester(data, actor) {
+    const clean = {
+      nama: sanitizeText(data?.nama, 60),
+      tanggalMulai: data?.tanggalMulai ? String(data.tanggalMulai).trim() : null,
+      tanggalSelesai: data?.tanggalSelesai ? String(data.tanggalSelesai).trim() : null,
+    };
+    if (!clean.nama) throw new Error('Nama semester wajib diisi.');
+    if (clean.tanggalMulai && !isValidIsoDate(clean.tanggalMulai)) {
+      throw new Error('Format tanggal mulai tidak valid.');
+    }
+    if (clean.tanggalSelesai && !isValidIsoDate(clean.tanggalSelesai)) {
+      throw new Error('Format tanggal selesai tidak valid.');
+    }
+    if (clean.tanggalMulai && clean.tanggalSelesai && clean.tanggalMulai > clean.tanggalSelesai) {
+      throw new Error('Tanggal selesai harus sama atau setelah tanggal mulai.');
+    }
+
+    if (IS_REMOTE_API) {
+      const res = data?.id
+        ? await http.patch(`/semesters/${enc(data.id)}`, clean)
+        : await http.post('/semesters', clean);
+      return res?.data ?? res;
+    }
+
+    const db = await getDb();
+    const realActor = resolveActor(db, actor);
+    assertPerm(realActor, 'master:manage');
+    if (!Array.isArray(db.semesters)) db.semesters = [];
+
+    const dup = db.semesters.some(
+      (s) => s.id !== data?.id && s.nama.toLowerCase() === clean.nama.toLowerCase()
+    );
+    if (dup) throw new Error('Nama semester sudah ada.');
+
+    if (data?.id) {
+      const idx = db.semesters.findIndex((s) => s.id === data.id);
+      if (idx === -1) throw new Error('Semester tidak ditemukan.');
+      if (isPeriodApproved(db, data.id)) {
+        throw new Error('Semester yang sudah disahkan Kepala Lab terkunci dan tidak dapat diubah.');
+      }
+      const prev = db.semesters[idx];
+      db.semesters[idx] = { ...prev, ...clean };
+      pushAudit(db, realActor, 'Edit Semester', prev.nama, clean.nama);
+      writeLocalDb(db);
+      return { ...db.semesters[idx], approvalStatus: getPeriodApproval(db, data.id).status, isApproved: false };
+    }
+
+    const unfinished = db.semesters.find((s) => !isPeriodApproved(db, s.id));
+    if (unfinished) {
+      throw new Error(
+        `Semester ${unfinished.nama} masih berjalan dan belum disahkan Kepala Lab. Sahkan atau hapus semester tersebut sebelum membuat semester baru.`
+      );
+    }
+    const created = { id: generateId('sem'), ...clean };
+    db.semesters.unshift(created);
+    db.pengesahanByPeriod[created.id] = { ...DEFAULT_APPROVAL };
+    db.honorariumByPeriod[created.id] = { ...DEFAULT_HONOR };
+    pushAudit(db, realActor, 'Tambah Semester', '—', clean.nama);
+    writeLocalDb(db);
+    return { ...created, approvalStatus: 'Menunggu Pengesahan', isApproved: false };
+  },
+
+  async deleteSemester(id, actor) {
+    if (IS_REMOTE_API) {
+      await http.delete(`/semesters/${enc(id)}`);
+      return;
+    }
+    const db = await getDb();
+    const realActor = resolveActor(db, actor);
+    assertPerm(realActor, 'master:manage');
+    const target = (db.semesters || []).find((s) => s.id === id);
+    if (!target) throw new Error('Semester tidak ditemukan.');
+    if (isPeriodApproved(db, id)) {
+      throw new Error('Semester yang sudah disahkan Kepala Lab tidak dapat dihapus.');
+    }
+    if (db.classes.some((c) => (c.semesterId || c.periodeId) === id)) {
+      throw new Error('Hapus kelas praktikum di semester ini terlebih dahulu sebelum menghapus semester.');
+    }
+    db.semesters = (db.semesters || []).filter((s) => s.id !== id);
+    delete db.pengesahanByPeriod[id];
+    delete db.honorariumByPeriod[id];
+    pushAudit(db, realActor, 'Hapus Semester', target.nama, 'Dihapus');
+    writeLocalDb(db);
+  },
+
+  /* ---------------- KOORDINATOR: CLASSES (FR-13, PER SEMESTER) ---------------- */
+  async saveClass(data, actor, semesterId = '') {
     const rawMin = Number(data?.minAsisten);
     const minAsisten = Number.isFinite(rawMin) ? Math.round(rawMin) : 6;
     const clean = {
@@ -1555,7 +1747,7 @@ export const api = {
     }
 
     if (IS_REMOTE_API) {
-      const payload = { ...clean, periodeId: data?.periodeId || periodeId || undefined };
+      const payload = { ...clean, semesterId: data?.semesterId || semesterId || undefined };
       const res = data?.id
         ? await http.patch(`/classes/${enc(data.id)}`, payload)
         : await http.post('/classes', payload);
@@ -1570,7 +1762,7 @@ export const api = {
       const idx = db.classes.findIndex((c) => c.id === data.id);
       if (idx === -1) throw new Error('Kelas tidak ditemukan.');
       const existing = db.classes[idx];
-      const targetPeriodId = existing.periodeId || resolvePeriodId(db, periodeId);
+      const targetPeriodId = existing.semesterId || existing.periodeId || resolveSemesterId(db, semesterId);
 
       if (isPeriodApproved(db, targetPeriodId)) {
         throw new Error('Jadwal periode ini sudah disahkan Kepala Lab dan terkunci.');
@@ -1621,7 +1813,7 @@ export const api = {
         }
       }
 
-      db.classes[idx] = { ...existing, ...clean, periodeId: targetPeriodId };
+      db.classes[idx] = { ...existing, ...clean, semesterId: targetPeriodId, periodeId: targetPeriodId };
       pushAudit(
         db,
         realActor,
@@ -1633,22 +1825,28 @@ export const api = {
       return db.classes[idx];
     }
 
-    const targetPeriodId = resolvePeriodId(db, data?.periodeId || periodeId);
+    const targetPeriodId = resolveSemesterId(db, data?.semesterId || data?.periodeId || semesterId);
     if (!targetPeriodId) {
-      throw new Error('Buat periode rekrutmen terlebih dahulu sebelum menambah kelas.');
+      throw new Error('Buat semester praktikum terlebih dahulu sebelum menambah kelas.');
     }
     if (isPeriodApproved(db, targetPeriodId)) {
-      throw new Error('Jadwal periode ini sudah disahkan Kepala Lab dan terkunci.');
+      throw new Error('Jadwal semester ini sudah disahkan Kepala Lab dan terkunci.');
     }
     const dup = db.classes.some(
       (c) =>
-        c.periodeId === targetPeriodId &&
+        (c.semesterId || c.periodeId) === targetPeriodId &&
         c.mataKuliah.toLowerCase() === clean.mataKuliah.toLowerCase() &&
         c.kelas.toLowerCase() === clean.kelas.toLowerCase()
     );
-    if (dup) throw new Error('Mata kuliah dan kelas tersebut sudah terdaftar pada periode ini.');
+    if (dup) throw new Error('Mata kuliah dan kelas tersebut sudah terdaftar pada semester ini.');
 
-    const created = { id: generateId('cls'), periodeId: targetPeriodId, ...clean, asisten: [] };
+    const created = {
+      id: generateId('cls'),
+      semesterId: targetPeriodId,
+      periodeId: targetPeriodId,
+      ...clean,
+      asisten: [],
+    };
     db.classes.push(created);
     pushAudit(db, realActor, 'Tambah Kelas', '—', `${clean.mataKuliah} ${clean.kelas}`);
     writeLocalDb(db);
@@ -2760,31 +2958,31 @@ export const api = {
     return target;
   },
 
-  /* ---------------- KEPALA LAB: APPROVAL & HONORARIUM (FR-10, FR-11, PER PERIOD) ---------------- */
-  async approveSchedules(actor, periodeId = '') {
+  /* ---------------- KEPALA LAB: APPROVAL & HONORARIUM (FR-10, FR-11, PER SEMESTER) ---------------- */
+  async approveSchedules(actor, semesterId = '') {
     if (IS_REMOTE_API) {
-      const res = await http.post('/approvals/approve', periodeId ? { periodeId } : undefined);
+      const res = await http.post('/approvals/approve', semesterId ? { semesterId } : undefined);
       return res?.data ?? res;
     }
     const db = await getDb();
     const realActor = resolveActor(db, actor);
     assertPerm(realActor, 'pengesahan:manage');
 
-    const targetPeriodId = resolvePeriodId(db, periodeId);
-    if (!targetPeriodId) throw new Error('Belum ada periode rekrutmen.');
+    const targetPeriodId = resolveSemesterId(db, semesterId);
+    if (!targetPeriodId) throw new Error('Belum ada semester praktikum.');
     const currentApproval = getPeriodApproval(db, targetPeriodId);
     if (currentApproval.status === 'Disahkan') {
-      throw new Error('Daftar asisten periode ini sudah disahkan sebelumnya.');
+      throw new Error('Daftar asisten semester ini sudah disahkan sebelumnya.');
     }
 
-    const periodClasses = db.classes.filter((c) => c.periodeId === targetPeriodId);
-    if (periodClasses.length === 0) throw new Error('Belum ada jadwal praktikum pada periode ini.');
+    const periodClasses = db.classes.filter((c) => (c.semesterId || c.periodeId) === targetPeriodId);
+    if (periodClasses.length === 0) throw new Error('Belum ada jadwal praktikum pada semester ini.');
     const underMin = periodClasses.filter((c) => c.asisten.length < c.minAsisten);
     if (underMin.length > 0) {
       throw new Error(`${underMin.length} kelas belum memenuhi kuota minimal asisten.`);
     }
 
-    const periodName = db.periods.find((p) => p.id === targetPeriodId)?.nama || targetPeriodId;
+    const periodName = (db.semesters || []).find((s) => s.id === targetPeriodId)?.nama || targetPeriodId;
     const nextApproval = {
       status: 'Disahkan',
       tanggal: new Date().toLocaleDateString('id-ID', {
@@ -2796,10 +2994,6 @@ export const api = {
       disahkanOleh: realActor.nama,
     };
     db.pengesahanByPeriod[targetPeriodId] = nextApproval;
-    // Auto-close registration period once final assistant roster is officially approved
-    db.periods = db.periods.map((p) =>
-      p.id === targetPeriodId && p.status === 'Dibuka' ? { ...p, status: 'Ditutup' } : p
-    );
     pushAudit(db, realActor, 'Pengesahan Daftar', `${periodName}: ${currentApproval.status}`, 'Disahkan');
     pushNotification(
       db,
@@ -2819,14 +3013,14 @@ export const api = {
     return nextApproval;
   },
 
-  async reviseSchedules(catatan, actor, periodeId = '') {
+  async reviseSchedules(catatan, actor, semesterId = '') {
     const clean = sanitizeText(catatan, 240);
     if (!clean) throw new Error('Catatan revisi wajib diisi.');
 
     if (IS_REMOTE_API) {
       const res = await http.post('/approvals/revise', {
         catatan: clean,
-        periodeId: periodeId || undefined,
+        semesterId: semesterId || undefined,
       });
       return res?.data ?? res;
     }
@@ -2834,18 +3028,18 @@ export const api = {
     const realActor = resolveActor(db, actor);
     assertPerm(realActor, 'pengesahan:manage');
 
-    const targetPeriodId = resolvePeriodId(db, periodeId);
-    if (!targetPeriodId) throw new Error('Belum ada periode rekrutmen.');
+    const targetPeriodId = resolveSemesterId(db, semesterId);
+    if (!targetPeriodId) throw new Error('Belum ada semester praktikum.');
     const currentApproval = getPeriodApproval(db, targetPeriodId);
     if (currentApproval.status === 'Disahkan') {
       throw new Error('Jadwal yang sudah disahkan tidak dapat dikembalikan untuk revisi.');
     }
-    const periodClasses = db.classes.filter((c) => c.periodeId === targetPeriodId);
+    const periodClasses = db.classes.filter((c) => (c.semesterId || c.periodeId) === targetPeriodId);
     if (periodClasses.length === 0) {
-      throw new Error('Belum ada jadwal praktikum pada periode ini untuk direvisi.');
+      throw new Error('Belum ada jadwal praktikum pada semester ini untuk direvisi.');
     }
 
-    const periodName = db.periods.find((p) => p.id === targetPeriodId)?.nama || targetPeriodId;
+    const periodName = (db.semesters || []).find((s) => s.id === targetPeriodId)?.nama || targetPeriodId;
     const nextApproval = {
       status: 'Perlu Revisi',
       tanggal: null,
@@ -2859,11 +3053,11 @@ export const api = {
     return nextApproval;
   },
 
-  async clearRevision(actor, periodeId = '') {
+  async clearRevision(actor, semesterId = '') {
     if (IS_REMOTE_API) {
       const res = await http.post(
         '/approvals/clear-revision',
-        periodeId ? { periodeId } : undefined
+        semesterId ? { semesterId } : undefined
       );
       return res?.data ?? res;
     }
@@ -2871,14 +3065,14 @@ export const api = {
     const realActor = resolveActor(db, actor);
     assertPerm(realActor, 'pengesahan:manage');
 
-    const targetPeriodId = resolvePeriodId(db, periodeId);
-    if (!targetPeriodId) throw new Error('Belum ada periode rekrutmen.');
+    const targetPeriodId = resolveSemesterId(db, semesterId);
+    if (!targetPeriodId) throw new Error('Belum ada semester praktikum.');
     const currentApproval = getPeriodApproval(db, targetPeriodId);
     if (currentApproval.status === 'Disahkan') {
-      throw new Error('Jadwal periode ini sudah disahkan dan terkunci.');
+      throw new Error('Jadwal semester ini sudah disahkan dan terkunci.');
     }
 
-    const periodName = db.periods.find((p) => p.id === targetPeriodId)?.nama || targetPeriodId;
+    const periodName = (db.semesters || []).find((s) => s.id === targetPeriodId)?.nama || targetPeriodId;
     const nextApproval = {
       status: 'Menunggu Pengesahan',
       tanggal: null,
@@ -2906,7 +3100,7 @@ export const api = {
     return nextApproval;
   },
 
-  async updateHonorariumConfig({ tarifPerJam, pertemuanPerSemester }, actor, periodeId = '') {
+  async updateHonorariumConfig({ tarifPerJam, pertemuanPerSemester }, actor, semesterId = '') {
     const numTarif = Number(tarifPerJam);
     const numPert = Number(pertemuanPerSemester);
     if (!Number.isFinite(numTarif) || numTarif < 1 || numTarif > 10_000_000) {
@@ -2922,7 +3116,7 @@ export const api = {
       const res = await http.put('/honorarium/tariff', {
         tarifPerJam: cleanTarif,
         pertemuanPerSemester: cleanPert,
-        periodeId: periodeId || undefined,
+        semesterId: semesterId || undefined,
       });
       return res?.data ?? res;
     }
@@ -2931,10 +3125,10 @@ export const api = {
     const realActor = resolveActor(db, actor);
     assertPerm(realActor, 'honorarium:manage');
 
-    const targetPeriodId = resolvePeriodId(db, periodeId);
-    if (!targetPeriodId) throw new Error('Belum ada periode rekrutmen.');
+    const targetPeriodId = resolveSemesterId(db, semesterId);
+    if (!targetPeriodId) throw new Error('Belum ada semester praktikum.');
     if (!isPeriodApproved(db, targetPeriodId)) {
-      throw new Error('Sahkan daftar asisten periode ini terlebih dahulu sebelum mengatur honorarium.');
+      throw new Error('Sahkan daftar asisten semester ini terlebih dahulu sebelum mengatur honorarium.');
     }
 
     const prev = getPeriodHonor(db, targetPeriodId);

@@ -27,7 +27,7 @@ export default function StatusSeleksiPage() {
   const [reapplyOpen, setReapplyOpen] = useState(false);
   const [schedModalOpen, setSchedModalOpen] = useState(false);
 
-  const isPeriodOpen = activePeriod?.status === 'Dibuka';
+  const isPeriodOpen = activePeriod?.status === 'Dibuka' && !activePeriod?.isFinalized;
   const app = activePeriod
     ? applicants.find((a) => a.userId === currentUser?.id && a.periodeId === activePeriod.id) || null
     : null;
@@ -362,7 +362,7 @@ export default function StatusSeleksiPage() {
               app.wawancara &&
               app.wawancara.status === 'Dijadwalkan' &&
               !app.diumumkan &&
-              pengesahan.status !== 'Disahkan' && (
+              !activePeriod?.isFinalized && (
                 <div className="mt-4 grid grid-cols-2 gap-2 border-t border-[var(--border-default)] pt-3">
                   <button
                     type="button"

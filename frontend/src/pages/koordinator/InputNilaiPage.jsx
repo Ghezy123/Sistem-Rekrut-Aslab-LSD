@@ -36,7 +36,6 @@ export default function InputNilaiPage() {
     selectedPeriod,
     selectedPeriodId,
     loading,
-    pengesahan,
     hasilDiumumkan,
     saveCriteria,
     updateApplicantGrade,
@@ -89,7 +88,7 @@ export default function InputNilaiPage() {
     });
   }, [criteriaKey, criteria]);
 
-  const isLocked = pengesahan.status === 'Disahkan';
+  const isLocked = Boolean(selectedPeriod?.isFinalized);
   const criterionById = useMemo(
     () => new Map((criteria || []).map((c) => [c.id, c])),
     [criteria]
@@ -401,7 +400,7 @@ export default function InputNilaiPage() {
         {isLocked && (
           <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-success-fg)]">
             <Lock className="h-4 w-4 shrink-0" />
-            <span>Penilaian terkunci — jadwal sudah disahkan.</span>
+            <span>Penilaian terkunci — periode OR ini sudah selesai.</span>
           </div>
         )}
 
@@ -783,7 +782,7 @@ export default function InputNilaiPage() {
           setDemoteTarget(null);
         }}
         title="Ubah Status Peserta Lulus"
-        message={`Ubah status "${demoteTarget?.app?.nama || ''}" ke "${demoteTarget?.nextStatus || 'Belum ditetapkan'}"? Pengumuman dan jadwal mengajarnya akan direset.`}
+        message={`Ubah status "${demoteTarget?.app?.nama || ''}" ke "${demoteTarget?.nextStatus || 'Belum ditetapkan'}"? Pengumuman dan jadwal mengajar pada semester yang belum disahkan akan direset.`}
         confirmLabel="Ya, Ubah Status"
       />
     </DashboardLayout>

@@ -272,7 +272,14 @@ export function PublicLayout({ children }) {
   );
 }
 
-export function DashboardLayout({ role, title, subtitle, headerRight, children }) {
+export function DashboardLayout({
+  role,
+  title,
+  subtitle,
+  headerRight,
+  switcherMode = 'auto',
+  children,
+}) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -288,6 +295,9 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
     periods,
     selectedPeriod,
     selectPeriod,
+    semesters,
+    selectedSemester,
+    selectSemester,
     mySchedules,
     auditLogs,
     notifications,
@@ -305,8 +315,20 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
       : ROLE_META.mahasiswa;
   const canReadAudit = hasPermission(currentUser, 'audit:read');
   const canEditPersonalSchedule = role === 'mahasiswa' || role === 'koordinator';
-  const showPeriodSwitcher =
-    (role === 'koordinator' || role === 'kepala') && periods.length > 1;
+  const effectiveSwitcher =
+    switcherMode !== 'auto'
+      ? switcherMode
+      : role === 'kepala'
+      ? 'semester'
+      : role === 'koordinator'
+      ? pathname === '/koordinator/dashboard'
+        ? 'none'
+        : pathname === '/koordinator/jadwal'
+        ? 'semester'
+        : 'period'
+      : 'none';
+  const showPeriodSwitcher = effectiveSwitcher === 'period' && periods.length > 1;
+  const showSemesterSwitcher = effectiveSwitcher === 'semester' && semesters.length > 1;
 
   // Close menus on route change
   useEffect(() => {
@@ -698,7 +720,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
             <div className="flex flex-wrap items-center gap-2 print:hidden">
               {showPeriodSwitcher && (
                 <select
-                  aria-label="Pilih periode"
+                  aria-label="Pilih periode OR"
                   disabled={loading}
                   value={selectedPeriod?.id || ''}
                   onChange={(e) => selectPeriod(e.target.value)}
@@ -707,7 +729,23 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
                   {periods.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.nama}
-                      {p.status === 'Dibuka' ? ' (Aktif)' : ''}
+                      {p.isFinalized ? ' (Selesai)' : p.status === 'Dibuka' ? ' (Aktif)' : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {showSemesterSwitcher && (
+                <select
+                  aria-label="Pilih semester praktikum"
+                  disabled={loading}
+                  value={selectedSemester?.id || ''}
+                  onChange={(e) => selectSemester(e.target.value)}
+                  className="input-field min-h-[40px] w-auto max-w-[200px] py-2 text-[13px] font-semibold disabled:opacity-60"
+                >
+                  {semesters.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.nama}
+                      {s.isApproved ? ' (Disahkan)' : ' (Aktif)'}
                     </option>
                   ))}
                 </select>

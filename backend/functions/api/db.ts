@@ -110,21 +110,24 @@ export function throwPgError(err: { code?: string; message?: string } | null): n
     throw new HttpError('Konflik transaksi bersamaan. Silakan ulangi.', 409);
   }
   if (code === '23505') {
-    if (msg.includes('sudah')) throw new HttpError(msg, 409);
+    if (msg.includes('sudah') || msg.includes('duplikat')) throw new HttpError(msg, 409);
     if (msg.includes('users_nim_nip') || msg.includes('users_email')) {
       throw new HttpError('NIM/NIP atau email sudah terdaftar.', 409);
     }
     if (msg.includes('periods_nama')) {
-      throw new HttpError('Nama periode sudah ada.', 409);
+      throw new HttpError('Nama periode OR sudah ada.', 409);
+    }
+    if (msg.includes('semesters_nama')) {
+      throw new HttpError('Nama semester sudah ada.', 409);
     }
     if (msg.includes('periods_single_open')) {
-      throw new HttpError('Hanya 1 periode yang dapat dibuka bersamaan.', 409);
+      throw new HttpError('Hanya 1 periode OR yang dapat dibuka bersamaan.', 409);
     }
     if (msg.includes('classes_period_mk_kelas')) {
-      throw new HttpError('Mata kuliah dan kelas tersebut sudah terdaftar pada periode ini.', 409);
+      throw new HttpError('Mata kuliah dan kelas tersebut sudah terdaftar pada semester ini.', 409);
     }
     if (msg.includes('applications_user_period')) {
-      throw new HttpError('Anda sudah mendaftar pada periode ini.', 409);
+      throw new HttpError('Anda sudah mendaftar pada periode OR ini.', 409);
     }
     throw new HttpError('Data duplikat terdeteksi.', 409);
   }
@@ -196,19 +199,14 @@ export function mapUser(row: any, aslabIdSet?: Set<string>): Record<string, unkn
 }
 
 // deno-lint-ignore no-explicit-any
-export function mapPeriod(row: any, approvedSet?: Set<string>): Record<string, unknown> {
-  const approvalRel = Array.isArray(row.period_approvals)
-    ? row.period_approvals[0]
-    : row.period_approvals;
-  const isApproved = approvedSet
-    ? approvedSet.has(row.id)
-    : approvalRel?.status === 'Disahkan';
-
+export function mapPeriod(row: any): Record<string, unknown> {
+  const isFinalized = Boolean(row.is_finalized);
   const tanggalTutup = String(row.tanggal_tutup || '').slice(0, 10);
-  const effectiveStatus =
-    row.status === 'Dibuka' && tanggalTutup && tanggalTutup < getTodayIsoWib()
-      ? 'Ditutup'
-      : row.status;
+  const effectiveStatus = isFinalized
+    ? 'Ditutup'
+    : row.status === 'Dibuka' && tanggalTutup && tanggalTutup < getTodayIsoWib()
+    ? 'Ditutup'
+    : row.status;
 
   return {
     id: row.id,
@@ -222,6 +220,32 @@ export function mapPeriod(row: any, approvedSet?: Set<string>): Record<string, u
     extendedCount: Number(row.extended_count) || 0,
     catatanPerpanjangan: row.catatan_perpanjangan || '',
     status: effectiveStatus,
+    isFinalized,
+    finalizedAt: row.finalized_at || null,
+  };
+}
+
+// deno-lint-ignore no-explicit-any
+export function mapSemester(
+  row: any,
+  opts: { approvedSet?: Set<string>; maskRevision?: boolean } = {}
+): Record<string, unknown> {
+  const approvalRel = Array.isArray(row.semester_approvals)
+    ? row.semester_approvals[0]
+    : row.semester_approvals;
+  const rawStatus = String(approvalRel?.status || 'Menunggu Pengesahan');
+  const isApproved = opts.approvedSet
+    ? opts.approvedSet.has(row.id)
+    : rawStatus === 'Disahkan';
+  const approvalStatus =
+    opts.maskRevision && rawStatus === 'Perlu Revisi' ? 'Menunggu Pengesahan' : rawStatus;
+
+  return {
+    id: row.id,
+    nama: row.nama,
+    tanggalMulai: row.tanggal_mulai ? String(row.tanggal_mulai).slice(0, 10) : null,
+    tanggalSelesai: row.tanggal_selesai ? String(row.tanggal_selesai).slice(0, 10) : null,
+    approvalStatus,
     isApproved: Boolean(isApproved),
   };
 }
@@ -250,7 +274,7 @@ export function mapClass(row: any): Record<string, unknown> {
 
   return {
     id: row.id,
-    periodeId: row.periode_id,
+    semesterId: row.semester_id,
     kodeMk: row.kode_mk || '',
     mataKuliah: row.mata_kuliah,
     kelas: row.kelas,
@@ -265,7 +289,7 @@ export function mapClass(row: any): Record<string, unknown> {
 
 export interface MapApplicationOptions {
   maskUnannounced?: boolean;
-  isApprovedPeriod?: boolean;
+  isFinalizedPeriod?: boolean;
   liveSchedulesByUser?: Map<string, MappedSchedule[]>;
 }
 
@@ -287,7 +311,7 @@ export function mapApplication(row: any, opts: MapApplicationOptions = {}): Reco
     : row.status_kelulusan || '';
 
   const liveScheds =
-    !opts.isApprovedPeriod && opts.liveSchedulesByUser?.has(row.user_id)
+    !opts.isFinalizedPeriod && opts.liveSchedulesByUser?.has(row.user_id)
       ? opts.liveSchedulesByUser.get(row.user_id)!
       : null;
 
@@ -414,7 +438,7 @@ export function mapAuditLog(row: any): Record<string, unknown> {
 }
 
 export const CLASS_SELECT = `
-  id, periode_id, kode_mk, mata_kuliah, kelas, hari, jam_mulai, jam_selesai, lokasi, min_asisten, created_at,
+  id, semester_id, kode_mk, mata_kuliah, kelas, hari, jam_mulai, jam_selesai, lokasi, min_asisten, created_at,
   class_assistants (
     assigned_at,
     conflict_reason,
@@ -558,10 +582,21 @@ export async function resolvePeriodId(
     .from('periods')
     .select('id')
     .eq('status', 'Dibuka')
+    .eq('is_finalized', false)
     .gte('tanggal_tutup', getTodayIsoWib())
     .maybeSingle();
   if (openErr) throwPgError(openErr);
   if (openPeriod?.id) return openPeriod.id;
+
+  const { data: activeUnfinalized, error: unfErr } = await db
+    .from('periods')
+    .select('id')
+    .eq('is_finalized', false)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (unfErr) throwPgError(unfErr);
+  if (activeUnfinalized?.id) return activeUnfinalized.id;
 
   const { data: latest, error: latestErr } = await db
     .from('periods')
@@ -573,25 +608,128 @@ export async function resolvePeriodId(
   return latest?.id ?? null;
 }
 
-export async function isPeriodApproved(db: SupabaseClient, periodeId: string): Promise<boolean> {
+export async function resolveSemesterId(
+  db: SupabaseClient,
+  requestedId: string | null | undefined,
+  forceActiveOnly = false
+): Promise<string | null> {
+  const trimmed = typeof requestedId === 'string' ? requestedId.trim() : '';
+  if (!forceActiveOnly && trimmed) {
+    if (!isValidUuid(trimmed)) {
+      throw new HttpError('ID semester tidak valid.', 400);
+    }
+    const { data, error } = await db
+      .from('semesters')
+      .select('id')
+      .eq('id', trimmed)
+      .maybeSingle();
+    if (error) throwPgError(error);
+    if (!data?.id) throw new HttpError('Semester tidak ditemukan.', 404);
+    return data.id;
+  }
+
+  const { data: rows, error } = await db
+    .from('semesters')
+    .select('id, created_at, semester_approvals ( status )')
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (error) throwPgError(error);
+  if (!rows || rows.length === 0) return null;
+
+  // deno-lint-ignore no-explicit-any
+  const unapproved = (rows as any[]).find((r) => {
+    const rel = Array.isArray(r.semester_approvals)
+      ? r.semester_approvals[0]
+      : r.semester_approvals;
+    return rel?.status !== 'Disahkan';
+  });
+  return unapproved?.id ?? rows[0]?.id ?? null;
+}
+
+export async function isPeriodFinalized(db: SupabaseClient, periodeId: string): Promise<boolean> {
   const { data, error } = await db
-    .from('period_approvals')
+    .from('periods')
+    .select('is_finalized')
+    .eq('id', periodeId)
+    .maybeSingle();
+  if (error) throwPgError(error);
+  return Boolean(data?.is_finalized);
+}
+
+export async function fetchFinalizedPeriodIdSet(db: SupabaseClient): Promise<Set<string>> {
+  const { data, error } = await db
+    .from('periods')
+    .select('id')
+    .eq('is_finalized', true);
+  if (error) throwPgError(error);
+  return new Set((data || []).map((r: { id: string }) => r.id));
+}
+
+export async function isSemesterApproved(db: SupabaseClient, semesterId: string): Promise<boolean> {
+  const { data, error } = await db
+    .from('semester_approvals')
     .select('status')
-    .eq('periode_id', periodeId)
+    .eq('semester_id', semesterId)
     .maybeSingle();
   if (error) throwPgError(error);
   return data?.status === 'Disahkan';
 }
 
+export async function fetchApprovedSemesterIdSet(db: SupabaseClient): Promise<Set<string>> {
+  const { data, error } = await db
+    .from('semester_approvals')
+    .select('semester_id')
+    .eq('status', 'Disahkan');
+  if (error) throwPgError(error);
+  return new Set((data || []).map((r: { semester_id: string }) => r.semester_id));
+}
+
+/**
+ * Returns IDs of semesters whose classes should be considered active for physical room
+ * and interviewer teaching overlap checks: all unapproved semesters + the newest semester.
+ */
+export async function fetchActiveSemesterIds(db: SupabaseClient): Promise<string[]> {
+  const { data: rows, error } = await db
+    .from('semesters')
+    .select('id, created_at, semester_approvals ( status )')
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (error) throwPgError(error);
+  if (!rows || rows.length === 0) return [];
+  const ids = new Set<string>([rows[0].id]);
+  // deno-lint-ignore no-explicit-any
+  for (const r of rows as any[]) {
+    const rel = Array.isArray(r.semester_approvals)
+      ? r.semester_approvals[0]
+      : r.semester_approvals;
+    if (rel?.status !== 'Disahkan') ids.add(r.id);
+  }
+  return Array.from(ids);
+}
+
 export async function fetchPeriodById(db: SupabaseClient, id: string): Promise<Record<string, unknown>> {
   const { data, error } = await db
     .from('periods')
-    .select('*, period_approvals ( status )')
+    .select('*')
     .eq('id', id)
     .maybeSingle();
   if (error) throwPgError(error);
-  if (!data) throw new HttpError('Periode tidak ditemukan.', 404);
+  if (!data) throw new HttpError('Periode OR tidak ditemukan.', 404);
   return mapPeriod(data);
+}
+
+export async function fetchSemesterById(
+  db: SupabaseClient,
+  id: string
+): Promise<Record<string, unknown>> {
+  const { data, error } = await db
+    .from('semesters')
+    .select('*, semester_approvals ( status )')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) throwPgError(error);
+  if (!data) throw new HttpError('Semester tidak ditemukan.', 404);
+  return mapSemester(data);
 }
 
 export async function fetchClassById(db: SupabaseClient, id: string): Promise<Record<string, unknown>> {

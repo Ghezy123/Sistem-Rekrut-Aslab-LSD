@@ -21,8 +21,10 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
   const {
     currentUser,
     activePeriod,
-    selectedPeriod,
+    activeSemester,
+    selectedSemester,
     applicants,
+    allApplicants,
     mySchedules: personalKuliah,
     isCurrentUserAslab,
     classes,
@@ -32,7 +34,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
   } = useApp();
 
   const isKoordinator = role === 'koordinator';
-  const periodView = isKoordinator ? selectedPeriod : activePeriod;
+  const semesterView = isKoordinator ? selectedSemester : activeSemester;
 
   const [alert, setAlert] = useState('');
   const [dayFilter, setDayFilter] = useState('Semua');
@@ -48,10 +50,13 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
     };
   }, []);
 
-  const myApp =
-    !isKoordinator && activePeriod
-      ? applicants.find((a) => a.userId === currentUser?.id && a.periodeId === activePeriod.id) || null
-      : null;
+  const myApp = !isKoordinator
+    ? (activePeriod
+        ? applicants.find((a) => a.userId === currentUser?.id && a.periodeId === activePeriod.id)
+        : null) ||
+      allApplicants.find((a) => a.userId === currentUser?.id) ||
+      null
+    : null;
 
   // Option A: Koordinator always eligible; Mahasiswa eligible if isCurrentUserAslab (direct admin-created OR ever passed OR)
   const canPickSchedule = isKoordinator || isCurrentUserAslab;
@@ -200,10 +205,11 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
     <DashboardLayout
       role={role}
       title="Jadwal Mengajar"
-      subtitle={periodView?.nama ? `Periode ${periodView.nama}` : undefined}
+      subtitle={semesterView?.nama ? `Semester ${semesterView.nama}` : undefined}
+      switcherMode={isKoordinator ? 'semester' : 'none'}
       headerRight={
         isKoordinator && pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi ? (
-          <RevisionBadge note={pengesahan.catatanRevisi} periodName={periodView?.nama} />
+          <RevisionBadge note={pengesahan.catatanRevisi} periodName={semesterView?.nama} />
         ) : (
           <StatusBadge status={headerStatus} showDot />
         )

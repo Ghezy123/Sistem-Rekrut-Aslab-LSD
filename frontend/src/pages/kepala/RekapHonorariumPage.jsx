@@ -13,8 +13,8 @@ function formatRupiah(num) {
 export default function RekapHonorariumPage() {
   const {
     classes,
-    selectedPeriod,
-    selectedPeriodId,
+    selectedSemester,
+    selectedSemesterId,
     loading,
     pengesahan,
     tarifPerJam,
@@ -31,7 +31,7 @@ export default function RekapHonorariumPage() {
   useEffect(() => {
     setTarifInput(String(tarifPerJam));
     setPertemuanInput(String(pertemuanPerSemester));
-  }, [tarifPerJam, pertemuanPerSemester, selectedPeriodId]);
+  }, [tarifPerJam, pertemuanPerSemester, selectedSemesterId]);
 
   const isApproved = pengesahan.status === 'Disahkan';
   const isDirty =
@@ -136,10 +136,10 @@ export default function RekapHonorariumPage() {
           .join(',')
       ),
     ];
-    const periodSlug = (selectedPeriod?.nama || 'rekrutaslab')
+    const semesterSlug = (selectedSemester?.nama || 'rekrutaslab')
       .replace(/[^\w-]/g, '_')
       .slice(0, 48);
-    downloadCsvFile(`rekap-honorarium-${periodSlug}.csv`, lines);
+    downloadCsvFile(`rekap-honorarium-${semesterSlug}.csv`, lines);
     showToast('CSV berhasil diunduh.');
   };
 
@@ -147,7 +147,8 @@ export default function RekapHonorariumPage() {
     <DashboardLayout
       role="kepala"
       title="Honorarium & Sertifikat"
-      subtitle={selectedPeriod?.nama ? `Periode ${selectedPeriod.nama}` : undefined}
+      subtitle={selectedSemester?.nama ? `Semester ${selectedSemester.nama}` : undefined}
+      switcherMode="semester"
       headerRight={
         isApproved ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -181,7 +182,7 @@ export default function RekapHonorariumPage() {
             Laboratory of System Development
           </p>
           <p className="tabular text-xs text-[var(--ink-secondary)]">
-            Rekap Beban Mengajar &amp; Honorarium · {selectedPeriod?.nama || '—'} · Disahkan{' '}
+            Rekap Beban Mengajar &amp; Honorarium · {selectedSemester?.nama || '—'} · Disahkan{' '}
             {pengesahan.tanggal || '—'}
           </p>
         </div>

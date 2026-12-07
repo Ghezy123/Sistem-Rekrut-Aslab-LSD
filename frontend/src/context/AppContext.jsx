@@ -116,6 +116,8 @@ export function AppProvider({ children }) {
   const [users, setUsers] = useState([]);
   const [periods, setPeriods] = useState([]);
   const [selectedPeriodId, setSelectedPeriodIdState] = useState('');
+  const [semesters, setSemesters] = useState([]);
+  const [selectedSemesterId, setSelectedSemesterIdState] = useState('');
   const [classes, setClasses] = useState([]);
   const [applicants, setApplicants] = useState([]);
   const [allApplicants, setAllApplicants] = useState([]);
@@ -138,11 +140,13 @@ export function AppProvider({ children }) {
   const workspaceReqIdRef = useRef(0);
   const currentUserRef = useRef(null);
   const selectedPeriodIdRef = useRef('');
+  const selectedSemesterIdRef = useRef('');
   const lastPublicFetchRef = useRef(0);
   const gradeSeqRef = useRef(new Map());
   const markingNotifRef = useRef(false);
   currentUserRef.current = currentUser;
   selectedPeriodIdRef.current = selectedPeriodId;
+  selectedSemesterIdRef.current = selectedSemesterId;
 
   const showToast = useCallback((message, type = 'success') => {
     if (toastTimerRef.current) {
@@ -168,6 +172,9 @@ export function AppProvider({ children }) {
     setPeriods([]);
     setSelectedPeriodIdState('');
     selectedPeriodIdRef.current = '';
+    setSemesters([]);
+    setSelectedSemesterIdState('');
+    selectedSemesterIdRef.current = '';
     setClasses([]);
     setApplicants([]);
     setAllApplicants([]);
@@ -185,21 +192,26 @@ export function AppProvider({ children }) {
     setLoading(false);
   }, []);
 
-  const refreshWorkspace = useCallback(async (actorOverride, periodOverride) => {
+  const refreshWorkspace = useCallback(async (actorOverride, periodOverride, semesterOverride) => {
     const actor = actorOverride ?? currentUserRef.current;
     if (!actor) return;
     const periodToLoad =
       periodOverride !== undefined ? periodOverride : selectedPeriodIdRef.current;
+    const semesterToLoad =
+      semesterOverride !== undefined ? semesterOverride : selectedSemesterIdRef.current;
     const reqId = ++workspaceReqIdRef.current;
     setLoading(true);
     setSyncError('');
     try {
-      const state = await api.fetchWorkspaceState(actor, periodToLoad);
+      const state = await api.fetchWorkspaceState(actor, periodToLoad, semesterToLoad);
       if (reqId !== workspaceReqIdRef.current) return;
       setUsers(state.users);
       setPeriods(state.periods);
       setSelectedPeriodIdState(state.resolvedPeriodId || '');
       selectedPeriodIdRef.current = state.resolvedPeriodId || '';
+      setSemesters(state.semesters || []);
+      setSelectedSemesterIdState(state.resolvedSemesterId || '');
+      selectedSemesterIdRef.current = state.resolvedSemesterId || '';
       setClasses(state.classes);
       setApplicants(state.applications);
       setAllApplicants(state.allApplications || []);
@@ -225,8 +237,14 @@ export function AppProvider({ children }) {
 
   const selectPeriod = useCallback(
     async (periodeId) => {
-      // Commit selectedPeriodId atomically inside refreshWorkspace only after fetch succeeds
-      await refreshWorkspace(undefined, periodeId);
+      await refreshWorkspace(undefined, periodeId, undefined);
+    },
+    [refreshWorkspace]
+  );
+
+  const selectSemester = useCallback(
+    async (semesterId) => {
+      await refreshWorkspace(undefined, undefined, semesterId);
     },
     [refreshWorkspace]
   );
@@ -281,7 +299,7 @@ export function AppProvider({ children }) {
         }
         if (sessionUser) {
           currentUserRef.current = sessionUser;
-          await refreshWorkspace(sessionUser, '');
+          await refreshWorkspace(sessionUser, '', '');
           if (active) setCurrentUser(sessionUser);
         }
       } catch {
@@ -295,9 +313,15 @@ export function AppProvider({ children }) {
     };
   }, [refreshWorkspace]);
 
-  const activePeriod = periods.find((p) => p.status === 'Dibuka') || periods[0] || null;
-  const selectedPeriod =
-    periods.find((p) => p.id === selectedPeriodId) || activePeriod;
+  const activePeriod =
+    periods.find((p) => p.status === 'Dibuka' && !p.isFinalized) ||
+    periods.find((p) => !p.isFinalized) ||
+    periods[0] ||
+    null;
+  const selectedPeriod = periods.find((p) => p.id === selectedPeriodId) || activePeriod;
+
+  const activeSemester = semesters.find((s) => !s.isApproved) || semesters[0] || null;
+  const selectedSemester = semesters.find((s) => s.id === selectedSemesterId) || activeSemester;
   const unreadNotifCount = notifications.filter((n) => !n.read).length;
   const isCurrentUserAslab = Boolean(
     currentUser &&
@@ -324,8 +348,9 @@ export function AppProvider({ children }) {
       writeLoginGuard({ attempts: 0, lockoutUntil: 0 });
       currentUserRef.current = user;
       selectedPeriodIdRef.current = '';
+      selectedSemesterIdRef.current = '';
       // Pre-load workspace BEFORE setting currentUser so target page doesn't flash empty state
-      await refreshWorkspace(user, '');
+      await refreshWorkspace(user, '', '');
       setCurrentUser(user);
       return { ok: true, user };
     } catch (err) {
@@ -535,18 +560,64 @@ export function AppProvider({ children }) {
   const extendPeriod = async (id, payload) => {
     try {
       await api.extendPeriod(id, payload, currentUser);
-      await refreshWorkspace(undefined, id);
+      await refreshWorkspace(undefined, id, undefined);
       refreshPublicPeriod(true);
-      showToast(`Periode diperpanjang hingga ${payload.tanggalTutup}.`);
+      showToast(`Periode OR diperpanjang hingga ${payload.tanggalTutup}.`);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: err?.message || 'Gagal memperpanjang periode.' };
+      return { ok: false, error: err?.message || 'Gagal memperpanjang periode OR.' };
+    }
+  };
+
+  const finalizePeriod = async (id) => {
+    try {
+      const res = await api.finalizePeriod(id, currentUser);
+      await refreshWorkspace(undefined, id, undefined);
+      refreshPublicPeriod(true);
+      const pending = Number(res?.pendingCount) || 0;
+      showToast(
+        pending > 0
+          ? `Periode OR selesai & terkunci. Admin diberi tahu soal ${pending} akun Pending tersisa.`
+          : 'Periode OR ditandai selesai dan terkunci.'
+      );
+      return { ok: true, data: res };
+    } catch (err) {
+      const msg = err?.message || 'Gagal menyelesaikan periode OR.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
+    }
+  };
+
+  const saveSemester = async (data) => {
+    try {
+      const saved = await api.saveSemester(data, currentUser);
+      const nextSemesterId = !data?.id ? saved?.id : selectedSemesterIdRef.current;
+      await refreshWorkspace(undefined, undefined, nextSemesterId || '');
+      showToast(data?.id ? 'Semester diperbarui.' : 'Semester baru dibuat.');
+      return { ok: true, data: saved };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Gagal menyimpan semester.' };
+    }
+  };
+
+  const deleteSemester = async (id) => {
+    try {
+      await api.deleteSemester(id, currentUser);
+      const nextSemesterId =
+        selectedSemesterIdRef.current === id ? '' : selectedSemesterIdRef.current;
+      await refreshWorkspace(undefined, undefined, nextSemesterId);
+      showToast('Semester dihapus.');
+      return { ok: true };
+    } catch (err) {
+      const msg = err?.message || 'Gagal menghapus semester.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
     }
   };
 
   const saveClass = async (data) => {
     try {
-      await api.saveClass(data, currentUser, selectedPeriodIdRef.current);
+      await api.saveClass(data, currentUser, selectedSemesterIdRef.current);
       await refreshWorkspace();
       showToast(data.id ? 'Kelas diperbarui.' : 'Kelas ditambahkan.');
       return { ok: true };
@@ -858,13 +929,12 @@ export function AppProvider({ children }) {
     }
   };
 
-  /* ---------------- APPROVAL & HONORARIUM ---------------- */
+  /* ---------------- APPROVAL & HONORARIUM (PER SEMESTER) ---------------- */
   const approveAllSchedules = async () => {
     try {
-      await api.approveSchedules(currentUser, selectedPeriodIdRef.current);
+      await api.approveSchedules(currentUser, selectedSemesterIdRef.current);
       await refreshWorkspace();
-      refreshPublicPeriod(true);
-      showToast('Daftar asisten resmi disahkan.');
+      showToast('Daftar asisten semester resmi disahkan.');
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err?.message || 'Gagal mengesahkan jadwal.' };
@@ -873,7 +943,7 @@ export function AppProvider({ children }) {
 
   const requestScheduleRevision = async (catatan) => {
     try {
-      await api.reviseSchedules(catatan, currentUser, selectedPeriodIdRef.current);
+      await api.reviseSchedules(catatan, currentUser, selectedSemesterIdRef.current);
       await refreshWorkspace();
       showToast('Daftar dikembalikan untuk revisi.', 'warning');
       return { ok: true };
@@ -884,7 +954,7 @@ export function AppProvider({ children }) {
 
   const clearScheduleRevision = async () => {
     try {
-      await api.clearRevision(currentUser, selectedPeriodIdRef.current);
+      await api.clearRevision(currentUser, selectedSemesterIdRef.current);
       await refreshWorkspace();
       showToast('Catatan revisi dibatalkan.');
       return { ok: true };
@@ -901,7 +971,7 @@ export function AppProvider({ children }) {
           pertemuanPerSemester: pertemuanPerSemester ?? honorariumConfig.pertemuanPerSemester,
         },
         currentUser,
-        selectedPeriodIdRef.current
+        selectedSemesterIdRef.current
       );
       await refreshWorkspace();
       showToast('Tarif honorarium diperbarui.');
@@ -946,6 +1016,11 @@ export function AppProvider({ children }) {
         selectedPeriod,
         selectedPeriodId,
         selectPeriod,
+        semesters,
+        activeSemester,
+        selectedSemester,
+        selectedSemesterId,
+        selectSemester,
         classes,
         applicants,
         allApplicants,
@@ -981,6 +1056,9 @@ export function AppProvider({ children }) {
         savePeriod,
         deletePeriod,
         extendPeriod,
+        finalizePeriod,
+        saveSemester,
+        deleteSemester,
         saveClass,
         deleteClass,
         submitPendaftaran,

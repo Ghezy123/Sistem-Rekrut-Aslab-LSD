@@ -22,7 +22,7 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 ### 0. Publik — Info OR & Pendaftaran Pra-Login (Opsi B)
 | Method | Endpoint | Role | Request | Response |
 |---|---|---|---|---|
-| `GET` | `/periods/public` | Publik | — | `{ id, nama, label, tanggalMulai, tanggalTutup, status }` *(non-PII saja)* |
+| `GET` | `/periods/public` | Publik | — | `{ id, nama, label, tanggalMulai, tanggalTutup, status, isFinalized }` *(non-PII saja)* |
 | `POST` | `/public/register` | Publik | **`multipart/form-data`**: `nim`, `nama`, `email`, `password`, `periode_id`, `jadwal_kuliah` (JSON string), `cv` (PDF ≤ 5MB), `transkrip` (PDF ≤ 5MB) | `{ nim, nama, email, periodeNama, tanggalDaftar, status: "Pending" }` |
 
 > **Wajib di server untuk `/public/register`:** paksa `role = "mahasiswa"` & `status = "Pending"` (abaikan input role dari client), langsung hash password (`PBKDF2-SHA256`), rate-limit ketat per IP, validasi magic bytes `%PDF-1.x/2.x`, dan gunakan pesan duplikat netral (anti-enumerasi).
@@ -50,21 +50,26 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 | `POST` | `/users/:id/reactivate` | `admin` | — *(ubah `status` → `"Aktif"`)* | User diperbarui |
 | `DELETE` | `/users/:id` | `admin` | — | `204 No Content` |
 
-### 3. Periode & Kelas Praktikum (`FR-13`)
+### 3. Periode OR, Semester Praktikum & Kelas (`FR-13`)
 | Method | Endpoint | Role | Request | Response |
 |---|---|---|---|---|
-| `GET` | `/periods` | Auth | — | Array periode |
-| `POST` | `/periods` | `koordinator` | `{ nama, label, tanggalMulai, tanggalTutup, status }` | Periode baru |
-| `PATCH` | `/periods/:id` | `koordinator` | `{ nama, label, tanggalMulai, tanggalTutup, status }` | Periode diperbarui |
-| `PATCH` | `/periods/:id/extend` | `koordinator` | `{ tanggalTutup, bukaKembali?, alasan? }` *(validasi `tanggalTutup >` tanggal tutup lama)* | Periode diperbarui |
-| `DELETE` | `/periods/:id` | `koordinator` | — | `204 No Content` |
-| `GET` | `/classes?periodeId=` | Non-`admin` | Query opsional `periodeId` (default periode aktif) | Array kelas |
-| `POST` | `/classes` | `koordinator` | `{ periodeId?, kodeMk?, mataKuliah, kelas, hari, jamMulai, jamSelesai, lokasi, minAsisten }` | Kelas baru |
+| `GET` | `/periods` | Auth | — | Array periode OR (`isFinalized`, `finalizedAt`) |
+| `POST` | `/periods` | `koordinator` | `{ nama, label, tanggalMulai, tanggalTutup, status }` *(diblokir `422` jika masih ada periode OR belum `Selesai`)* | Periode OR baru |
+| `PATCH` | `/periods/:id` | `koordinator` | `{ nama, label, tanggalMulai, tanggalTutup, status }` *(terkunci jika `isFinalized`)* | Periode OR diperbarui |
+| `PATCH` | `/periods/:id/extend` | `koordinator` | `{ tanggalTutup, bukaKembali?, alasan? }` *(validasi `tanggalTutup >` tanggal tutup lama; terkunci jika `isFinalized`)* | Periode OR diperbarui |
+| `POST` | `/periods/:id/finalize` | `koordinator` | — *(tandai OR `Selesai`: set `is_finalized = true`, `status = 'Ditutup'`, kunci permanen data OR & notif Admin jika ada akun `Pending` tersisa)* | Periode OR + `pendingCount` |
+| `DELETE` | `/periods/:id` | `koordinator` | — *(ditolak jika `isFinalized` atau memiliki pendaftar)* | `204 No Content` |
+| `GET` | `/semesters` | Auth | — *(untuk `mahasiswa`, `approvalStatus` `"Perlu Revisi"` dimasking jadi `"Menunggu Pengesahan"`)* | Array semester praktikum (`approvalStatus`, `isApproved`) |
+| `POST` | `/semesters` | `koordinator` | `{ nama, tanggalMulai?, tanggalSelesai? }` *(diblokir `422` jika masih ada semester belum `Disahkan`)* | Semester baru |
+| `PATCH` | `/semesters/:id` | `koordinator` | `{ nama, tanggalMulai?, tanggalSelesai? }` *(terkunci jika `Disahkan`)* | Semester diperbarui |
+| `DELETE` | `/semesters/:id` | `koordinator` | — *(ditolak jika `Disahkan` atau masih punya kelas)* | `204 No Content` |
+| `GET` | `/classes?semesterId=` | Non-`admin` | Query opsional `semesterId` (default semester aktif; mendukung fallback `periodeId`) | Array kelas (`semesterId`) |
+| `POST` | `/classes` | `koordinator` | `{ semesterId?, kodeMk?, mataKuliah, kelas, hari, jamMulai, jamSelesai, lokasi, minAsisten }` | Kelas baru |
 | `PATCH` | `/classes/:id` | `koordinator` | Sama seperti `POST` | Kelas diperbarui |
 | `DELETE` | `/classes/:id` | `koordinator` | — | `204 No Content` |
-| `GET` | `/classes/:id/candidates` | `koordinator` | — *(daftar asisten terdaftar + kandidat `isAslab` aktif beserta beban kelas/jam & status bentrok KRS/praktikum, terurut dari bebas bentrok & beban tersedikit)* | `{ classId, periodeId, isApproved, assigned, candidates }` |
+| `GET` | `/classes/:id/candidates` | `koordinator` | — *(daftar asisten terdaftar + kandidat `isAslab` aktif lintas OR beserta beban kelas/jam semester ini & status bentrok KRS/praktikum)* | `{ classId, semesterId, isApproved, assigned, candidates }` |
 | `POST` | `/classes/:id/assistants` | `koordinator` | `{ userId, confirmConflict? }` *(Opsi A hybrid: 2 praktikum di jam sama diblokir keras `422`; bentrok kuliah butuh `confirmConflict: true`; kirim notif ke asisten; asisten tetap bebas menyesuaikan sebelum `Disahkan`)* | Kelas diperbarui |
-| `DELETE` | `/classes/:id/assistants/:userId` | `koordinator` | — *(terkunci jika `Disahkan`; kirim notif ke asisten & catat Audit Log)* | Kelas diperbarui |
+| `DELETE` | `/classes/:id/assistants/:userId` | `koordinator` | — *(terkunci jika semester `Disahkan`; kirim notif ke asisten & catat Audit Log)* | Kelas diperbarui |
 
 ### 4. Pendaftaran, Berkas PDF, Seleksi & Upgrading Massal (`FR-02`–`FR-07`, `FR-12`, `FR-14`)
 | Method | Endpoint | Role | Request | Response |
@@ -80,11 +85,11 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 | `PATCH` | `/applications/:id/upgrading-schedule` | `koordinator` | `{ tanggal, jam, ruang, status? }` *(legacy per-pelamar)* | Lamaran diperbarui |
 | `GET` | `/upgrading-schedules?periodeId=` | Non-`admin` | Query opsional `periodeId` | Array sesi upgrading massal periode |
 | `POST` | `/upgrading-schedules/preview-conflicts` | `koordinator` | `{ periodeId?, tanggal, jamMulai, jamSelesai, ruang?, excludeId? }` | Ringkasan bentrok peserta + flag `diubahSetelahTerbit` |
-| `POST` | `/upgrading-schedules` | `koordinator` | `{ periodeId?, judul?, tanggal, jamMulai, jamSelesai, ruang?, catatan?, confirmConflict? }` *(Senin–Minggu; terkunci jika `Disahkan`)* | Sesi upgrading baru |
+| `POST` | `/upgrading-schedules` | `koordinator` | `{ periodeId?, judul?, tanggal, jamMulai, jamSelesai, ruang?, catatan?, confirmConflict? }` *(Senin–Minggu; terkunci jika periode OR `Selesai`)* | Sesi upgrading baru |
 | `PATCH` | `/upgrading-schedules/:id` | `koordinator` | Sama seperti `POST` | Sesi upgrading diperbarui |
 | `DELETE` | `/upgrading-schedules/:id` | `koordinator` | — | `204 No Content` |
 | `GET` | `/criteria?periodeId=` | `koordinator`, `kepala` | Query opsional `periodeId` | Array kriteria SAW periode (`id`, `kode`, `nama`, `tipe`, `bobot`, `nilaiMaks`, `urutan`) |
-| `PUT` | `/criteria` | `koordinator` | `{ periodeId?, items: [{ id?, nama, tipe, bobot, nilaiMaks? }] }` *(1–10 kriteria, total `bobot` wajib `100%`, terkunci jika `Disahkan`)* | Array kriteria diperbarui |
+| `PUT` | `/criteria` | `koordinator` | `{ periodeId?, items: [{ id?, nama, tipe, bobot, nilaiMaks? }] }` *(1–10 kriteria, total `bobot` wajib `100%`, terkunci jika periode OR `Selesai`)* | Array kriteria diperbarui |
 | `PATCH` | `/applications/:id/interview-confirm` | `mahasiswa` | `{ konfirmasi: "Hadir" \| "Reschedule" }` | Lamaran diperbarui |
 | `PATCH` | `/applications/:id/grades` | `koordinator` | `{ scores?: { [criterionId]: number \| "" }, statusKelulusan?, nilaiWawancara?, nilaiLatihan?, nilaiTB? }` *(mendukung skor dinamis desimal hingga 2 angka sesuai `nilaiMaks` kriteria)* | Lamaran diperbarui |
 | `POST` | `/applications/announce` | `koordinator` | `{ periodeId? }` | — |
@@ -95,15 +100,15 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 | `POST` | `/schedules/select` | `mahasiswa` (`isAslab`), `koordinator` | `{ classId, confirmConflict? }` *(2 praktikum di jam sama tetap ditolak keras `422`; bentrok kuliah cukup konfirmasi 1 klik `confirmConflict: true`, tercatat diam-diam di Audit Log)* | Kelas diperbarui |
 | `DELETE` | `/schedules/:classId` | `mahasiswa` (`isAslab`), `koordinator` | — | `204 No Content` |
 
-### 6. Pengesahan & Honorarium (`FR-10`, `FR-11`, `BR-01`, `BR-10`)
+### 6. Pengesahan & Honorarium per Semester (`FR-10`, `FR-11`, `BR-01`, `BR-10`)
 | Method | Endpoint | Role | Request | Response |
 |---|---|---|---|---|
-| `GET` | `/approvals/current?periodeId=` | Auth | Query opsional `periodeId` (default periode aktif; untuk `mahasiswa`, status `Perlu Revisi` dimasking jadi `Menunggu Pengesahan` tanpa catatan) | Status pengesahan |
-| `POST` | `/approvals/approve` | `kepala` | `{ periodeId? }` *(tolak `422` jika ada kelas `< minAsisten`; otomatis tutup `status` periode → `"Ditutup"`)* | Status pengesahan |
-| `POST` | `/approvals/revise` | `kepala` | `{ catatan, periodeId? }` *(notifikasi revisi hanya dikirim ke `koordinator`)* | Status pengesahan |
-| `POST` | `/approvals/clear-revision` | `kepala` | `{ periodeId? }` *(batalkan catatan revisi sebelum disahkan → status kembali ke `Menunggu Pengesahan`)* | Status pengesahan |
-| `GET` | `/honorarium/config?periodeId=` | `kepala` | Query opsional `periodeId` (default periode aktif) | Konfigurasi honorarium |
-| `PUT` | `/honorarium/tariff` | `kepala` | `{ tarifPerJam, pertemuanPerSemester, periodeId? }` | Konfigurasi honorarium |
+| `GET` | `/approvals/current?semesterId=` | Auth | Query opsional `semesterId` (default semester aktif; untuk `mahasiswa`, status `Perlu Revisi` dimasking jadi `Menunggu Pengesahan` tanpa catatan) | Status pengesahan |
+| `POST` | `/approvals/approve` | `kepala` | `{ semesterId? }` *(tolak `422` jika ada kelas `< minAsisten`; mengunci jadwal semester saja tanpa menutup periode OR)* | Status pengesahan |
+| `POST` | `/approvals/revise` | `kepala` | `{ catatan, semesterId? }` *(notifikasi revisi hanya dikirim ke `koordinator`)* | Status pengesahan |
+| `POST` | `/approvals/clear-revision` | `kepala` | `{ semesterId? }` *(batalkan catatan revisi sebelum disahkan → status kembali ke `Menunggu Pengesahan`)* | Status pengesahan |
+| `GET` | `/honorarium/config?semesterId=` | `kepala` | Query opsional `semesterId` (default semester aktif) | Konfigurasi honorarium |
+| `PUT` | `/honorarium/tariff` | `kepala` | `{ tarifPerJam, pertemuanPerSemester, semesterId? }` | Konfigurasi honorarium |
 
 ### 7. Notifikasi & Audit Log (`FR-17`, `NFR-06`)
 | Method | Endpoint | Role | Request | Response |
