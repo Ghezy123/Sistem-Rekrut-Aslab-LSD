@@ -382,7 +382,7 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                             className="flex flex-col gap-2.5 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
                           >
                             <div className="flex min-w-0 items-start gap-2.5 sm:items-center">
-                              <Avatar name={a.nama} tone="blue" />
+                              <Avatar name={a.nama} src={a.avatarUrl} tone="blue" />
                               <div className="min-w-0 leading-tight">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
@@ -555,7 +555,7 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                               className="flex flex-col gap-2.5 px-3.5 py-2.5 transition hover:bg-[var(--bg-canvas)] sm:flex-row sm:items-center sm:justify-between"
                             >
                               <div className="flex min-w-0 items-start gap-2.5 sm:items-center">
-                                <Avatar name={c.nama} tone="blue" />
+                                <Avatar name={c.nama} src={c.avatarUrl} tone="blue" />
                                 <div className="min-w-0 leading-tight">
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">

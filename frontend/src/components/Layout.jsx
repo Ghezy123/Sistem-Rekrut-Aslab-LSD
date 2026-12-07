@@ -518,9 +518,14 @@ export function DashboardLayout({
             type="button"
             onClick={() => setProfileOpen(true)}
             className="focus-ring flex w-full items-center gap-2.5 rounded-xl bg-[var(--bg-canvas)] p-2.5 text-left transition hover:bg-[var(--bg-subtle)]"
-            title="Pengaturan akun & password"
+            title="Pengaturan akun, foto profil & password"
           >
-            <Avatar name={currentUser?.nama || meta.footer} tone="solid" size="md" />
+            <Avatar
+              name={currentUser?.nama || meta.footer}
+              src={currentUser?.avatarUrl}
+              tone="solid"
+              size="md"
+            />
             <div className="min-w-0 leading-tight">
               <p className="truncate text-xs font-bold text-[var(--ink-primary)]">
                 {currentUser?.nama || meta.footer}
@@ -712,7 +717,12 @@ export function DashboardLayout({
                   }}
                   className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                 >
-                  <Avatar name={currentUser?.nama || meta.footer} tone="solid" size="sm" />
+                  <Avatar
+                    name={currentUser?.nama || meta.footer}
+                    src={currentUser?.avatarUrl}
+                    tone="solid"
+                    size="sm"
+                  />
                   <div className="min-w-0 leading-tight">
                     <p className="truncate text-xs font-bold text-[var(--ink-primary)]">
                       {currentUser?.nama}

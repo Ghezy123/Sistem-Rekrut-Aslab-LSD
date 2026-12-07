@@ -7,6 +7,9 @@
  */
 
 export const MAX_PDF_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // 2 MB (max uploaded cropped file)
+export const MAX_AVATAR_SOURCE_BYTES = 15 * 1024 * 1024; // 15 MB (max raw photo before crop/compress)
+export const ALLOWED_AVATAR_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
 export const VALID_ROLES = ['mahasiswa', 'koordinator', 'kepala', 'admin'];
 export const VALID_DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 export const ID_WEEKDAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -438,6 +441,125 @@ export async function validatePdfFile(file) {
   }
 
   return { name: safeName, size: sizeLabel, valid: true, error: '' };
+}
+
+const DATA_IMAGE_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const DANGEROUS_IMAGE_EXT_RE =
+  /\.(php\d?|phtml|x?html?|svgz?|m?js|cjs|exe|bat|cmd|sh|ps1|vbs|dll|msi|jar|py|rb|pl|jsp|aspx?)(\.(jpe?g|png|webp))?$/i;
+
+/**
+ * Strict URL allowlist for <Avatar src> (prevents javascript:, data:image/svg+xml XSS)
+ */
+export function isSafeAvatarUrl(url) {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return false;
+  if (DATA_IMAGE_RE.test(trimmed)) return true;
+  if (trimmed.startsWith('blob:')) {
+    return (
+      trimmed.startsWith('blob:https://') ||
+      trimmed.startsWith('blob:http://localhost') ||
+      trimmed.startsWith('blob:http://127.0.0.1')
+    );
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') return true;
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Inspect first 12 bytes of a File/Blob to confirm authentic JPEG, PNG, or WebP magic bytes
+ */
+export async function detectImageSignature(blobOrFile) {
+  if (!blobOrFile || typeof blobOrFile.slice !== 'function' || blobOrFile.size < 3) {
+    return null;
+  }
+  const buf = await blobOrFile.slice(0, 12).arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { ext: 'jpg', mime: 'image/jpeg' };
+  }
+  if (
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return { ext: 'png', mime: 'image/png' };
+  }
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return { ext: 'webp', mime: 'image/webp' };
+  }
+  return null;
+}
+
+/**
+ * Validate selected or cropped avatar image (size, extension, MIME, magic bytes; blocks SVG/GIF)
+ */
+export async function validateAvatarSourceFile(file, opts = {}) {
+  const maxBytes = Number(opts.maxBytes) > 0 ? Number(opts.maxBytes) : MAX_AVATAR_SOURCE_BYTES;
+  if (!file) return { valid: false, error: 'Pilih file foto terlebih dahulu.' };
+  const sizeLabel = formatFileSize(file.size);
+  if (file.size <= 0) {
+    return { valid: false, size: '0 B', error: 'File foto kosong.' };
+  }
+  if (file.size > maxBytes) {
+    const maxMb = Math.round(maxBytes / (1024 * 1024));
+    return { valid: false, size: sizeLabel, error: `Ukuran foto melebihi batas ${maxMb} MB.` };
+  }
+  if (typeof file.name === 'string' && file.name.trim()) {
+    const safeLower = sanitizeFilename(file.name).toLowerCase();
+    if (DANGEROUS_IMAGE_EXT_RE.test(safeLower)) {
+      return { valid: false, size: sizeLabel, error: 'Format atau nama file foto tidak diizinkan.' };
+    }
+  }
+  const mime = String(file.type || '').trim().toLowerCase();
+  if (
+    mime &&
+    !ALLOWED_AVATAR_MIMES.includes(mime) &&
+    mime !== 'image/jpg' &&
+    mime !== 'application/octet-stream'
+  ) {
+    return { valid: false, size: sizeLabel, error: 'Format foto harus JPG, PNG, atau WebP.' };
+  }
+  try {
+    const detected = await detectImageSignature(file);
+    if (!detected) {
+      return {
+        valid: false,
+        size: sizeLabel,
+        error: 'File bukan gambar JPG, PNG, atau WebP yang valid.',
+      };
+    }
+    return { valid: true, size: sizeLabel, ext: detected.ext, mime: detected.mime, error: '' };
+  } catch {
+    return { valid: false, size: sizeLabel, error: 'Gagal memverifikasi file foto.' };
+  }
 }
 
 /**

@@ -545,7 +545,7 @@ export default function InputNilaiPage() {
                             }`}
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
-                              <Avatar name={a.nama} tone="blue" size="sm" />
+                              <Avatar name={a.nama} src={a.avatarUrl} tone="blue" size="sm" />
                               <div className="min-w-0 leading-tight">
                                 <p
                                   title={a.nama}
@@ -673,7 +673,7 @@ export default function InputNilaiPage() {
                   <div key={a.id} className="card space-y-3 p-4">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <Avatar name={a.nama} tone="blue" size="sm" />
+                        <Avatar name={a.nama} src={a.avatarUrl} tone="blue" size="sm" />
                         <div className="min-w-0 leading-tight">
                           <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
                             {a.nama}

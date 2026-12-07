@@ -12,6 +12,7 @@ import {
   VALID_DAYS,
   ID_WEEKDAYS,
   VALID_DOC_TYPES,
+  MAX_AVATAR_BYTES,
   generateId,
   generateSalt,
   getIndonesianDayFromIso,
@@ -20,6 +21,7 @@ import {
   computeStudentSemester,
   hashPassword,
   verifyPassword,
+  validateAvatarSourceFile,
   validatePasswordStrength,
   validatePdfFile,
   hasValidPdfSignature,
@@ -448,6 +450,7 @@ function assertActiveOwner(db, userId) {
 }
 
 function cascadeUserIdentity(db, updatedUser) {
+  const nextAvatar = updatedUser.avatarUrl ?? null;
   db.applications = db.applications.map((a) =>
     a.userId === updatedUser.id
       ? {
@@ -455,6 +458,7 @@ function cascadeUserIdentity(db, updatedUser) {
           nim: updatedUser.nimNip,
           nama: updatedUser.nama,
           email: updatedUser.email,
+          avatarUrl: nextAvatar,
         }
       : a
   );
@@ -462,10 +466,19 @@ function cascadeUserIdentity(db, updatedUser) {
     ...c,
     asisten: c.asisten.map((as) =>
       as.id === updatedUser.id
-        ? { ...as, nim: updatedUser.nimNip, nama: updatedUser.nama }
+        ? { ...as, nim: updatedUser.nimNip, nama: updatedUser.nama, avatarUrl: nextAvatar }
         : as
     ),
   }));
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Gagal membaca file foto profil.'));
+    reader.readAsDataURL(blob);
+  });
 }
 
 function pushAudit(db, actor, action, oldValue, newValue) {
@@ -877,6 +890,64 @@ export const api = {
 
     db.users[idx] = user;
     cascadeUserIdentity(db, user);
+    writeLocalDb(db);
+    const safe = stripCreds(user);
+    setSessionUserSync(safe);
+    return safe;
+  },
+
+  async uploadAvatar(blobOrFile) {
+    const check = await validateAvatarSourceFile(blobOrFile, { maxBytes: MAX_AVATAR_BYTES });
+    if (!check.valid) throw new Error(check.error);
+
+    if (IS_REMOTE_API) {
+      const fd = new FormData();
+      fd.append('avatar', blobOrFile, `avatar.${check.ext}`);
+      const res = await http.post('/auth/avatar', fd, { timeout: 30000 });
+      const updated = res?.data ?? res;
+      if (!updated || !isValidRole(updated.role)) {
+        throw new ApiError('Respons foto profil server tidak valid.', 502);
+      }
+      return updated;
+    }
+
+    const db = await getDb();
+    const session = resolveActor(db);
+    const idx = db.users.findIndex((u) => u.id === session.id);
+    if (idx === -1) throw new Error('Akun tidak ditemukan.');
+    const dataUrl = await blobToDataUrl(blobOrFile);
+    const prev = db.users[idx];
+    const user = { ...prev, avatarUrl: dataUrl };
+    db.users[idx] = user;
+    cascadeUserIdentity(db, user);
+    pushAudit(db, session, 'Ubah Foto Profil', prev.avatarUrl ? 'Ada foto' : '—', `Diperbarui (${check.size})`);
+    writeLocalDb(db);
+    const safe = stripCreds(user);
+    setSessionUserSync(safe);
+    return safe;
+  },
+
+  async deleteAvatar() {
+    if (IS_REMOTE_API) {
+      const res = await http.delete('/auth/avatar');
+      const updated = res?.data ?? res;
+      if (!updated || !isValidRole(updated.role)) {
+        throw new ApiError('Respons foto profil server tidak valid.', 502);
+      }
+      return updated;
+    }
+
+    const db = await getDb();
+    const session = resolveActor(db);
+    const idx = db.users.findIndex((u) => u.id === session.id);
+    if (idx === -1) throw new Error('Akun tidak ditemukan.');
+    const prev = db.users[idx];
+    const user = { ...prev, avatarUrl: null };
+    db.users[idx] = user;
+    cascadeUserIdentity(db, user);
+    if (prev.avatarUrl) {
+      pushAudit(db, session, 'Hapus Foto Profil', 'Ada foto', 'Dihapus');
+    }
     writeLocalDb(db);
     const safe = stripCreds(user);
     setSessionUserSync(safe);

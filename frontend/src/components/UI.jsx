@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { X, CheckCircle2, AlertTriangle, AlertCircle, Shield, Loader2, ChevronRight } from 'lucide-react';
+import { isSafeAvatarUrl } from '../utils/security';
 
 export function getInitials(name = '') {
   const parts = String(name || '')
@@ -11,23 +12,48 @@ export function getInitials(name = '') {
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
 
-export function Avatar({ name, tone = 'blue', size = 'md' }) {
+export function Avatar({ name, src, tone = 'blue', size = 'md', className = '' }) {
+  const [imgErr, setImgErr] = useState(false);
+
+  useEffect(() => {
+    setImgErr(false);
+  }, [src]);
+
   const sizes = {
     sm: 'h-8 w-8 text-[11px]',
     md: 'h-9 w-9 text-xs',
     lg: 'h-10 w-10 text-[13px]',
+    xl: 'h-14 w-14 text-base',
+    '2xl': 'h-20 w-20 text-xl',
   };
   const tones = {
     solid: 'bg-[var(--accent-primary)] text-white',
     blue: 'bg-[var(--accent-soft)] text-[var(--accent-ink)]',
     slate: 'bg-[var(--bg-subtle)] text-[var(--ink-primary)]',
   };
+  const showImg = Boolean(src) && isSafeAvatarUrl(src) && !imgErr;
+
   return (
     <span
       aria-hidden="true"
-      className={`inline-flex shrink-0 items-center justify-center rounded-full font-bold leading-none ${sizes[size]} ${tones[tone]}`}
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-bold leading-none ${
+        sizes[size] || sizes.md
+      } ${showImg ? 'bg-[var(--bg-subtle)] ring-1 ring-inset ring-black/10' : tones[tone] || tones.blue} ${className}`}
     >
-      {getInitials(name)}
+      {showImg ? (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          draggable={false}
+          onError={() => setImgErr(true)}
+          className="h-full w-full select-none object-cover"
+        />
+      ) : (
+        getInitials(name)
+      )}
     </span>
   );
 }

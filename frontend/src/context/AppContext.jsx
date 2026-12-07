@@ -405,12 +405,43 @@ export function AppProvider({ children }) {
   const updateProfile = async (payload) => {
     try {
       const updated = await api.updateProfile(payload);
+      currentUserRef.current = updated;
       setCurrentUser(updated);
       await refreshWorkspace(updated);
       showToast('Profil diperbarui.');
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err.message };
+    }
+  };
+
+  const uploadAvatar = async (blobOrFile) => {
+    try {
+      const updated = await api.uploadAvatar(blobOrFile);
+      currentUserRef.current = updated;
+      setCurrentUser(updated);
+      await refreshWorkspace(updated);
+      showToast('Foto profil diperbarui.');
+      return { ok: true, data: updated };
+    } catch (err) {
+      const msg = err?.message || 'Gagal mengunggah foto profil.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
+    }
+  };
+
+  const deleteAvatar = async () => {
+    try {
+      const updated = await api.deleteAvatar();
+      currentUserRef.current = updated;
+      setCurrentUser(updated);
+      await refreshWorkspace(updated);
+      showToast('Foto profil dihapus.');
+      return { ok: true, data: updated };
+    } catch (err) {
+      const msg = err?.message || 'Gagal menghapus foto profil.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
     }
   };
 
@@ -1096,6 +1127,8 @@ export function AppProvider({ children }) {
         logout,
         submitPublicRegistration,
         updateProfile,
+        uploadAvatar,
+        deleteAvatar,
         saveMySchedules,
         addUser,
         updateUser,

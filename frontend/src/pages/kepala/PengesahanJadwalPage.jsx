@@ -497,6 +497,7 @@ export default function PengesahanJadwalPage() {
         open={Boolean(viewAssistantsClass)}
         onClose={() => setViewAssistantsClassId('')}
         title="Daftar Asisten"
+        size="lg"
       >
         {viewAssistantsClass && (() => {
           const list = viewAssistantsClass.asisten || [];
@@ -534,46 +535,47 @@ export default function PengesahanJadwalPage() {
                   Belum ada asisten terdaftar pada pertemuan ini.
                 </p>
               ) : (
-                <div className="max-h-72 divide-y divide-[var(--border-default)] overflow-y-auto rounded-xl border border-[var(--border-default)] bg-white">
+                <div className="grid max-h-[60vh] grid-cols-1 gap-3 overflow-y-auto pr-0.5 sm:grid-cols-2">
                   {list.map((a) => {
                     const effSks = a.sksAktual != null ? a.sksAktual : clsSks;
                     return (
                       <div
                         key={a.id}
-                        className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                        className="flex items-center gap-3 rounded-xl border border-[var(--border-default)] bg-white p-3.5 transition hover:border-[#CBD5E1] hover:bg-[var(--bg-canvas)]"
                       >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <Avatar name={a.nama} tone="blue" size="sm" />
-                          <div className="min-w-0 leading-tight">
-                            <div className="flex items-center gap-1.5">
-                              <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
-                                {a.nama}
-                              </p>
-                              {a.role === 'koordinator' && (
-                                <span className="shrink-0 rounded-full bg-[var(--status-warn-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--status-warn-fg)]">
-                                  Koor
-                                </span>
-                              )}
-                            </div>
-                            <p className="tabular mt-0.5 truncate text-[11px] text-[var(--ink-secondary)]">
-                              {a.nim}
+                        <Avatar name={a.nama} src={a.avatarUrl} tone="blue" size="xl" />
+                        <div className="min-w-0 flex-1 leading-tight">
+                          <div className="flex items-center gap-1.5">
+                            <p
+                              title={a.nama}
+                              className="truncate text-[13px] font-bold text-[var(--ink-primary)]"
+                            >
+                              {a.nama}
                             </p>
+                            {a.role === 'koordinator' && (
+                              <span className="shrink-0 rounded-full bg-[var(--status-warn-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--status-warn-fg)]">
+                                Koor
+                              </span>
+                            )}
                           </div>
+                          <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                            {a.nim}
+                          </p>
+                          <span
+                            title={
+                              a.isCustomSks
+                                ? `Hadir sebagian (${effSks} dari ${clsSks} SKS)`
+                                : `SKS penuh (${clsSks} SKS)`
+                            }
+                            className={`tabular mt-2 inline-flex h-6 items-center rounded-full px-2.5 text-[11px] font-semibold ${
+                              a.isCustomSks
+                                ? 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]'
+                                : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
+                            }`}
+                          >
+                            {a.isCustomSks ? `${effSks}/${clsSks} SKS` : `${effSks} SKS`}
+                          </span>
                         </div>
-                        <span
-                          title={
-                            a.isCustomSks
-                              ? `Hadir sebagian (${effSks} dari ${clsSks} SKS)`
-                              : `SKS penuh (${clsSks} SKS)`
-                          }
-                          className={`tabular inline-flex h-7 shrink-0 items-center rounded-full px-2.5 text-[11px] font-semibold ${
-                            a.isCustomSks
-                              ? 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]'
-                              : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
-                          }`}
-                        >
-                          {a.isCustomSks ? `${effSks}/${clsSks} SKS` : `${effSks} SKS`}
-                        </span>
                       </div>
                     );
                   })}

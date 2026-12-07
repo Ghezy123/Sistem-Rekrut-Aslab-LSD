@@ -7,7 +7,10 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 
 import {
   APPLICATION_SELECT,
+  AVATAR_BUCKET,
   CLASS_SELECT,
+  collectApplicationAvatarPaths,
+  collectClassAvatarPaths,
   computeAslabIds,
   DEFAULT_APPROVAL,
   DEFAULT_HONOR,
@@ -36,7 +39,9 @@ import {
   mapUser,
   pushAudit,
   pushNotification,
+  removeAvatarPaths,
   removeStoragePaths,
+  resolveAvatarUrlMap,
   resolvePeriodId,
   resolveSemesterId,
   STORAGE_BUCKET,
@@ -77,6 +82,7 @@ import {
   isValidUnandStudentEmail,
   isValidUuid,
   isVirtualRoom,
+  MAX_AVATAR_MULTIPART_BYTES,
   MAX_MULTIPART_BYTES,
   normalizeRoomKey,
   parseAndValidateSchedules,
@@ -92,6 +98,7 @@ import {
   VALID_DOC_TYPES,
   validateIdentityByRole,
   validatePasswordStrength,
+  validateUploadedAvatar,
   validateUploadedPdf,
   verifyPasswordPbkdf2,
   type CleanScheduleItem,
@@ -149,6 +156,7 @@ function assertUuidParam(value: string, label = 'ID'): string {
 async function requireAuth(req: Request, allowedRoles?: UserRole[]): Promise<{
   user: AuthUser;
   tokenHash: string;
+  avatarPath: string | null;
 }> {
   const token = extractBearerToken(req);
   if (!token || token.length < 20 || token.length > 256) {
@@ -160,7 +168,7 @@ async function requireAuth(req: Request, allowedRoles?: UserRole[]): Promise<{
   const { data, error } = await db
     .from('user_sessions')
     .select(
-      'token_hash, expires_at, users!inner ( id, nim_nip, nama, email, role, status, is_direct_aslab )'
+      'token_hash, expires_at, users!inner ( id, nim_nip, nama, email, role, status, is_direct_aslab, avatar_path )'
     )
     .eq('token_hash', tokenHash)
     .gt('expires_at', new Date().toISOString())
@@ -204,20 +212,24 @@ async function requireAuth(req: Request, allowedRoles?: UserRole[]): Promise<{
     throw new HttpError('Akses ditolak untuk peran Anda.', 403);
   }
 
-  return { user, tokenHash };
+  return {
+    user,
+    tokenHash,
+    avatarPath: typeof u.avatar_path === 'string' && u.avatar_path ? u.avatar_path : null,
+  };
 }
 
-async function parseMultipartForm(req: Request): Promise<FormData> {
+async function parseMultipartForm(
+  req: Request,
+  maxBytes = MAX_MULTIPART_BYTES,
+  tooLargeMsg = 'Total ukuran berkas melebihi batas maksimum.'
+): Promise<FormData> {
   const rawCt = req.headers.get('content-type') || '';
   if (!rawCt.toLowerCase().includes('multipart/form-data')) {
     throw new HttpError('Permintaan harus berupa multipart/form-data.', 400);
   }
   // Stream-bounded read guards against chunked/missing Content-Length DoS
-  const bytes = await readBoundedBytes(
-    req,
-    MAX_MULTIPART_BYTES,
-    'Total ukuran berkas melebihi batas maksimum.'
-  );
+  const bytes = await readBoundedBytes(req, maxBytes, tooLargeMsg);
   try {
     const body =
       bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
@@ -482,14 +494,14 @@ async function handleRequest(req: Request): Promise<Response> {
       ? await db
           .from('users')
           .select(
-            'id, nim_nip, nama, email, role, status, is_direct_aslab, password_salt, password_hash'
+            'id, nim_nip, nama, email, role, status, is_direct_aslab, avatar_path, password_salt, password_hash'
           )
           .eq('email', clean)
           .maybeSingle()
       : await db
           .from('users')
           .select(
-            'id, nim_nip, nama, email, role, status, is_direct_aslab, password_salt, password_hash'
+            'id, nim_nip, nama, email, role, status, is_direct_aslab, avatar_path, password_salt, password_hash'
           )
           .ilike('nim_nip', clean)
           .maybeSingle();
@@ -535,6 +547,7 @@ async function handleRequest(req: Request): Promise<Response> {
           : await isSingleUserAslab(db, userRow.id)
         : false;
 
+    const avatarMap = await resolveAvatarUrlMap(db, [userRow.avatar_path]);
     scheduleCleanup(db);
 
     return jsonResponse(origin, {
@@ -547,6 +560,10 @@ async function handleRequest(req: Request): Promise<Response> {
         role: userRow.role,
         status: 'Aktif',
         isAslab,
+        avatarUrl:
+          typeof userRow.avatar_path === 'string' && userRow.avatar_path
+            ? avatarMap.get(userRow.avatar_path) || null
+            : null,
       },
     });
   }
@@ -562,8 +579,12 @@ async function handleRequest(req: Request): Promise<Response> {
   }
 
   if (method === 'GET' && path === '/auth/me') {
-    const { user } = await requireAuth(req);
-    return jsonResponse(origin, user);
+    const { user, avatarPath } = await requireAuth(req);
+    const avatarMap = await resolveAvatarUrlMap(db, [avatarPath]);
+    return jsonResponse(origin, {
+      ...user,
+      avatarUrl: avatarPath ? avatarMap.get(avatarPath) || null : null,
+    });
   }
 
   if (method === 'PATCH' && path === '/auth/profile') {
@@ -644,7 +665,7 @@ async function handleRequest(req: Request): Promise<Response> {
       .from('users')
       .update(updates)
       .eq('id', actor.id)
-      .select('id, nim_nip, nama, email, role, status')
+      .select('id, nim_nip, nama, email, role, status, avatar_path')
       .maybeSingle();
     if (updErr) throwPgError(updErr);
     if (!updated) throw new HttpError('Akun tidak ditemukan.', 404);
@@ -666,6 +687,117 @@ async function handleRequest(req: Request): Promise<Response> {
         `${prev.nama} (${prev.email})`,
         `${cleanNama} (${cleanEmail})`
       );
+    }
+
+    const avatarMap = await resolveAvatarUrlMap(db, [updated.avatar_path]);
+    return jsonResponse(
+      origin,
+      mapUser(updated, actor.isAslab ? new Set([actor.id]) : new Set(), avatarMap)
+    );
+  }
+
+  if (method === 'POST' && path === '/auth/avatar') {
+    const { user: actor } = await requireAuth(req);
+    await enforceRateLimit(
+      db,
+      `avatar:u:${actor.id}`,
+      10,
+      60,
+      'Terlalu banyak percobaan unggah foto profil.'
+    );
+
+    const fd = await parseMultipartForm(
+      req,
+      MAX_AVATAR_MULTIPART_BYTES,
+      'Ukuran foto profil melebihi batas maksimum 2 MB.'
+    );
+    const validated = await validateUploadedAvatar(fd.get('avatar'));
+
+    const { data: prev, error: prevErr } = await db
+      .from('users')
+      .select('id, avatar_path')
+      .eq('id', actor.id)
+      .maybeSingle();
+    if (prevErr) throwPgError(prevErr);
+    if (!prev) throw new HttpError('Akun tidak ditemukan.', 404);
+
+    const newPath = `${actor.id.toLowerCase()}/${crypto.randomUUID().toLowerCase()}.${validated.ext}`;
+    const { error: upErr } = await db.storage.from(AVATAR_BUCKET).upload(newPath, validated.bytes, {
+      contentType: validated.mime,
+      upsert: false,
+      cacheControl: '3600',
+    });
+    if (upErr) {
+      console.error('[AVATAR_UPLOAD_ERR]', upErr.message);
+      throw new HttpError('Gagal mengunggah foto profil.', 500);
+    }
+
+    let updatedRow: Record<string, unknown> | null = null;
+    try {
+      const { data: updated, error: updErr } = await db
+        .from('users')
+        .update({ avatar_path: newPath })
+        .eq('id', actor.id)
+        .select('id, nim_nip, nama, email, role, status, avatar_path')
+        .maybeSingle();
+      if (updErr) throwPgError(updErr);
+      if (!updated) throw new HttpError('Akun tidak ditemukan.', 404);
+      updatedRow = updated;
+    } catch (err) {
+      await removeAvatarPaths(db, [newPath]);
+      throw err;
+    }
+
+    if (prev.avatar_path && prev.avatar_path !== newPath) {
+      await removeAvatarPaths(db, [prev.avatar_path]);
+    }
+    await pushAudit(
+      db,
+      actor,
+      'Ubah Foto Profil',
+      prev.avatar_path ? 'Ada foto' : '—',
+      `Diperbarui (${validated.sizeLabel})`
+    );
+
+    const avatarMap = await resolveAvatarUrlMap(db, [
+      typeof updatedRow.avatar_path === 'string' ? updatedRow.avatar_path : null,
+    ]);
+    return jsonResponse(
+      origin,
+      mapUser(updatedRow, actor.isAslab ? new Set([actor.id]) : new Set(), avatarMap)
+    );
+  }
+
+  if (method === 'DELETE' && path === '/auth/avatar') {
+    const { user: actor } = await requireAuth(req);
+    await enforceRateLimit(
+      db,
+      `avatar:u:${actor.id}`,
+      10,
+      60,
+      'Terlalu banyak permintaan hapus foto profil.'
+    );
+
+    const { data: prev, error: prevErr } = await db
+      .from('users')
+      .select('id, avatar_path')
+      .eq('id', actor.id)
+      .maybeSingle();
+    if (prevErr) throwPgError(prevErr);
+    if (!prev) throw new HttpError('Akun tidak ditemukan.', 404);
+
+    const { data: updated, error: updErr } = await db
+      .from('users')
+      .update({ avatar_path: null })
+      .eq('id', actor.id)
+      .select('id, nim_nip, nama, email, role, status, avatar_path')
+      .maybeSingle();
+    if (updErr) throwPgError(updErr);
+    if (!updated) throw new HttpError('Akun tidak ditemukan.', 404);
+
+    if (prev.avatar_path) {
+      await removeAvatarPaths(db, [prev.avatar_path]);
+      await pushAudit(db, actor, 'Hapus Foto Profil', 'Ada foto', 'Dihapus');
     }
 
     return jsonResponse(
@@ -866,13 +998,20 @@ async function handleRequest(req: Request): Promise<Response> {
     const { data, error } = await db
       .from('users')
       .select(
-        'id, nim_nip, nama, email, role, status, is_direct_aslab, pending_period_id, tanggal_daftar, schedules_updated_at, schedules_change_reason, created_at, pending_period:periods!pending_period_id ( nama )'
+        'id, nim_nip, nama, email, role, status, is_direct_aslab, avatar_path, pending_period_id, tanggal_daftar, schedules_updated_at, schedules_change_reason, created_at, pending_period:periods!pending_period_id ( nama )'
       )
       .order('created_at', { ascending: false })
       .limit(500);
     if (error) throwPgError(error);
-    const aslabIds = await computeAslabIds(db, data || []);
-    return jsonResponse(origin, (data || []).map((row) => mapUser(row, aslabIds)));
+    const rows = data || [];
+    const [aslabIds, avatarMap] = await Promise.all([
+      computeAslabIds(db, rows),
+      resolveAvatarUrlMap(
+        db,
+        rows.map((r) => r.avatar_path)
+      ),
+    ]);
+    return jsonResponse(origin, rows.map((row) => mapUser(row, aslabIds, avatarMap)));
   }
 
   if (method === 'POST' && path === '/users') {
@@ -939,12 +1078,12 @@ async function handleRequest(req: Request): Promise<Response> {
         p_actor_role: actor.role,
       });
       if (rpcErr) throwPgError(rpcErr);
-      return jsonResponse(origin, { ...activated, isAslab: false });
+      return jsonResponse(origin, { ...activated, isAslab: false, avatarUrl: null });
     }
 
     const { data: target, error: targetErr } = await db
       .from('users')
-      .select('id, nim_nip, nama, email, role, status, is_direct_aslab, tanggal_daftar')
+      .select('id, nim_nip, nama, email, role, status, is_direct_aslab, avatar_path, tanggal_daftar')
       .eq('id', targetId)
       .maybeSingle();
     if (targetErr) throwPgError(targetErr);
@@ -961,7 +1100,8 @@ async function handleRequest(req: Request): Promise<Response> {
         );
       }
       if (target.status === 'Nonaktif') {
-        return jsonResponse(origin, mapUser(target, new Set()));
+        const avatarMap = await resolveAvatarUrlMap(db, [target.avatar_path]);
+        return jsonResponse(origin, mapUser(target, new Set(), avatarMap));
       }
 
       const { data: updated, error: updErr } = await db
@@ -969,7 +1109,7 @@ async function handleRequest(req: Request): Promise<Response> {
         .update({ status: 'Nonaktif' })
         .eq('id', targetId)
         .eq('status', 'Aktif')
-        .select('id, nim_nip, nama, email, role, status, is_direct_aslab, tanggal_daftar')
+        .select('id, nim_nip, nama, email, role, status, is_direct_aslab, avatar_path, tanggal_daftar')
         .maybeSingle();
       if (updErr) throwPgError(updErr);
       if (!updated) throw new HttpError('Akun tidak ditemukan atau sudah dinonaktifkan.', 409);
@@ -985,7 +1125,8 @@ async function handleRequest(req: Request): Promise<Response> {
         `${target.nama} (${target.role}): Aktif`,
         'Nonaktif'
       );
-      return jsonResponse(origin, mapUser(updated, new Set()));
+      const avatarMap = await resolveAvatarUrlMap(db, [updated.avatar_path]);
+      return jsonResponse(origin, mapUser(updated, new Set(), avatarMap));
     }
 
     if (action === 'reactivate') {
@@ -999,12 +1140,15 @@ async function handleRequest(req: Request): Promise<Response> {
         .update({ status: 'Aktif' })
         .eq('id', targetId)
         .eq('status', 'Nonaktif')
-        .select('id, nim_nip, nama, email, role, status, is_direct_aslab, tanggal_daftar')
+        .select('id, nim_nip, nama, email, role, status, is_direct_aslab, avatar_path, tanggal_daftar')
         .maybeSingle();
       if (updErr) throwPgError(updErr);
       if (!updated) throw new HttpError('Akun tidak ditemukan atau sudah aktif.', 409);
 
-      const isAslab = await isSingleUserAslab(db, targetId);
+      const [isAslab, avatarMap] = await Promise.all([
+        isSingleUserAslab(db, targetId),
+        resolveAvatarUrlMap(db, [updated.avatar_path]),
+      ]);
       await pushAudit(
         db,
         actor,
@@ -1014,7 +1158,7 @@ async function handleRequest(req: Request): Promise<Response> {
       );
       return jsonResponse(
         origin,
-        mapUser(updated, isAslab ? new Set([targetId]) : new Set())
+        mapUser(updated, isAslab ? new Set([targetId]) : new Set(), avatarMap)
       );
     }
 
@@ -1081,7 +1225,7 @@ async function handleRequest(req: Request): Promise<Response> {
     }
 
     await pushAudit(db, actor, 'Tolak Pendaftar', `${target.nama} (${target.nim_nip})`, 'Ditolak & dihapus');
-    await removeStoragePaths(db, paths);
+    await Promise.all([removeStoragePaths(db, paths), removeAvatarPaths(db, [target.avatar_path])]);
     return noContentResponse(origin);
   }
 
@@ -1153,7 +1297,7 @@ async function handleRequest(req: Request): Promise<Response> {
       .from('users')
       .update(userUpdatePayload)
       .eq('id', targetId)
-      .select('id, nim_nip, nama, email, role, status, is_direct_aslab')
+      .select('id, nim_nip, nama, email, role, status, is_direct_aslab, avatar_path')
       .maybeSingle();
     if (updErr) throwPgError(updErr);
     if (!updated) throw new HttpError('Akun tidak ditemukan.', 404);
@@ -1167,11 +1311,14 @@ async function handleRequest(req: Request): Promise<Response> {
       if (revErr) throwPgError(revErr);
     }
 
-    const isAslab = updated.status === 'Aktif' ? await isSingleUserAslab(db, targetId) : false;
+    const [isAslab, avatarMap] = await Promise.all([
+      updated.status === 'Aktif' ? isSingleUserAslab(db, targetId) : Promise.resolve(false),
+      resolveAvatarUrlMap(db, [updated.avatar_path]),
+    ]);
     await pushAudit(db, actor, 'Edit Akun', `${prev.nama} (${prev.role})`, `${cleanNama} (${role})`);
     return jsonResponse(
       origin,
-      mapUser(updated, isAslab ? new Set([targetId]) : new Set())
+      mapUser(updated, isAslab ? new Set([targetId]) : new Set(), avatarMap)
     );
   }
 
@@ -1185,7 +1332,7 @@ async function handleRequest(req: Request): Promise<Response> {
 
     const { data: target, error: targetErr } = await db
       .from('users')
-      .select('id, nama, role, status')
+      .select('id, nama, role, status, avatar_path')
       .eq('id', targetId)
       .maybeSingle();
     if (targetErr) throwPgError(targetErr);
@@ -1223,7 +1370,7 @@ async function handleRequest(req: Request): Promise<Response> {
     if (!deleted || deleted.length === 0) throw new HttpError('Akun tidak ditemukan.', 404);
 
     await pushAudit(db, actor, 'Hapus Akun', `${target.nama} (${target.role})`, 'Dihapus');
-    await removeStoragePaths(db, paths);
+    await Promise.all([removeStoragePaths(db, paths), removeAvatarPaths(db, [target.avatar_path])]);
     return noContentResponse(origin);
   }
 
@@ -1565,7 +1712,9 @@ async function handleRequest(req: Request): Promise<Response> {
       .order('created_at', { ascending: true })
       .limit(300);
     if (error) throwPgError(error);
-    return jsonResponse(origin, (data || []).map(mapClass));
+    const rows = data || [];
+    const avatarMap = await resolveAvatarUrlMap(db, collectClassAvatarPaths(rows));
+    return jsonResponse(origin, rows.map((row) => mapClass(row, avatarMap)));
   }
 
   if (method === 'POST' && path === '/classes') {
@@ -1718,7 +1867,7 @@ async function handleRequest(req: Request): Promise<Response> {
       await Promise.all([
         db
           .from('users')
-          .select('id, nim_nip, nama, role, status, is_direct_aslab')
+          .select('id, nim_nip, nama, role, status, is_direct_aslab, avatar_path')
           .eq('status', 'Aktif')
           .in('role', ['koordinator', 'mahasiswa'])
           .order('nama', { ascending: true })
@@ -1726,7 +1875,7 @@ async function handleRequest(req: Request): Promise<Response> {
         db
           .from('classes')
           .select(
-            'id, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, sks, class_assistants ( user_id, assigned_at, sks_aktual, users ( id, nim_nip, nama, role, status ) )'
+            'id, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, sks, class_assistants ( user_id, assigned_at, sks_aktual, users ( id, nim_nip, nama, role, status, avatar_path ) )'
           )
           .eq('semester_id', cls.semester_id)
           .limit(300),
@@ -1809,7 +1958,14 @@ async function handleRequest(req: Request): Promise<Response> {
 
     currentAssignedRaw.sort((a, b) => String(a.assigned_at).localeCompare(String(b.assigned_at)));
     const relevantIds = Array.from(new Set([...aslabIds, ...assignedIdSet]));
-    const liveSchedMap = await fetchUserSchedulesMap(db, relevantIds);
+    const candidateAvatarPaths = [
+      ...currentAssignedRaw.map(({ u }) => u?.avatar_path),
+      ...(userRows || []).filter((r) => aslabIds.has(r.id)).map((r) => r.avatar_path),
+    ];
+    const [liveSchedMap, avatarMap] = await Promise.all([
+      fetchUserSchedulesMap(db, relevantIds),
+      resolveAvatarUrlMap(db, candidateAvatarPaths),
+    ]);
     const missingLiveIds = relevantIds.filter((uid) => (liveSchedMap.get(uid)?.length || 0) === 0);
     const fallbackSchedMap = new Map<
       string,
@@ -1872,6 +2028,10 @@ async function handleRequest(req: Request): Promise<Response> {
         id: u.id,
         nim: u.nim_nip,
         nama: u.nama,
+        avatarUrl:
+          typeof u.avatar_path === 'string' && u.avatar_path
+            ? avatarMap.get(u.avatar_path) || null
+            : null,
         angkatan: getCohortYearFromNim(u.nim_nip),
         studentSemester: computeStudentSemester(u.nim_nip, semesterNama),
         role: u.role || 'mahasiswa',
@@ -1934,6 +2094,10 @@ async function handleRequest(req: Request): Promise<Response> {
           id: r.id,
           nim: r.nim_nip,
           nama: r.nama,
+          avatarUrl:
+            typeof r.avatar_path === 'string' && r.avatar_path
+              ? avatarMap.get(r.avatar_path) || null
+              : null,
           angkatan,
           studentSemester,
           role: r.role,
@@ -2035,20 +2199,28 @@ async function handleRequest(req: Request): Promise<Response> {
     await requireAuth(req, ['koordinator']);
     const { data: rows, error } = await db
       .from('users')
-      .select('id, nama, role, status, is_direct_aslab')
+      .select('id, nama, role, status, is_direct_aslab, avatar_path')
       .eq('status', 'Aktif')
       .in('role', ['koordinator', 'mahasiswa'])
       .order('nama', { ascending: true })
       .limit(500);
     if (error) throwPgError(error);
     const aslabIds = await computeAslabIds(db, rows || []);
-    const list = (rows || [])
-      .filter((r) => aslabIds.has(r.id))
+    const eligible = (rows || []).filter((r) => aslabIds.has(r.id));
+    const avatarMap = await resolveAvatarUrlMap(
+      db,
+      eligible.map((r) => r.avatar_path)
+    );
+    const list = eligible
       .map((r) => ({
         id: r.id,
         nama: r.nama,
         role: r.role,
         roleLabel: r.role === 'koordinator' ? 'Koordinator Lab' : 'Asisten Lab',
+        avatarUrl:
+          typeof r.avatar_path === 'string' && r.avatar_path
+            ? avatarMap.get(r.avatar_path) || null
+            : null,
       }))
       .sort((a, b) => {
         if (a.role !== b.role) return a.role === 'koordinator' ? -1 : 1;
@@ -2438,13 +2610,16 @@ async function handleRequest(req: Request): Promise<Response> {
       fetchFinalizedPeriodIdSet(db),
     ]);
     if (error) throwPgError(error);
+    const rows = data || [];
+    const avatarMap = await resolveAvatarUrlMap(db, collectApplicationAvatarPaths(rows));
     return jsonResponse(
       origin,
-      (data || []).map((row) =>
+      rows.map((row) =>
         mapApplication(row, {
           maskUnannounced: true,
           isFinalizedPeriod: finalizedIds.has(row.periode_id),
           liveSchedulesByUser: liveMap,
+          avatarMap,
         })
       )
     );
@@ -2471,18 +2646,22 @@ async function handleRequest(req: Request): Promise<Response> {
     if (error) throwPgError(error);
 
     const rows = data || [];
-    const liveMap = finalized
-      ? undefined
-      : await fetchUserSchedulesMap(
-          db,
-          rows.map((r) => r.user_id)
-        );
+    const [liveMap, avatarMap] = await Promise.all([
+      finalized
+        ? Promise.resolve(undefined)
+        : fetchUserSchedulesMap(
+            db,
+            rows.map((r) => r.user_id)
+          ),
+      resolveAvatarUrlMap(db, collectApplicationAvatarPaths(rows)),
+    ]);
     return jsonResponse(
       origin,
       rows.map((row) =>
         mapApplication(row, {
           isFinalizedPeriod: finalized,
           liveSchedulesByUser: liveMap,
+          avatarMap,
         })
       )
     );

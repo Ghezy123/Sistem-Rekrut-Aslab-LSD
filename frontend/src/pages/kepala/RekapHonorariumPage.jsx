@@ -55,6 +55,7 @@ export default function RekapHonorariumPage() {
             id: a.id,
             nim: a.nim,
             nama: a.nama,
+            avatarUrl: a.avatarUrl || null,
             groupsMap: new Map(),
             totalPertemuan: 0,
             totalSks: 0,
@@ -62,6 +63,7 @@ export default function RekapHonorariumPage() {
           });
         }
         const entry = map.get(a.id);
+        if (!entry.avatarUrl && a.avatarUrl) entry.avatarUrl = a.avatarUrl;
         const grp = entry.groupsMap.get(groupKey) || {
           key: groupKey,
           label: groupLabel,
@@ -89,6 +91,7 @@ export default function RekapHonorariumPage() {
           id: row.id,
           nim: row.nim,
           nama: row.nama,
+          avatarUrl: row.avatarUrl || null,
           matkulGroups,
           summaryList,
           totalPertemuan: row.totalPertemuan,
@@ -327,7 +330,7 @@ export default function RekapHonorariumPage() {
                       >
                         <div className="flex min-w-0 items-center gap-3">
                           <span className="print:hidden">
-                            <Avatar name={row.nama} tone="blue" />
+                            <Avatar name={row.nama} src={row.avatarUrl} tone="blue" />
                           </span>
                           <div className="min-w-0 leading-tight">
                             <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)] print:whitespace-normal print:overflow-visible">
@@ -374,7 +377,7 @@ export default function RekapHonorariumPage() {
                 {rekapList.map((row) => (
                   <div key={row.id} className="card space-y-3 p-4 text-xs">
                     <div className="flex items-center gap-2.5">
-                      <Avatar name={row.nama} tone="blue" size="sm" />
+                      <Avatar name={row.nama} src={row.avatarUrl} tone="blue" size="sm" />
                       <div className="min-w-0 flex-1 leading-tight">
                         <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
                           {row.nama}

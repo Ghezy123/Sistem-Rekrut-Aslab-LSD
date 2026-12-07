@@ -1,7 +1,7 @@
 # Kontrak REST API — RekrutAslab (Frontend ↔ Backend)
 
 Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js` dan `src/services/httpClient.js`:
-- **Mode Backend Supabase (Aktif di `.env`):** Di-deploy turnkey pada **Supabase Edge Function (`api`)** + **PostgreSQL 17 (3NF)** + **Private Storage (`berkas-pdf`)** — lihat [backend/README.md](backend/README.md). Contoh nilai: `VITE_API_BASE_URL=https://injyvbdekhprgfrtovan.supabase.co/functions/v1/api`.
+- **Mode Backend Supabase (Aktif di `.env`):** Di-deploy turnkey pada **Supabase Edge Function (`api`)** + **PostgreSQL 17 (3NF)** + **Private Storage (`berkas-pdf` & `avatars`)** — lihat [backend/README.md](backend/README.md). Contoh nilai: `VITE_API_BASE_URL=https://injyvbdekhprgfrtovan.supabase.co/functions/v1/api`.
 - **Mode Mandiri (Frontend-only offline fallback):** Kosongkan `VITE_API_BASE_URL`. Seluruh CRUD disimpan persisten di `localStorage` dan file PDF asli (CV & Transkrip) disimpan di **IndexedDB**.
 
 > **Akun Admin awal (tersimpan ter-hash `PBKDF2-SHA256` di tabel PostgreSQL `public.users`, bukan hardcode — segera ubah passwordnya):**
@@ -30,12 +30,16 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 ### 1. Auth & Jadwal Kuliah Pribadi (`FR-01B`, `FR-21`)
 | Method | Endpoint | Role | Request | Response |
 |---|---|---|---|---|
-| `POST` | `/auth/login` | Publik | `{ identifier, password }` *(verifikasi hash password dulu baru cek `status === "Pending" \| "Nonaktif"` → `403` agar tidak bocorkan status akun)* | `{ token, user: { id, nimNip, nama, email, role, status, isAslab } }` |
+| `POST` | `/auth/login` | Publik | `{ identifier, password }` *(verifikasi hash password dulu baru cek `status === "Pending" \| "Nonaktif"` → `403` agar tidak bocorkan status akun)* | `{ token, user: { id, nimNip, nama, email, role, status, isAslab, avatarUrl } }` |
 | `POST` | `/auth/logout` | Auth | — | `204 No Content` |
-| `GET` | `/auth/me` | Auth | — | `{ id, nimNip, nama, email, role, status, isAslab }` |
-| `PATCH` | `/auth/profile` | Auth | `{ nama, email, currentPassword?, newPassword? }` | `{ id, nimNip, nama, email, role, status, isAslab }` |
+| `GET` | `/auth/me` | Auth | — | `{ id, nimNip, nama, email, role, status, isAslab, avatarUrl }` |
+| `PATCH` | `/auth/profile` | Auth | `{ nama, email, currentPassword?, newPassword? }` | `{ id, nimNip, nama, email, role, status, isAslab, avatarUrl }` |
+| `POST` | `/auth/avatar` | Auth | **`multipart/form-data`**: `avatar` (JPG/PNG/WebP ≤ 2 MB, tolak SVG, validasi magic bytes, rate-limit `10/menit`) | User diperbarui dengan signed `avatarUrl` (TTL 1 jam) |
+| `DELETE` | `/auth/avatar` | Auth | — *(hapus foto profil di bucket privat `avatars` & reset `avatar_path = NULL`)* | User diperbarui (`avatarUrl: null`) |
 | `GET` | `/auth/schedules` | `mahasiswa`, `koordinator` | — | `{ schedules, updatedAt, changeReason }` |
 | `PUT` | `/auth/schedules` | `mahasiswa`, `koordinator` | `{ schedules, alasan? }` *(wajib `alasan` 5–200 karakter jika bentrok agenda lab aktif yang belum disahkan; jika tidak → `422 CONFLICT_REASON_REQUIRED`)* | `{ schedules, updatedAt, changeReason, conflicts }` |
+
+> **Catatan `avatarUrl`:** Semua respons yang memuat data user (`/auth/*`, `/users`, `/classes`, `/classes/:id/candidates`, `/applications*`, `/interviewers`) otomatis menyertakan `avatarUrl: string | null` berupa **Signed URL 1 jam** hasil 1 batch call `createSignedUrls` dari bucket privat `avatars` (0 call jika tidak ada foto). Saat akun ditolak (`POST /users/:id/reject`) atau dihapus (`DELETE /users/:id`), file avatar di Storage ikut dibersihkan.
 
 ### 2. Manajemen Akun & Aktivasi Pendaftar (`FR-01A`, `BR-11`)
 | Method | Endpoint | Role | Request | Response |

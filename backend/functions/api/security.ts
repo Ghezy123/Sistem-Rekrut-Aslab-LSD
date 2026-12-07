@@ -9,6 +9,8 @@
  */
 
 export const MAX_PDF_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_AVATAR_MULTIPART_BYTES = 3 * 1024 * 1024; // 3 MB (2 MB avatar + multipart overhead)
 export const MAX_JSON_BYTES = 512 * 1024; // 512 KB
 export const MAX_MULTIPART_BYTES = 12 * 1024 * 1024; // 12 MB (2 x 5 MB PDFs + form metadata)
 export const PBKDF2_ITERATIONS = 100_000;
@@ -35,6 +37,15 @@ const WINDOWS_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\s*\.|\s*$)/i;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DANGEROUS_DOUBLE_EXT_RE =
   /\.(php\d?|phtml|x?html?|svgz?|m?js|cjs|exe|bat|cmd|sh|ps1|vbs|dll|msi|jar|py|rb|pl|jsp|aspx?)\.pdf$/i;
+const DANGEROUS_IMAGE_EXT_RE =
+  /\.(php\d?|phtml|x?html?|svgz?|m?js|cjs|exe|bat|cmd|sh|ps1|vbs|dll|msi|jar|py|rb|pl|jsp|aspx?)(\.(jpe?g|png|webp))?$/i;
+const ALLOWED_AVATAR_UPLOAD_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'application/octet-stream',
+]);
 const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 const IPV6_RE = /^[0-9a-f:]{2,45}$/i;
 const HUMAN_NAME_RE = /^(?=(?:.*[\p{L}]){2,})[\p{L}\s.,'-]{2,80}$/u;
@@ -505,6 +516,99 @@ export async function validateUploadedPdf(
   return {
     bytes,
     name: safeName,
+    sizeBytes: bytes.byteLength,
+    sizeLabel: formatFileSize(bytes.byteLength),
+  };
+}
+
+export interface DetectedImageFormat {
+  ext: 'jpg' | 'png' | 'webp';
+  mime: 'image/jpeg' | 'image/png' | 'image/webp';
+}
+
+export function detectImageFormat(bytes: Uint8Array): DetectedImageFormat | null {
+  if (!bytes || bytes.byteLength < 3) return null;
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { ext: 'jpg', mime: 'image/jpeg' };
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return { ext: 'png', mime: 'image/png' };
+  }
+  // WebP: RIFF .... WEBP
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return { ext: 'webp', mime: 'image/webp' };
+  }
+  return null;
+}
+
+export interface ValidatedAvatar {
+  bytes: Uint8Array;
+  ext: 'jpg' | 'png' | 'webp';
+  mime: 'image/jpeg' | 'image/png' | 'image/webp';
+  sizeBytes: number;
+  sizeLabel: string;
+}
+
+export async function validateUploadedAvatar(
+  entry: FormDataEntryValue | null
+): Promise<ValidatedAvatar> {
+  if (!(entry instanceof File)) {
+    throw new HttpError('File foto profil wajib diunggah.', 400);
+  }
+  if (entry.size <= 0) {
+    throw new HttpError('File foto profil kosong.', 400);
+  }
+  if (entry.size > MAX_AVATAR_BYTES) {
+    throw new HttpError('Ukuran foto profil melebihi batas 2 MB.', 400);
+  }
+
+  const rawName = (entry.name || 'avatar.webp').trim();
+  const safeLower = sanitizeFilename(rawName).toLowerCase();
+  if (DANGEROUS_IMAGE_EXT_RE.test(safeLower)) {
+    throw new HttpError('Nama atau format file foto profil tidak diizinkan.', 400);
+  }
+
+  const clientMime = (entry.type || '').trim().toLowerCase();
+  if (clientMime && !ALLOWED_AVATAR_UPLOAD_MIMES.has(clientMime)) {
+    throw new HttpError('Format foto profil harus JPG, PNG, atau WebP.', 400);
+  }
+
+  const bytes = new Uint8Array(await entry.arrayBuffer());
+  if (bytes.byteLength <= 0 || bytes.byteLength > MAX_AVATAR_BYTES) {
+    throw new HttpError('Ukuran foto profil melebihi batas 2 MB.', 400);
+  }
+
+  const detected = detectImageFormat(bytes);
+  if (!detected) {
+    throw new HttpError('File bukan gambar JPG, PNG, atau WebP yang valid.', 400);
+  }
+
+  return {
+    bytes,
+    ext: detected.ext,
+    mime: detected.mime,
     sizeBytes: bytes.byteLength,
     sizeLabel: formatFileSize(bytes.byteLength),
   };

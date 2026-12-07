@@ -172,7 +172,7 @@ export default function VerifikasiBerkasPage() {
                         className="grid grid-cols-[minmax(200px,1.4fr)_minmax(124px,0.75fr)_minmax(248px,1.15fr)_156px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                       >
                         <div className="flex min-w-0 items-center gap-3">
-                          <Avatar name={item.nama} tone="blue" />
+                          <Avatar name={item.nama} src={item.avatarUrl} tone="blue" />
                           <div className="min-w-0 leading-tight">
                             <div className="flex items-center gap-1.5">
                               <p
@@ -298,7 +298,7 @@ export default function VerifikasiBerkasPage() {
                   <div key={item.id} className="card space-y-3 p-4">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-3">
-                        <Avatar name={item.nama} tone="blue" size="sm" />
+                        <Avatar name={item.nama} src={item.avatarUrl} tone="blue" size="sm" />
                         <div className="min-w-0 leading-tight">
                           <p className="truncate text-sm font-semibold text-[var(--ink-primary)]">
                             {item.nama}

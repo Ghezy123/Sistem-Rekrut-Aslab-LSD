@@ -399,7 +399,7 @@ export default function KelolaAkunPage() {
                           className="grid grid-cols-[1.45fr_1.25fr_168px_228px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                         >
                           <div className="flex min-w-0 items-center gap-3">
-                            <Avatar name={u.nama} tone="blue" />
+                            <Avatar name={u.nama} src={u.avatarUrl} tone="blue" />
                             <div className="min-w-0 leading-tight">
                               <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
                                 {u.nama}
@@ -481,7 +481,7 @@ export default function KelolaAkunPage() {
                   return (
                     <div key={u.id} className="card space-y-3 p-4">
                       <div className="flex items-center gap-3">
-                        <Avatar name={u.nama} tone="blue" size="sm" />
+                        <Avatar name={u.nama} src={u.avatarUrl} tone="blue" size="sm" />
                         <div className="min-w-0 flex-1 leading-tight">
                           <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
                             {u.nama}
@@ -583,7 +583,7 @@ export default function KelolaAkunPage() {
                         className="grid grid-cols-[1.4fr_1.25fr_150px_110px_186px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                       >
                         <div className="flex min-w-0 items-center gap-3">
-                          <Avatar name={u.nama} tone="slate" />
+                          <Avatar name={u.nama} src={u.avatarUrl} tone="slate" />
                           <div className="min-w-0 leading-tight">
                             <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
                               {u.nama}
@@ -637,7 +637,7 @@ export default function KelolaAkunPage() {
                 {filteredPending.map((u) => (
                   <div key={u.id} className="card space-y-3 p-4">
                     <div className="flex items-center gap-3">
-                      <Avatar name={u.nama} tone="slate" size="sm" />
+                      <Avatar name={u.nama} src={u.avatarUrl} tone="slate" size="sm" />
                       <div className="min-w-0 flex-1 leading-tight">
                         <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
                           {u.nama}
@@ -711,7 +711,7 @@ export default function KelolaAkunPage() {
                         className="grid grid-cols-[1.4fr_1.2fr_160px_100px_210px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                       >
                         <div className="flex min-w-0 items-center gap-3">
-                          <Avatar name={u.nama} tone="slate" />
+                          <Avatar name={u.nama} src={u.avatarUrl} tone="slate" />
                           <div className="min-w-0 leading-tight">
                             <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
                               {u.nama}
@@ -769,7 +769,7 @@ export default function KelolaAkunPage() {
                 {filteredInactive.map((u) => (
                   <div key={u.id} className="card space-y-3 p-4">
                     <div className="flex items-center gap-3">
-                      <Avatar name={u.nama} tone="slate" size="sm" />
+                      <Avatar name={u.nama} src={u.avatarUrl} tone="slate" size="sm" />
                       <div className="min-w-0 flex-1 leading-tight">
                         <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
                           {u.nama}

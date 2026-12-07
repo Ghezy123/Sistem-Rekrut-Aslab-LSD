@@ -8,7 +8,7 @@ Backend **RekrutAslab** (*Laboratory of System Development*) berjalan **100% di 
 | **Project Ref** | `injyvbdekhprgfrtovan` |
 | **Region** | `ap-southeast-1` (Singapore — latensi terendah ke Indonesia) |
 | **Database** | PostgreSQL 17 (18 tabel ternormalisasi 3NF + RPC atomik, lock terpisah `periods.is_finalized` vs `semester_approvals.status = 'Disahkan'`) |
-| **Storage Bucket** | `berkas-pdf` (**private**, maks. **5 MB**, `application/pdf` only, UUID key) |
+| **Storage Buckets** | `berkas-pdf` (**private**, maks. **5 MB**, `application/pdf` only) & `avatars` (**private**, maks. **2 MB**, `image/jpeg`, `image/png`, `image/webp` — tanpa SVG, dilayani via batch signed URL 1 jam) |
 | **REST API URL** | `https://injyvbdekhprgfrtovan.supabase.co/functions/v1/api` |
 | **Health Check** | `GET https://injyvbdekhprgfrtovan.supabase.co/functions/v1/api/health` |
 
@@ -35,13 +35,14 @@ backend/
 │   ├── 013_dynamic_saw_criteria_and_scores.sql # Tabel 3NF period_criteria & application_scores + RPC SPK SAW dinamis
 │   ├── 014_decouple_or_periods_and_semesters.sql # Pisahkan Periode OR (periods) & Semester Praktikum (semesters + semester_approvals)
 │   ├── 015_one_off_dated_practicum_sessions.sql # Sesi praktikum sekali pakai bertanggal (classes.tanggal, Minggu) & honorarium per pertemuan
-│   └── 016_practicum_sks_quota_cohort_completion.sql # Kuota min/max (1–50), SKS (1–6) & sks_aktual, rule angkatan NIM, auto-lock WIB, konfirmasi selesai, tarif_per_sks
+│   ├── 016_practicum_sks_quota_cohort_completion.sql # Kuota min/max (1–50), SKS (1–6) & sks_aktual, rule angkatan NIM, auto-lock WIB, konfirmasi selesai, tarif_per_sks
+│   └── 017_user_avatar.sql                  # Kolom users.avatar_path (UUID regex CHECK) & private bucket avatars (2 MB, JPG/PNG/WebP)
 └── functions/
     └── api/
         ├── deno.json                        # Pinned @supabase/supabase-js@2.95.0
-        ├── security.ts                      # PBKDF2-SHA256, CSPRNG session token, PDF magic bytes, CORS strict
-        ├── db.ts                            # Admin client (SUPABASE_SECRET_KEYS), error mapper, camelCase DTO
-        └── index.ts                         # Router REST API (55 endpoint, Edge Function v13)
+        ├── security.ts                      # PBKDF2-SHA256, CSPRNG session token, PDF & avatar magic bytes, CORS strict
+        ├── db.ts                            # Admin client (SUPABASE_SECRET_KEYS), batch avatar signed URLs, error mapper, camelCase DTO
+        └── index.ts                         # Router REST API (57 endpoint, Edge Function v14)
 ```
 
 ---
@@ -53,7 +54,7 @@ backend/
 3. **Password Hashing Standar RFC 8018:** `PBKDF2-HMAC-SHA256` (`100.000` iterasi, salt acak 16 byte unik per akun, rotasi salt saat ganti/reset password, perbandingan constant-time).
 4. **Anti-Enumerasi Akun:** Login melakukan dummy PBKDF2 jika akun tidak ditemukan dan **selalu memverifikasi hash password terlebih dahulu** sebelum menampilkan pesan status `Pending` atau `Nonaktif`. Pendaftaran publik memakai pesan duplikat netral.
 5. **Distributed Rate Limiting:** Disimpan persisten di tabel `public.rate_limits` (login: `15/menit` per IP & `8/menit` per identifier; pendaftaran publik: `5/menit` & `20/jam` per IP).
-6. **Upload PDF Aman:** Validasi ukuran `≤ 5 MB`, ekstensi ganda berbahaya (`.php.pdf`, `.html.pdf`, `.svg.pdf`, dll.), magic bytes `%PDF-1.x / 2.x`, key penyimpanan UUID tanpa nama file user, rollback otomatis jika transaksi DB gagal, serta streaming ulang dengan guard IDOR (`GET /applications/:id/files/:type`), `X-Content-Type-Options: nosniff`, dan `Content-Security-Policy: default-src 'none'; sandbox`.
+6. **Upload PDF & Avatar Aman:** PDF divalidasi ukuran `≤ 5 MB`, ekstensi ganda berbahaya, magic bytes `%PDF-1.x / 2.x`, key UUID, rollback otomatis jika transaksi DB gagal, serta streaming ulang dengan guard IDOR (`GET /applications/:id/files/:type`), `X-Content-Type-Options: nosniff`, dan `Content-Security-Policy: default-src 'none'; sandbox`. Foto profil (`POST /auth/avatar`, rate-limit `10/menit`) divalidasi ukuran `≤ 2 MB`, menolak SVG/ekstensi berbahaya, memeriksa magic bytes JPEG (`FF D8 FF`) / PNG (`89 50 4E 47`) / WebP (`RIFF....WEBP`), disimpan ke bucket privat `avatars` dengan key `<user_id>/<uuid>.<ext>`, menghapus foto lama/orphan otomatis (termasuk saat reject/hapus akun), dan disajikan via 1 batch `createSignedUrls` berumur **1 jam** per respons (0 call jika belum ada foto).
 7. **Transaksi Atomik Anti Race-Condition & Kunci Terpisah:** `select_teaching_schedule` / `cancel_teaching_schedule` / `assign_class_assistant` / `remove_class_assistant` / `update_class_assistant_sks` / `set_class_completed` memakai `pg_advisory_xact_lock` + `FOR SHARE` pada `semester_approvals`; self-service asisten otomatis terkunci begitu melewati `tanggal + jam_mulai` WIB versi server PostgreSQL (`is_class_started_wib`), aturan angkatan otomatis dari 2 digit awal NIM (`compute_student_semester`), `approve_semester_schedules` memvalidasi seluruh pertemuan memenuhi `≥ min_asisten` **dan** `is_completed = true` tanpa mengganggu OR; `finalize_period_atomic` menandai periode OR selesai (`is_finalized = true`, `status = 'Ditutup'`) serta mengunci berkas, wawancara, upgrading, kriteria, dan nilai SAW via trigger.
 
 ---

@@ -20,6 +20,8 @@ import {
 } from './security.ts';
 
 export const STORAGE_BUCKET = 'berkas-pdf';
+export const AVATAR_BUCKET = 'avatars';
+export const AVATAR_SIGNED_TTL_SECONDS = 3600;
 
 export const DEFAULT_APPROVAL = {
   status: 'Menunggu Pengesahan',
@@ -172,7 +174,11 @@ export async function enforceRateLimit(
 }
 
 // deno-lint-ignore no-explicit-any
-export function mapUser(row: any, aslabIdSet?: Set<string>): Record<string, unknown> {
+export function mapUser(
+  row: any,
+  aslabIdSet?: Set<string>,
+  avatarMap?: Map<string, string>
+): Record<string, unknown> {
   const status =
     row.status === 'Pending'
       ? 'Pending'
@@ -191,6 +197,10 @@ export function mapUser(row: any, aslabIdSet?: Set<string>): Record<string, unkn
     role: row.role,
     status,
     isAslab,
+    avatarUrl:
+      typeof row.avatar_path === 'string' && row.avatar_path && avatarMap
+        ? avatarMap.get(row.avatar_path) || null
+        : null,
   };
   if (row.pending_period_id) out.pendingPeriodId = row.pending_period_id;
   const periodObj = Array.isArray(row.pending_period) ? row.pending_period[0] : row.pending_period;
@@ -254,7 +264,7 @@ export function mapSemester(
 }
 
 // deno-lint-ignore no-explicit-any
-export function mapClass(row: any): Record<string, unknown> {
+export function mapClass(row: any, avatarMap?: Map<string, string>): Record<string, unknown> {
   const sks = Math.max(1, Math.min(6, Number(row.sks) || 2));
   const minAsisten = Math.max(1, Math.min(50, Number(row.min_asisten) || 1));
   const maxAsisten =
@@ -286,6 +296,10 @@ export function mapClass(row: any): Record<string, unknown> {
         nama: u.nama,
         role: u.role || 'mahasiswa',
         status: u.status || 'Aktif',
+        avatarUrl:
+          typeof u.avatar_path === 'string' && u.avatar_path && avatarMap
+            ? avatarMap.get(u.avatar_path) || null
+            : null,
         conflictReason: ca.conflict_reason || '',
         sksAktual,
         isCustomSks: hasOverride && sksAktual !== sks,
@@ -321,6 +335,7 @@ export interface MapApplicationOptions {
   maskUnannounced?: boolean;
   isFinalizedPeriod?: boolean;
   liveSchedulesByUser?: Map<string, MappedSchedule[]>;
+  avatarMap?: Map<string, string>;
 }
 
 // deno-lint-ignore no-explicit-any
@@ -375,6 +390,10 @@ export function mapApplication(row: any, opts: MapApplicationOptions = {}): Reco
     nim: u?.nim_nip || '',
     nama: u?.nama || '',
     email: u?.email || '',
+    avatarUrl:
+      typeof u?.avatar_path === 'string' && u.avatar_path && opts.avatarMap
+        ? opts.avatarMap.get(u.avatar_path) || null
+        : null,
     ownerStatus: u?.status || 'Aktif',
     periodeId: row.periode_id,
     periodeNama: p?.nama || '',
@@ -479,7 +498,7 @@ export const CLASS_SELECT = `
     assigned_at,
     conflict_reason,
     sks_aktual,
-    users ( id, nim_nip, nama, role, status )
+    users ( id, nim_nip, nama, role, status, avatar_path )
   )
 `;
 
@@ -489,7 +508,7 @@ export const APPLICATION_SELECT = `
   transkrip_file_name, transkrip_size_label, transkrip_uploaded_at,
   wawancara, upgrading, nilai_wawancara, nilai_latihan, nilai_tb,
   status_kelulusan, last_announced_status, diumumkan, tanggal_daftar, created_at,
-  users!inner ( id, nim_nip, nama, email, role, status, schedules_updated_at, schedules_change_reason ),
+  users!inner ( id, nim_nip, nama, email, role, status, avatar_path, schedules_updated_at, schedules_change_reason ),
   periods ( id, nama ),
   student_schedules ( id, mata_kuliah, hari, jam_mulai, jam_selesai ),
   application_scores ( criterion_id, nilai )
@@ -777,7 +796,8 @@ export async function fetchClassById(db: SupabaseClient, id: string): Promise<Re
     .maybeSingle();
   if (error) throwPgError(error);
   if (!data) throw new HttpError('Kelas tidak ditemukan.', 404);
-  return mapClass(data);
+  const avatarMap = await resolveAvatarUrlMap(db, collectClassAvatarPaths([data]));
+  return mapClass(data, avatarMap);
 }
 
 export async function fetchApplicationById(
@@ -792,7 +812,9 @@ export async function fetchApplicationById(
     .maybeSingle();
   if (error) throwPgError(error);
   if (!data) throw new HttpError('Data pendaftaran tidak ditemukan.', 404);
-  return mapApplication(data, opts);
+  const avatarMap =
+    opts.avatarMap ?? (await resolveAvatarUrlMap(db, collectApplicationAvatarPaths([data])));
+  return mapApplication(data, { ...opts, avatarMap });
 }
 
 export async function pushAudit(
@@ -834,4 +856,81 @@ export async function removeStoragePaths(db: SupabaseClient, paths: string[]): P
   if (clean.length === 0) return;
   const { error } = await db.storage.from(STORAGE_BUCKET).remove(clean);
   if (error) console.error('[STORAGE_CLEANUP_ERR]', error.message);
+}
+
+export async function removeAvatarPaths(
+  db: SupabaseClient,
+  paths: Array<string | null | undefined>
+): Promise<void> {
+  const clean = Array.from(
+    new Set(paths.filter((p): p is string => typeof p === 'string' && p.trim().length > 0))
+  );
+  if (clean.length === 0) return;
+  const { error } = await db.storage.from(AVATAR_BUCKET).remove(clean);
+  if (error) console.error('[AVATAR_CLEANUP_ERR]', error.message);
+}
+
+export async function resolveAvatarUrlMap(
+  db: SupabaseClient,
+  paths: Array<string | null | undefined>
+): Promise<Map<string, string>> {
+  const unique = Array.from(
+    new Set(
+      paths
+        .filter((p): p is string => typeof p === 'string')
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0)
+    )
+  );
+  const map = new Map<string, string>();
+  if (unique.length === 0) return map;
+
+  const CHUNK_SIZE = 100;
+  for (let i = 0; i < unique.length; i += CHUNK_SIZE) {
+    const chunk = unique.slice(i, i + CHUNK_SIZE);
+    try {
+      const { data, error } = await db.storage
+        .from(AVATAR_BUCKET)
+        .createSignedUrls(chunk, AVATAR_SIGNED_TTL_SECONDS);
+      if (error) {
+        console.error('[AVATAR_SIGN_ERR]', error.message);
+        continue;
+      }
+      for (const item of data || []) {
+        if (item?.path && item?.signedUrl && !item?.error) {
+          map.set(item.path, item.signedUrl);
+        }
+      }
+    } catch (err) {
+      console.error('[AVATAR_SIGN_ERR]', err instanceof Error ? err.message : String(err));
+    }
+  }
+  return map;
+}
+
+// deno-lint-ignore no-explicit-any
+export function collectClassAvatarPaths(rows: any[]): string[] {
+  const paths: string[] = [];
+  for (const row of rows || []) {
+    const rawAssistants = Array.isArray(row?.class_assistants) ? row.class_assistants : [];
+    for (const ca of rawAssistants) {
+      const u = Array.isArray(ca?.users) ? ca.users[0] : ca?.users;
+      if (typeof u?.avatar_path === 'string' && u.avatar_path) {
+        paths.push(u.avatar_path);
+      }
+    }
+  }
+  return paths;
+}
+
+// deno-lint-ignore no-explicit-any
+export function collectApplicationAvatarPaths(rows: any[]): string[] {
+  const paths: string[] = [];
+  for (const row of rows || []) {
+    const u = Array.isArray(row?.users) ? row.users[0] : row?.users;
+    if (typeof u?.avatar_path === 'string' && u.avatar_path) {
+      paths.push(u.avatar_path);
+    }
+  }
+  return paths;
 }
