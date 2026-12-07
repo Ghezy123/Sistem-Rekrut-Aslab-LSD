@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Wallet, Clock, Users, RefreshCw, Download, Printer, AlertTriangle } from 'lucide-react';
+import { RefreshCw, Download, Printer, AlertTriangle } from 'lucide-react';
 import { DashboardLayout, LabLogo } from '../../components/Layout';
-import { StatusBadge, Avatar, EmptyState } from '../../components/UI';
+import { StatusBadge, Avatar, EmptyState, StatTile } from '../../components/UI';
 import { useApp, timeToMinutes, formatHours } from '../../context/AppContext';
 import { escapeCsvCell, downloadCsvFile } from '../../utils/security';
 
@@ -209,39 +209,29 @@ export default function RekapHonorariumPage() {
         </div>
       ) : (
         <div className="space-y-5">
-          {/* Uniform KPI Row */}
+          {/* KPI Row — custom protruding icon tiles */}
           <section className="grid gap-3.5 sm:grid-cols-3">
-            <div className="kpi-card">
-              <span className="kpi-icon bg-[#EEF4FF] text-[#1D63ED]">
-                <Wallet className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="kpi-label">Total Honorarium</p>
-                <p className="kpi-value" title={`Rp ${formatRupiah(grandTotalHonor)}`}>
-                  Rp {formatRupiah(grandTotalHonor)}
-                </p>
-              </div>
-            </div>
-
-            <div className="kpi-card">
-              <span className="kpi-icon bg-[#E9F9EF] text-[#157347]">
-                <Clock className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="kpi-label">Total Jam</p>
-                <p className="kpi-value">{formatHours(grandTotalJam)} jam</p>
-              </div>
-            </div>
-
-            <div className="kpi-card">
-              <span className="kpi-icon bg-[#FEF6E0] text-[#9A5B06]">
-                <Users className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="kpi-label">Asisten Aktif</p>
-                <p className="kpi-value">{rekapList.length}</p>
-              </div>
-            </div>
+            <StatTile
+              label={'Total\nHonorarium'}
+              value={`Rp ${formatRupiah(grandTotalHonor)}`}
+              title={`Rp ${formatRupiah(grandTotalHonor)}`}
+              icon="wallet"
+              tone="blue"
+              compactValue
+            />
+            <StatTile
+              label={'Total Jam\nMengajar'}
+              value={`${formatHours(grandTotalJam)} jam`}
+              icon="clock"
+              tone="green"
+              compactValue
+            />
+            <StatTile
+              label={'Asisten\nAktif'}
+              value={rekapList.length}
+              icon="users"
+              tone="amber"
+            />
           </section>
 
           <form

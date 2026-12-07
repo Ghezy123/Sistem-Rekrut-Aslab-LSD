@@ -1,17 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Users,
-  Clock,
-  GraduationCap,
   Calendar,
   CalendarPlus,
   Plus,
-  Settings2,
   Search,
   Pencil,
   Trash2,
   AlertCircle,
-  AlertTriangle,
   Lock,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
@@ -22,6 +17,7 @@ import {
   QuotaProgressBar,
   EmptyState,
   RevisionBadge,
+  StatTile,
 } from '../../components/UI';
 import {
   useApp,
@@ -287,28 +283,28 @@ export default function DashboardMasterPage() {
 
   const kpis = [
     {
-      label: 'Total Pendaftar',
+      label: 'Total\nPendaftar',
       value: applicants.length,
-      icon: Users,
-      tone: 'bg-[#EEF4FF] text-[#1D63ED]',
+      icon: 'users',
+      tone: 'blue',
     },
     {
-      label: 'Menunggu Berkas',
+      label: 'Menunggu\nBerkas',
       value: waitingCount,
-      icon: Clock,
-      tone: 'bg-[#FEF6E0] text-[#9A5B06]',
+      icon: 'clock',
+      tone: 'amber',
     },
     {
-      label: 'Peserta Magang',
+      label: 'Peserta\nMagang',
       value: magangCount,
-      icon: GraduationCap,
-      tone: 'bg-[#E9F9EF] text-[#157347]',
+      icon: 'grad',
+      tone: 'green',
     },
     {
-      label: 'Kelas < Kuota',
+      label: underMinCount > 0 ? 'Kelas Belum\nKuota' : 'Semua Kelas\nTerpenuhi',
       value: underMinCount,
-      icon: Calendar,
-      tone: underMinCount > 0 ? 'bg-[#FEF2F2] text-[#DC2626]' : 'bg-[#E9F9EF] text-[#157347]',
+      icon: underMinCount > 0 ? 'alert' : 'check',
+      tone: underMinCount > 0 ? 'red' : 'green',
     },
   ];
 
@@ -317,39 +313,12 @@ export default function DashboardMasterPage() {
       role="koordinator"
       title="Dashboard"
       headerRight={
-        <div className="flex flex-wrap items-center gap-2">
-          {pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi && (
-            <RevisionBadge
-              note={pengesahan.catatanRevisi}
-              periodName={selectedPeriod?.nama}
-            />
-          )}
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => openPeriodModal(null)}
-            className="btn-outline"
-          >
-            <Settings2 className="h-4 w-4" />
-            Periode Baru
-          </button>
-          <button
-            type="button"
-            disabled={isLocked || !selectedPeriod || loading}
-            onClick={() => openClassModal(null)}
-            className="btn-primary"
-            title={
-              !selectedPeriod
-                ? 'Buat periode terlebih dahulu'
-                : isLocked
-                ? 'Terkunci karena jadwal sudah disahkan'
-                : 'Tambah kelas praktikum'
-            }
-          >
-            <Plus className="h-4 w-4" />
-            Kelas Baru
-          </button>
-        </div>
+        pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi ? (
+          <RevisionBadge
+            note={pengesahan.catatanRevisi}
+            periodName={selectedPeriod?.nama}
+          />
+        ) : null
       }
     >
       <div className="space-y-5">
@@ -360,22 +329,17 @@ export default function DashboardMasterPage() {
           </div>
         )}
 
-        {/* KPI Row — uniform height & scale */}
-        <section className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
-          {kpis.map((item) => {
-            const Icon = item.icon;
-            return (
-              <div key={item.label} className="kpi-card">
-                <span className={`kpi-icon ${item.tone}`}>
-                  <Icon className="h-5 w-5" aria-hidden="true" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="kpi-label">{item.label}</p>
-                  <p className="kpi-value">{item.value}</p>
-                </div>
-              </div>
-            );
-          })}
+        {/* KPI Row — custom protruding icon tiles */}
+        <section className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+          {kpis.map((item) => (
+            <StatTile
+              key={item.label}
+              label={item.label}
+              value={item.value}
+              icon={item.icon}
+              tone={item.tone}
+            />
+          ))}
         </section>
 
         {/* Periode Chips */}
@@ -454,20 +418,47 @@ export default function DashboardMasterPage() {
                 );
               })
             )}
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => openPeriodModal(null)}
+              className="focus-ring inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-dashed border-[var(--border-strong)] bg-white px-3.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Periode Baru
+            </button>
           </div>
         </section>
 
-        {/* Search */}
-        <div className="relative w-full sm:max-w-sm">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
-          <input
-            type="search"
-            aria-label="Cari kelas praktikum"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari kode, mata kuliah, atau hari..."
-            className="input-field pl-10"
-          />
+        {/* Search & Add Class Toolbar */}
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative w-full sm:max-w-sm">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
+            <input
+              type="search"
+              aria-label="Cari kelas praktikum"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Cari kode, mata kuliah, atau hari..."
+              className="input-field pl-10"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={isLocked || !selectedPeriod || loading}
+            onClick={() => openClassModal(null)}
+            className="btn-primary w-full sm:w-auto"
+            title={
+              !selectedPeriod
+                ? 'Buat periode terlebih dahulu'
+                : isLocked
+                ? 'Terkunci karena jadwal sudah disahkan'
+                : 'Tambah kelas praktikum'
+            }
+          >
+            <Plus className="h-4 w-4" />
+            Kelas Baru
+          </button>
         </div>
 
         {/* Classes List */}

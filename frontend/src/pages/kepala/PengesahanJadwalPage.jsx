@@ -3,9 +3,6 @@ import {
   ShieldCheck,
   Calendar,
   RotateCcw,
-  Layers,
-  CheckCircle2,
-  AlertTriangle,
   AlertCircle,
   Lock,
 } from 'lucide-react';
@@ -16,6 +13,7 @@ import {
   ConfirmModal,
   EmptyState,
   RevisionBadge,
+  StatTile,
 } from '../../components/UI';
 import { useApp, formatTimeDisplay } from '../../context/AppContext';
 
@@ -149,37 +147,26 @@ export default function PengesahanJadwalPage() {
       }
     >
       <div className="space-y-5">
-        {/* Uniform KPI Row */}
+        {/* KPI Row — custom protruding icon tiles */}
         <section className="grid gap-3.5 sm:grid-cols-3">
-          <div className="kpi-card">
-            <span className="kpi-icon bg-[#EEF4FF] text-[#1D63ED]">
-              <Layers className="h-5 w-5" aria-hidden="true" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="kpi-label">Kelas Diajukan</p>
-              <p className="kpi-value">{classes.length}</p>
-            </div>
-          </div>
-
-          <div className="kpi-card">
-            <span className="kpi-icon bg-[#E9F9EF] text-[#157347]">
-              <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="kpi-label">Memenuhi Kuota</p>
-              <p className="kpi-value text-[#157347]">{readyClasses.length}</p>
-            </div>
-          </div>
-
-          <div className="kpi-card">
-            <span className="kpi-icon bg-[#FEF6E0] text-[#9A5B06]">
-              <AlertTriangle className="h-5 w-5" aria-hidden="true" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="kpi-label">Belum Memenuhi</p>
-              <p className="kpi-value text-[#9A5B06]">{pendingClasses.length}</p>
-            </div>
-          </div>
+          <StatTile
+            label={'Kelas\nDiajukan'}
+            value={classes.length}
+            icon="layers"
+            tone="blue"
+          />
+          <StatTile
+            label={'Memenuhi\nKuota'}
+            value={readyClasses.length}
+            icon="check"
+            tone="green"
+          />
+          <StatTile
+            label={'Belum\nMemenuhi'}
+            value={pendingClasses.length}
+            icon="alert"
+            tone="amber"
+          />
         </section>
 
         {isApproved && (

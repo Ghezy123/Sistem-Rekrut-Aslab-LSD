@@ -337,6 +337,141 @@ export function AuditLogModal({ open, onClose, logs = [] }) {
   );
 }
 
+const STAT_TILE_TONES = {
+  blue: {
+    grad: 'linear-gradient(135deg, #1D4ED8 0%, #3B82F6 100%)',
+    label: '#1D4ED8',
+  },
+  amber: {
+    grad: 'linear-gradient(135deg, #B45309 0%, #F59E0B 100%)',
+    label: '#B45309',
+  },
+  green: {
+    grad: 'linear-gradient(135deg, #15803D 0%, #22C55E 100%)',
+    label: '#15803D',
+  },
+  red: {
+    grad: 'linear-gradient(135deg, #B91C1C 0%, #EF4444 100%)',
+    label: '#B91C1C',
+  },
+};
+
+function StatTileGlyph({ name }) {
+  const cls = 'h-8 w-8 xl:h-9 xl:w-9 text-white';
+  switch (name) {
+    case 'users':
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="currentColor" aria-hidden="true">
+          <path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-3.33 0-6 1.79-6 4v1.5A1.5 1.5 0 0 0 4.5 20h9a1.5 1.5 0 0 0 1.5-1.5V17c0-2.21-2.67-4-6-4Zm7.5-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm.25 2.1c-.46 0-.9.06-1.31.16A5.3 5.3 0 0 1 17 17v1.5c0 .54-.14 1.05-.4 1.5h3.15A1.25 1.25 0 0 0 21 18.75V17.5c0-2.18-1.97-4.4-4.25-4.4Z" />
+        </svg>
+      );
+    case 'clock':
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          className={cls}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 7.5V12l3.2 1.9" />
+        </svg>
+      );
+    case 'grad':
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="currentColor" aria-hidden="true">
+          <path d="M12 3 1 8.5 12 14l9-4.5V16h2V8.5L12 3Zm-6 9.3V16c0 2.1 2.7 3.8 6 3.8s6-1.7 6-3.8v-3.7l-6 3-6-3Z" />
+        </svg>
+      );
+    case 'check':
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          className={cls}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="3.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M4.5 12.8 9.6 18 19.5 6.8" />
+        </svg>
+      );
+    case 'layers':
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="currentColor" aria-hidden="true">
+          <path d="M12 3 2.5 8 12 13l9.5-5L12 3Zm-7.6 8.3L2.5 12.3 12 17.3l9.5-5-1.9-1-7.6 4-7.6-4Zm0 4L2.5 16.3 12 21.3l9.5-5-1.9-1-7.6 4-7.6-4Z" />
+        </svg>
+      );
+    case 'wallet':
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="currentColor" aria-hidden="true">
+          <path d="M4.5 5A2.5 2.5 0 0 0 2 7.5v9A2.5 2.5 0 0 0 4.5 19h14a2.5 2.5 0 0 0 2.5-2.5V15h-4.25a2.75 2.75 0 0 1 0-5.5H21V8.5A2.5 2.5 0 0 0 18.5 6H5.25a.75.75 0 0 1 0-1.5H18a1 1 0 0 0 0-2H4.5V5Zm12.25 6a1.25 1.25 0 1 0 0 2.5H22V11h-5.25Z" />
+        </svg>
+      );
+    default:
+      return (
+        <svg viewBox="0 0 24 24" className={cls} fill="currentColor" aria-hidden="true">
+          <path d="M12 3.2c-.82 0-1.58.44-1.99 1.15L2.47 17.4c-.88 1.52.22 3.42 1.98 3.42h15.1c1.76 0 2.86-1.9 1.98-3.42L13.99 4.35A2.29 2.29 0 0 0 12 3.2Zm0 5.3c.62 0 1.12.5 1.12 1.12v4.1a1.12 1.12 0 1 1-2.24 0v-4.1c0-.62.5-1.12 1.12-1.12Zm0 9.6a1.3 1.3 0 1 1 0-2.6 1.3 1.3 0 0 1 0 2.6Z" />
+        </svg>
+      );
+  }
+}
+
+export function StatTile({
+  label,
+  value,
+  icon = 'alert',
+  tone = 'blue',
+  title,
+  compactValue = false,
+}) {
+  const palette = STAT_TILE_TONES[tone] || STAT_TILE_TONES.blue;
+  return (
+    <div className="group flex min-w-0 items-center">
+      <div
+        className="relative z-10 flex h-[74px] w-[74px] shrink-0 items-center justify-center rounded-[16px] transition-transform duration-150 group-hover:-translate-y-0.5 xl:h-[82px] xl:w-[82px] print:shadow-none"
+        style={{
+          background: palette.grad,
+          boxShadow: '0 6px 14px -4px rgba(15, 23, 42, 0.16), 0 2px 4px -1px rgba(15, 23, 42, 0.08)',
+          WebkitPrintColorAdjust: 'exact',
+          printColorAdjust: 'exact',
+        }}
+      >
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-[5px] rounded-[12px] border-[1.5px] border-white/75"
+        />
+        <StatTileGlyph name={icon} />
+      </div>
+      <div
+        className="-ml-2 flex min-h-[62px] min-w-0 flex-1 flex-col justify-between rounded-r-[11px] border border-l-0 border-[var(--border-default)] bg-white py-2 pl-3.5 pr-3 xl:min-h-[68px] xl:pl-4 xl:pr-3.5 print:shadow-none"
+        style={{ boxShadow: 'var(--shadow-surface)' }}
+      >
+        <p
+          className="whitespace-pre-line text-[11.5px] font-semibold leading-[1.18] xl:text-[12px]"
+          style={{ color: palette.label }}
+        >
+          {label}
+        </p>
+        <p
+          className={`tabular mt-1 truncate text-right font-bold leading-none tracking-[-0.02em] text-[var(--ink-primary)] ${
+            compactValue ? 'text-[16px] xl:text-[19px]' : 'text-[22px] xl:text-[24px]'
+          }`}
+          title={title || String(value)}
+        >
+          {value}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export function RevisionBadge({
   note,
   periodName = '',
