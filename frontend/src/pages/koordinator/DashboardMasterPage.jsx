@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import {
-  StatusBadge,
   Modal,
   ConfirmModal,
   EmptyState,
@@ -158,33 +157,24 @@ export default function DashboardMasterPage() {
       icon: FileCheck2,
       label: 'Verifikasi Berkas',
       summary: `${verifiedCount} terverifikasi · ${waitingCount} menunggu`,
-      badge: waitingCount > 0 ? 'Menunggu Verifikasi' : verifiedCount > 0 ? 'Terverifikasi' : null,
     },
     {
       to: '/koordinator/wawancara',
       icon: MessageSquare,
       label: 'Wawancara',
       summary: `${scheduledInterviewCount} terjadwal · ${lolosWawancaraCount} lolos`,
-      badge:
-        lolosWawancaraCount > 0
-          ? 'Lolos'
-          : scheduledInterviewCount > 0
-          ? 'Dijadwalkan'
-          : null,
     },
     {
       to: '/koordinator/upgrading',
       icon: GraduationCap,
       label: 'Upgrading',
       summary: `${upgradingSchedules.length} sesi terjadwal · ${verifiedCount} peserta`,
-      badge: upgradingSchedules.length > 0 ? 'Dijadwalkan' : null,
     },
     {
       to: '/koordinator/nilai',
       icon: Award,
       label: 'Rekap Nilai & Kelulusan',
       summary: `${lulusCount} lulus · ${hasilDiumumkan ? 'Sudah diumumkan' : 'Belum diumumkan'}`,
-      badge: hasilDiumumkan ? 'Diumumkan' : null,
     },
   ];
 
@@ -393,17 +383,10 @@ export default function DashboardMasterPage() {
                         </p>
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2.5">
-                      {st.badge && (
-                        <span className="hidden sm:inline-flex">
-                          <StatusBadge status={st.badge} />
-                        </span>
-                      )}
-                      <ChevronRight
-                        className="h-4 w-4 text-[var(--ink-muted)]"
-                        aria-hidden="true"
-                      />
-                    </div>
+                    <ChevronRight
+                      className="h-4 w-4 shrink-0 text-[var(--ink-muted)]"
+                      aria-hidden="true"
+                    />
                   </Link>
                 );
               })}
