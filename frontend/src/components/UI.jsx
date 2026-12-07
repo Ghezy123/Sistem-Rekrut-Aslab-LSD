@@ -67,6 +67,7 @@ const STATUS_STYLE = {
   'Tidak Lolos': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[var(--status-danger-fg)]' },
   'Tidak Lulus': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[var(--status-danger-fg)]' },
   'Bentrok jadwal': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[var(--status-danger-fg)]' },
+  'Kurang Kuota': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[var(--status-danger-fg)]' },
   'Smt tidak sesuai': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[var(--status-danger-fg)]' },
   'Sudah dipilih': { pill: 'bg-[var(--accent-soft)] text-[var(--accent-ink)]', dot: 'bg-[var(--accent-primary)]' },
   Terjadwal: { pill: 'bg-[var(--accent-soft)] text-[var(--accent-ink)]', dot: 'bg-[var(--accent-primary)]' },
@@ -80,7 +81,7 @@ const STATUS_STYLE = {
 const modalStack = [];
 let savedBodyOverflow = '';
 
-export function StatusBadge({ status, showDot = false, className = '' }) {
+export function StatusBadge({ status, showDot = false, title, className = '' }) {
   const hasOwn = typeof status === 'string' && Object.prototype.hasOwnProperty.call(STATUS_STYLE, status);
   const token = hasOwn
     ? STATUS_STYLE[status]
@@ -90,6 +91,7 @@ export function StatusBadge({ status, showDot = false, className = '' }) {
       };
   return (
     <span
+      title={title || undefined}
       className={`inline-flex min-h-[26px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium leading-none ${token.pill} ${className}`}
     >
       {showDot && <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${token.dot}`} aria-hidden="true" />}

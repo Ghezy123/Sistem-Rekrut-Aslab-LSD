@@ -73,9 +73,20 @@ export default function PengesahanJadwalPage() {
 
   const getRowStatus = (cls, ok) => {
     if (isApproved) return 'Disahkan';
-    if (!ok) return 'Perlu perhatian';
+    if (!ok) return 'Kurang Kuota';
     if (!cls.isCompleted) return 'Belum Selesai';
     return 'Siap Disahkan';
+  };
+
+  const getRowStatusHint = (cls, ok, lack) => {
+    if (isApproved) return 'Jadwal semester sudah disahkan dan terkunci';
+    if (!ok) {
+      return `Kurang ${lack} asisten${
+        !cls.isCompleted ? ' · Belum dikonfirmasi selesai oleh Koordinator' : ''
+      }`;
+    }
+    if (!cls.isCompleted) return 'Menunggu konfirmasi selesai dari Koordinator Lab';
+    return 'Kuota terpenuhi dan sudah dikonfirmasi selesai';
   };
 
   const formatQuotaText = (count, cls) => {
@@ -309,13 +320,10 @@ export default function PengesahanJadwalPage() {
                           <span className="tabular text-xs font-bold text-[var(--ink-primary)]">
                             {formatQuotaText(asisten.length, cls)}
                           </span>
-                          <StatusBadge status={getRowStatus(cls, ok)} />
-                          {!ok && (
-                            <span className="text-[11px] font-semibold text-[var(--status-danger-fg)]">
-                              Kurang {lack}
-                              {!cls.isCompleted ? ' · Belum selesai' : ''}
-                            </span>
-                          )}
+                          <StatusBadge
+                            status={getRowStatus(cls, ok)}
+                            title={getRowStatusHint(cls, ok, lack)}
+                          />
                         </div>
                       </div>
                     );
@@ -369,11 +377,13 @@ export default function PengesahanJadwalPage() {
                       )}
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <StatusBadge status={getRowStatus(cls, ok)} />
+                      <StatusBadge
+                        status={getRowStatus(cls, ok)}
+                        title={getRowStatusHint(cls, ok, lack)}
+                      />
                       {!ok && (
                         <span className="text-xs font-semibold text-[var(--status-danger-fg)]">
                           Kurang {lack} asisten
-                          {!cls.isCompleted ? ' · Belum selesai' : ''}
                         </span>
                       )}
                     </div>
