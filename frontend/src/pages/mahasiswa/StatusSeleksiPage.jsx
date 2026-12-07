@@ -117,16 +117,16 @@ export default function StatusSeleksiPage() {
 
             <section className="card p-5 sm:p-6">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-                  Jadwal Kuliah Aktif Anda
+                <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                  Jadwal Kuliah
                 </h2>
                 <button
                   type="button"
                   onClick={() => setSchedModalOpen(true)}
-                  className="btn-ghost-blue text-xs"
+                  className="focus-ring inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--accent-primary)] transition hover:bg-[var(--accent-soft)]"
                 >
                   <Pencil className="h-3.5 w-3.5" />
-                  Ubah Jadwal
+                  Ubah
                 </button>
               </div>
               {mySchedules.length === 0 ? (
@@ -140,7 +140,7 @@ export default function StatusSeleksiPage() {
                       key={j.id}
                       className="flex items-center justify-between gap-3 rounded-xl bg-[var(--bg-canvas)] px-3.5 py-2.5"
                     >
-                      <span className="truncate font-semibold text-[var(--ink-primary)]">
+                      <span className="truncate font-medium text-[var(--ink-primary)]">
                         {j.mataKuliah}
                       </span>
                       <span className="tabular shrink-0 text-[var(--ink-secondary)]">
@@ -534,43 +534,43 @@ export default function StatusSeleksiPage() {
         </div>
 
         {/* Ringkasan Jadwal Kuliah & Berkas PDF */}
-        <section className="card grid gap-5 p-5 sm:p-6 md:grid-cols-2">
-          <div className="min-w-0">
-            <div className="flex min-h-[36px] items-center justify-between gap-2">
-              <h2 className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--ink-muted)]">
-                Jadwal Kuliah Terdaftar
-              </h2>
+        <div className="grid gap-4 md:grid-cols-2">
+          <section className="card min-w-0 p-5 sm:p-6">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-[var(--ink-primary)]">Jadwal Kuliah</h2>
               <button
                 type="button"
                 onClick={() => setSchedModalOpen(true)}
-                className="btn-ghost-blue"
+                className="focus-ring inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--accent-primary)] transition hover:bg-[var(--accent-soft)]"
               >
                 <Pencil className="h-3.5 w-3.5" />
-                Ubah Jadwal
+                Ubah
               </button>
             </div>
-            <ul className="mt-3 space-y-2 text-xs">
-              {liveKuliah.map((j) => (
-                <li
-                  key={j.id}
-                  className="flex flex-col gap-1 rounded-xl bg-[var(--bg-canvas)] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
-                >
-                  <span className="truncate font-semibold text-[var(--ink-primary)]">
-                    {j.mataKuliah}
-                  </span>
-                  <span className="tabular shrink-0 text-[var(--ink-secondary)]">
-                    {j.hari}, {formatTimeDisplay(j.jamMulai, j.jamSelesai)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
+            {liveKuliah.length === 0 ? (
+              <p className="mt-3 text-xs text-[var(--ink-secondary)]">Belum ada jadwal kuliah.</p>
+            ) : (
+              <ul className="mt-3 space-y-2 text-xs">
+                {liveKuliah.map((j) => (
+                  <li
+                    key={j.id}
+                    className="flex flex-col gap-1 rounded-xl bg-[var(--bg-canvas)] px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+                  >
+                    <span className="truncate font-medium text-[var(--ink-primary)]">
+                      {j.mataKuliah}
+                    </span>
+                    <span className="tabular shrink-0 text-[var(--ink-secondary)]">
+                      {j.hari}, {formatTimeDisplay(j.jamMulai, j.jamSelesai)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
 
-          <div className="min-w-0">
-            <div className="flex min-h-[36px] items-center">
-              <h2 className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--ink-muted)]">
-                Berkas Terunggah
-              </h2>
+          <section className="card min-w-0 p-5 sm:p-6">
+            <div className="flex min-h-[28px] items-center">
+              <h2 className="text-sm font-semibold text-[var(--ink-primary)]">Berkas</h2>
             </div>
             <div className="mt-3 space-y-2">
               {[
@@ -582,11 +582,19 @@ export default function StatusSeleksiPage() {
                   className="flex items-center justify-between gap-3 rounded-xl bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs"
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="break-words font-semibold text-[var(--ink-primary)]">
-                      {d.label}: {d.file?.name || '—'}
+                    <p className="flex items-center gap-1.5 text-[var(--ink-primary)]">
+                      <span className="font-semibold">{d.label}</span>
+                      {d.file?.size && (
+                        <span className="tabular text-[11px] text-[var(--ink-muted)]">
+                          · {d.file.size}
+                        </span>
+                      )}
                     </p>
-                    <p className="tabular text-[11px] text-[var(--ink-secondary)]">
-                      {d.file?.size || '—'}
+                    <p
+                      title={d.file?.name || undefined}
+                      className="mt-0.5 truncate text-[11px] text-[var(--ink-secondary)]"
+                    >
+                      {d.file?.name || '—'}
                     </p>
                   </div>
                   <button
@@ -609,8 +617,8 @@ export default function StatusSeleksiPage() {
                 </div>
               ))}
             </div>
-          </div>
-        </section>
+          </section>
+        </div>
 
         {renderHistory()}
       </div>
