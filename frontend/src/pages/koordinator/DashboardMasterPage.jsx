@@ -6,8 +6,10 @@ import {
   Trash2,
   AlertCircle,
   Lock,
+  Users,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
+import ClassAssistantsModal from '../../components/ClassAssistantsModal';
 import {
   StatusBadge,
   Modal,
@@ -75,6 +77,7 @@ export default function DashboardMasterPage() {
   const [classErr, setClassErr] = useState('');
 
   const [confirmDelete, setConfirmDelete] = useState(null); // { type: 'class'|'period', id, label }
+  const [manageClassId, setManageClassId] = useState('');
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
 
@@ -83,7 +86,10 @@ export default function DashboardMasterPage() {
     setClassModal(false);
     setClassErr('');
     setConfirmDelete(null);
+    setManageClassId('');
   }, [selectedPeriodId]);
+
+  const managedClass = manageClassId ? classes.find((c) => c.id === manageClassId) || null : null;
 
   const isLocked = pengesahan.status === 'Disahkan';
   const unfinishedPeriod = periods.find((p) => !p.isApproved) || null;
@@ -424,8 +430,8 @@ export default function DashboardMasterPage() {
           <>
             {/* Desktop Table */}
             <section className="card hidden overflow-x-auto lg:block">
-              <div className="min-w-[780px]">
-                <div className="table-head grid grid-cols-[1.6fr_60px_88px_116px_144px_100px] items-center gap-3 px-6 py-3">
+              <div className="min-w-[810px]">
+                <div className="table-head grid grid-cols-[1.6fr_60px_88px_116px_144px_132px] items-center gap-3 px-6 py-3">
                   <span>Mata Kuliah</span>
                   <span className="text-center">Kelas</span>
                   <span>Hari</span>
@@ -437,7 +443,7 @@ export default function DashboardMasterPage() {
                   {filteredClasses.map((cls) => (
                     <div
                       key={cls.id}
-                      className="grid grid-cols-[1.6fr_60px_88px_116px_144px_100px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                      className="grid grid-cols-[1.6fr_60px_88px_116px_144px_132px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                     >
                       <div className="min-w-0 leading-tight">
                         <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
@@ -463,9 +469,24 @@ export default function DashboardMasterPage() {
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
+                          disabled={loading}
+                          onClick={() => setManageClassId(cls.id)}
+                          className="btn-action w-9 px-0"
+                          title={isLocked ? 'Lihat daftar asisten' : 'Kelola asisten kelas'}
+                          aria-label={
+                            isLocked
+                              ? `Lihat asisten ${cls.mataKuliah}`
+                              : `Kelola asisten ${cls.mataKuliah}`
+                          }
+                        >
+                          <Users className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
                           disabled={isLocked || loading}
                           onClick={() => openClassModal(cls)}
                           className="btn-ghost-blue w-9 px-0"
+                          title="Edit kelas"
                           aria-label={`Edit ${cls.mataKuliah}`}
                         >
                           <Pencil className="h-3.5 w-3.5" />
@@ -481,6 +502,7 @@ export default function DashboardMasterPage() {
                             })
                           }
                           className="btn-danger-outline w-9 px-0"
+                          title="Hapus kelas"
                           aria-label={`Hapus ${cls.mataKuliah}`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -513,9 +535,24 @@ export default function DashboardMasterPage() {
                     <div className="flex shrink-0 gap-1.5">
                       <button
                         type="button"
+                        disabled={loading}
+                        onClick={() => setManageClassId(cls.id)}
+                        className="btn-action w-9 px-0"
+                        title={isLocked ? 'Lihat daftar asisten' : 'Kelola asisten kelas'}
+                        aria-label={
+                          isLocked
+                            ? `Lihat asisten ${cls.mataKuliah}`
+                            : `Kelola asisten ${cls.mataKuliah}`
+                        }
+                      >
+                        <Users className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         disabled={isLocked || loading}
                         onClick={() => openClassModal(cls)}
                         className="btn-ghost-blue w-9 px-0"
+                        title="Edit kelas"
                         aria-label={`Edit ${cls.mataKuliah}`}
                       >
                         <Pencil className="h-3.5 w-3.5" />
@@ -531,6 +568,7 @@ export default function DashboardMasterPage() {
                           })
                         }
                         className="btn-danger-outline w-9 px-0"
+                        title="Hapus kelas"
                         aria-label={`Hapus ${cls.mataKuliah}`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -848,6 +886,13 @@ export default function DashboardMasterPage() {
           </div>
         </form>
       </Modal>
+
+      <ClassAssistantsModal
+        open={Boolean(managedClass)}
+        onClose={() => setManageClassId('')}
+        cls={managedClass}
+        isLocked={isLocked}
+      />
 
       <ConfirmModal
         open={Boolean(confirmDelete)}

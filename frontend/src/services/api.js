@@ -2320,6 +2320,261 @@ export const api = {
     writeLocalDb(db);
   },
 
+  /* ---------------- KOORDINATOR: MANAGE CLASS ASSISTANTS (OPSI A HYBRID) ---------------- */
+  async getClassCandidates(classId, actor) {
+    if (IS_REMOTE_API) {
+      const res = await http.get(`/classes/${enc(classId)}/candidates`);
+      return res?.data ?? res;
+    }
+    const db = await getDb();
+    const realActor = resolveActor(db, actor);
+    assertPerm(realActor, 'master:manage');
+    const target = db.classes.find((c) => c.id === classId);
+    if (!target) throw new Error('Kelas tidak ditemukan.');
+
+    const approved = isPeriodApproved(db, target.periodeId);
+    const periodClasses = db.classes.filter((c) => c.periodeId === target.periodeId);
+    const loadMap = new Map();
+    periodClasses.forEach((pc) => {
+      const dur = Math.max(0, timeToMinutes(pc.jamSelesai) - timeToMinutes(pc.jamMulai));
+      (pc.asisten || []).forEach((a) => {
+        const entry = loadMap.get(a.id) || { classCount: 0, totalMinutes: 0, otherClasses: [] };
+        entry.classCount += 1;
+        entry.totalMinutes += dur;
+        if (pc.id !== target.id) entry.otherClasses.push(pc);
+        loadMap.set(a.id, entry);
+      });
+    });
+
+    const getKrs = (uid) => {
+      const app = db.applications.find((a) => a.userId === uid && a.periodeId === target.periodeId);
+      const list = Array.isArray(app?.jadwalKuliah) ? app.jadwalKuliah : [];
+      const hits = list.filter(
+        (s) =>
+          s.hari === target.hari &&
+          isTimeOverlap(s.jamMulai, s.jamSelesai, target.jamMulai, target.jamSelesai)
+      );
+      return {
+        scheduleCount: list.length,
+        hasKuliahConflict: hits.length > 0,
+        detail:
+          hits.length > 0
+            ? `Bentrok kuliah: ${hits
+                .map((k) => `"${k.mataKuliah}" (${k.jamMulai.replace(':', '.')}–${k.jamSelesai.replace(':', '.')})`)
+                .join(', ')}`
+            : '',
+      };
+    };
+
+    const assignedSet = new Set((target.asisten || []).map((a) => a.id));
+    const assigned = (target.asisten || []).map((a) => {
+      const u = db.users.find((x) => x.id === a.id);
+      const load = loadMap.get(a.id) || { classCount: 1, totalMinutes: 0, otherClasses: [] };
+      const krs = getKrs(a.id);
+      const role = u?.role || a.role || 'mahasiswa';
+      return {
+        id: a.id,
+        nim: a.nim || u?.nimNip || '',
+        nama: a.nama || u?.nama || '',
+        role,
+        roleLabel: role === 'koordinator' ? 'Koordinator Lab' : 'Asisten Lab',
+        status: u?.status || a.status || 'Aktif',
+        classCount: load.classCount,
+        totalMinutes: load.totalMinutes,
+        scheduleCount: krs.scheduleCount,
+        hasKuliahConflict: krs.hasKuliahConflict,
+        conflictDetail: krs.detail,
+      };
+    });
+
+    const passedUserIds = new Set(
+      db.applications
+        .filter(
+          (a) =>
+            a.statusBerkas === 'Terverifikasi' &&
+            a.diumumkan &&
+            a.statusKelulusan === 'Lulus'
+        )
+        .map((a) => a.userId)
+    );
+    const rankOf = (st) => (st === 'available' ? 0 : st === 'kuliah_conflict' ? 1 : 2);
+    const candidates = db.users
+      .filter(
+        (u) =>
+          u.status === 'Aktif' &&
+          !assignedSet.has(u.id) &&
+          (u.role === 'koordinator' ||
+            (u.role === 'mahasiswa' && (u.isAslab || passedUserIds.has(u.id))))
+      )
+      .map((u) => {
+        const load = loadMap.get(u.id) || { classCount: 0, totalMinutes: 0, otherClasses: [] };
+        const teachHit = load.otherClasses.find(
+          (oc) =>
+            oc.hari === target.hari &&
+            isTimeOverlap(oc.jamMulai, oc.jamSelesai, target.jamMulai, target.jamSelesai)
+        );
+        const krs = getKrs(u.id);
+        let status = 'available';
+        let conflictDetail = '';
+        let overridable = false;
+        if (teachHit) {
+          status = 'praktikum_conflict';
+          conflictDetail = `Bentrok mengajar ${teachHit.mataKuliah} Kelas ${teachHit.kelas} (${teachHit.jamMulai.replace(':', '.')}–${teachHit.jamSelesai.replace(':', '.')} WIB)`;
+        } else if (krs.hasKuliahConflict) {
+          status = 'kuliah_conflict';
+          conflictDetail = krs.detail;
+          overridable = true;
+        }
+        return {
+          id: u.id,
+          nim: u.nimNip,
+          nama: u.nama,
+          role: u.role,
+          roleLabel: u.role === 'koordinator' ? 'Koordinator Lab' : 'Asisten Lab',
+          classCount: load.classCount,
+          totalMinutes: load.totalMinutes,
+          scheduleCount: krs.scheduleCount,
+          status,
+          conflictDetail,
+          overridable,
+        };
+      })
+      .sort((a, b) => {
+        const rd = rankOf(a.status) - rankOf(b.status);
+        if (rd !== 0) return rd;
+        if (a.classCount !== b.classCount) return a.classCount - b.classCount;
+        if (a.totalMinutes !== b.totalMinutes) return a.totalMinutes - b.totalMinutes;
+        return a.nama.localeCompare(b.nama, 'id');
+      });
+
+    return { classId: target.id, periodeId: target.periodeId, isApproved: approved, assigned, candidates };
+  },
+
+  async assignClassAssistant(classId, userId, actor, confirmConflict = false) {
+    if (IS_REMOTE_API) {
+      const res = await http.post(`/classes/${enc(classId)}/assistants`, {
+        userId,
+        ...(confirmConflict ? { confirmConflict: true } : {}),
+      });
+      return res?.data ?? res;
+    }
+    const db = await getDb();
+    const realActor = resolveActor(db, actor);
+    assertPerm(realActor, 'master:manage');
+    const target = db.classes.find((c) => c.id === classId);
+    if (!target) throw new Error('Kelas tidak ditemukan.');
+    if (isPeriodApproved(db, target.periodeId)) {
+      throw new Error('Jadwal periode ini sudah disahkan Kepala Lab dan terkunci.');
+    }
+    const targetUser = db.users.find((u) => u.id === userId && u.status === 'Aktif');
+    if (!targetUser || !['mahasiswa', 'koordinator'].includes(targetUser.role)) {
+      throw new Error('Akun yang dipilih bukan asisten lab aktif.');
+    }
+    const isPassed =
+      targetUser.role === 'koordinator' ||
+      targetUser.isAslab ||
+      db.applications.some(
+        (a) =>
+          a.userId === userId &&
+          a.statusBerkas === 'Terverifikasi' &&
+          a.diumumkan &&
+          a.statusKelulusan === 'Lulus'
+      );
+    if (!isPassed) throw new Error(`${targetUser.nama} belum berstatus asisten lab aktif (Lulus).`);
+    if (target.asisten.some((a) => a.id === userId)) {
+      throw new Error(`${targetUser.nama} sudah terdaftar di ${target.mataKuliah} Kelas ${target.kelas}.`);
+    }
+    const teachHit = db.classes.find(
+      (c) =>
+        c.id !== classId &&
+        c.periodeId === target.periodeId &&
+        c.asisten.some((a) => a.id === userId) &&
+        c.hari === target.hari &&
+        isTimeOverlap(c.jamMulai, c.jamSelesai, target.jamMulai, target.jamSelesai)
+    );
+    if (teachHit) {
+      throw new Error(`${targetUser.nama} bentrok jadwal mengajar ${teachHit.mataKuliah} Kelas ${teachHit.kelas}.`);
+    }
+    const app = db.applications.find((a) => a.userId === userId && a.periodeId === target.periodeId);
+    const kuliahHit = (app?.jadwalKuliah || []).find(
+      (jk) =>
+        jk.hari === target.hari &&
+        isTimeOverlap(jk.jamMulai, jk.jamSelesai, target.jamMulai, target.jamSelesai)
+    );
+    if (kuliahHit && !confirmConflict) {
+      const err = new Error(
+        `Bentrok kuliah ${targetUser.nama}: "${kuliahHit.mataKuliah}" (${target.hari} ${kuliahHit.jamMulai}–${kuliahHit.jamSelesai}). Konfirmasi jika tetap ingin menugaskan.`
+      );
+      err.code = 'OVERRIDE_REASON_REQUIRED';
+      throw err;
+    }
+    target.asisten.push({
+      id: targetUser.id,
+      nim: targetUser.nimNip,
+      nama: targetUser.nama,
+      role: targetUser.role,
+      status: targetUser.status,
+    });
+    const isSelf = realActor.id === userId;
+    pushAudit(
+      db,
+      realActor,
+      isSelf ? 'Pilih Jadwal' : 'Tugaskan Asisten',
+      kuliahHit ? `Bentrok kuliah: "${kuliahHit.mataKuliah}"` : '—',
+      `${isSelf ? '' : `${targetUser.nama} → `}${target.mataKuliah} Kelas ${target.kelas}${kuliahHit ? ' (dikonfirmasi)' : ''}`
+    );
+    if (!isSelf) {
+      pushNotification(
+        db,
+        userId,
+        null,
+        'Penugasan Kelas Praktikum',
+        `Anda ditambahkan ke ${target.mataKuliah} Kelas ${target.kelas} (${target.hari}, ${target.jamMulai.replace(':', '.')}–${target.jamSelesai.replace(':', '.')} WIB). Jadwal tetap dapat disesuaikan sebelum disahkan.`
+      );
+    }
+    writeLocalDb(db);
+    return target;
+  },
+
+  async removeClassAssistant(classId, userId, actor) {
+    if (IS_REMOTE_API) {
+      const res = await http.delete(`/classes/${enc(classId)}/assistants/${enc(userId)}`);
+      return res?.data ?? res;
+    }
+    const db = await getDb();
+    const realActor = resolveActor(db, actor);
+    assertPerm(realActor, 'master:manage');
+    const target = db.classes.find((c) => c.id === classId);
+    if (!target) throw new Error('Kelas tidak ditemukan.');
+    if (isPeriodApproved(db, target.periodeId)) {
+      throw new Error('Jadwal periode ini sudah disahkan Kepala Lab dan terkunci.');
+    }
+    const existing = target.asisten.find((a) => a.id === userId);
+    if (!existing) throw new Error('Asisten tidak terdaftar di kelas tersebut.');
+    target.asisten = target.asisten.filter((a) => a.id !== userId);
+    const isSelf = realActor.id === userId;
+    pushAudit(
+      db,
+      realActor,
+      isSelf ? 'Batal Jadwal' : 'Keluarkan Asisten',
+      isSelf
+        ? `${target.mataKuliah} Kelas ${target.kelas}`
+        : `${existing.nama} · ${target.mataKuliah} Kelas ${target.kelas}`,
+      isSelf ? 'Dibatalkan' : 'Dikeluarkan'
+    );
+    if (!isSelf) {
+      pushNotification(
+        db,
+        userId,
+        null,
+        'Perubahan Jadwal Mengajar',
+        `Anda dikeluarkan dari ${target.mataKuliah} Kelas ${target.kelas} (${target.hari}, ${target.jamMulai.replace(':', '.')}–${target.jamSelesai.replace(':', '.')} WIB) oleh Koordinator Lab.`
+      );
+    }
+    writeLocalDb(db);
+    return target;
+  },
+
   /* ---------------- KEPALA LAB: APPROVAL & HONORARIUM (FR-10, FR-11, PER PERIOD) ---------------- */
   async approveSchedules(actor, periodeId = '') {
     if (IS_REMOTE_API) {

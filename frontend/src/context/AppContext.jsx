@@ -767,6 +767,50 @@ export function AppProvider({ children }) {
     }
   };
 
+  const getClassCandidates = useCallback(async (classId) => {
+    return api.getClassCandidates(classId, currentUserRef.current);
+  }, []);
+
+  const assignClassAssistant = async (classId, userId, confirmConflict = false) => {
+    try {
+      const updated = await api.assignClassAssistant(
+        classId,
+        userId,
+        currentUserRef.current,
+        confirmConflict
+      );
+      if (updated?.id) {
+        setClasses((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      }
+      await refreshWorkspace();
+      showToast('Asisten ditambahkan ke kelas.');
+      return { ok: true, data: updated };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err?.message || 'Gagal menambahkan asisten.',
+        code: err?.code || null,
+        details: err?.details || null,
+      };
+    }
+  };
+
+  const removeClassAssistant = async (classId, userId) => {
+    try {
+      const updated = await api.removeClassAssistant(classId, userId, currentUserRef.current);
+      if (updated?.id) {
+        setClasses((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      }
+      await refreshWorkspace();
+      showToast('Asisten dikeluarkan dari kelas.');
+      return { ok: true, data: updated };
+    } catch (err) {
+      const msg = err?.message || 'Gagal mengeluarkan asisten.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
+    }
+  };
+
   /* ---------------- APPROVAL & HONORARIUM ---------------- */
   const approveAllSchedules = async () => {
     try {
@@ -905,6 +949,9 @@ export function AppProvider({ children }) {
         announceResults,
         selectTeachingClass,
         cancelTeachingClass,
+        getClassCandidates,
+        assignClassAssistant,
+        removeClassAssistant,
         approveAllSchedules,
         requestScheduleRevision,
         clearScheduleRevision,

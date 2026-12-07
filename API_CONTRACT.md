@@ -62,6 +62,9 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 | `POST` | `/classes` | `koordinator` | `{ periodeId?, kodeMk?, mataKuliah, kelas, hari, jamMulai, jamSelesai, lokasi, minAsisten }` | Kelas baru |
 | `PATCH` | `/classes/:id` | `koordinator` | Sama seperti `POST` | Kelas diperbarui |
 | `DELETE` | `/classes/:id` | `koordinator` | — | `204 No Content` |
+| `GET` | `/classes/:id/candidates` | `koordinator` | — *(daftar asisten terdaftar + kandidat `isAslab` aktif beserta beban kelas/jam & status bentrok KRS/praktikum, terurut dari bebas bentrok & beban tersedikit)* | `{ classId, periodeId, isApproved, assigned, candidates }` |
+| `POST` | `/classes/:id/assistants` | `koordinator` | `{ userId, confirmConflict? }` *(Opsi A hybrid: 2 praktikum di jam sama diblokir keras `422`; bentrok kuliah butuh `confirmConflict: true`; kirim notif ke asisten; asisten tetap bebas menyesuaikan sebelum `Disahkan`)* | Kelas diperbarui |
+| `DELETE` | `/classes/:id/assistants/:userId` | `koordinator` | — *(terkunci jika `Disahkan`; kirim notif ke asisten & catat Audit Log)* | Kelas diperbarui |
 
 ### 4. Pendaftaran, Berkas PDF, Seleksi & Upgrading Massal (`FR-02`–`FR-07`, `FR-12`, `FR-14`)
 | Method | Endpoint | Role | Request | Response |

@@ -30,13 +30,14 @@ backend/
 │   ├── 008_confirm_conflict_without_reason.sql # Konfirmasi bentrok 1 klik tanpa alasan wajib (audit log tetap tercatat)
 │   ├── 009_revision_notification_and_clear.sql # Notif revisi khusus Koordinator & RPC clear_period_revision
 │   ├── 010_auto_close_expired_periods.sql   # Auto-close real-time periode lewat tanggal_tutup (WIB)
-│   └── 011_lock_new_period_until_approved.sql # Kunci buat periode baru selama periode aktif belum Disahkan
+│   ├── 011_lock_new_period_until_approved.sql # Kunci buat periode baru selama periode aktif belum Disahkan
+│   └── 012_manage_class_assistants.sql      # RPC atomik assign/remove asisten kelas oleh Koordinator (Opsi A)
 └── functions/
     └── api/
         ├── deno.json                        # Pinned @supabase/supabase-js@2.95.0
         ├── security.ts                      # PBKDF2-SHA256, CSPRNG session token, PDF magic bytes, CORS strict
         ├── db.ts                            # Admin client (SUPABASE_SECRET_KEYS), error mapper, camelCase DTO
-        └── index.ts                         # Router REST API (43 endpoint, Edge Function v8)
+        └── index.ts                         # Router REST API (46 endpoint, Edge Function v9)
 ```
 
 ---

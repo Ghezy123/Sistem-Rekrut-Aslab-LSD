@@ -1481,6 +1481,253 @@ async function handleRequest(req: Request): Promise<Response> {
     return noContentResponse(origin);
   }
 
+  const classCandidatesMatch = path.match(/^\/classes\/([^/]+)\/candidates$/);
+  if (classCandidatesMatch && method === 'GET') {
+    await requireAuth(req, ['koordinator']);
+    const classId = assertUuidParam(classCandidatesMatch[1], 'ID kelas');
+    const { data: cls, error: clsErr } = await db
+      .from('classes')
+      .select('id, periode_id, kode_mk, mata_kuliah, kelas, hari, jam_mulai, jam_selesai, lokasi, min_asisten')
+      .eq('id', classId)
+      .maybeSingle();
+    if (clsErr) throwPgError(clsErr);
+    if (!cls) throw new HttpError('Kelas tidak ditemukan.', 404);
+
+    const [{ data: userRows, error: uErr }, { data: periodClasses, error: pcErr }, approved] =
+      await Promise.all([
+        db
+          .from('users')
+          .select('id, nim_nip, nama, role, status, is_direct_aslab')
+          .eq('status', 'Aktif')
+          .in('role', ['koordinator', 'mahasiswa'])
+          .order('nama', { ascending: true })
+          .limit(500),
+        db
+          .from('classes')
+          .select(
+            'id, mata_kuliah, kelas, hari, jam_mulai, jam_selesai, class_assistants ( user_id, assigned_at, users ( id, nim_nip, nama, role, status ) )'
+          )
+          .eq('periode_id', cls.periode_id)
+          .limit(300),
+        isPeriodApproved(db, cls.periode_id),
+      ]);
+    if (uErr) throwPgError(uErr);
+    if (pcErr) throwPgError(pcErr);
+
+    const aslabIds = await computeAslabIds(db, userRows || []);
+    // deno-lint-ignore no-explicit-any
+    const allPeriodClasses = (periodClasses || []) as any[];
+    const loadMap = new Map<
+      string,
+      {
+        classCount: number;
+        totalMinutes: number;
+        otherClasses: Array<{
+          id: string;
+          mataKuliah: string;
+          kelas: string;
+          hari: string;
+          jamMulai: string;
+          jamSelesai: string;
+        }>;
+      }
+    >();
+    // deno-lint-ignore no-explicit-any
+    const currentAssignedRaw: any[] = [];
+    const assignedIdSet = new Set<string>();
+
+    for (const pc of allPeriodClasses) {
+      const dur = Math.max(
+        0,
+        timeToMinutes(String(pc.jam_selesai || '00:00')) -
+          timeToMinutes(String(pc.jam_mulai || '00:00'))
+      );
+      const rows = Array.isArray(pc.class_assistants) ? pc.class_assistants : [];
+      for (const ca of rows) {
+        const u = Array.isArray(ca.users) ? ca.users[0] : ca.users;
+        const uid = String(ca.user_id || u?.id || '');
+        if (!uid) continue;
+        const entry = loadMap.get(uid) || { classCount: 0, totalMinutes: 0, otherClasses: [] };
+        entry.classCount += 1;
+        entry.totalMinutes += dur;
+        if (pc.id === cls.id) {
+          assignedIdSet.add(uid);
+          if (u) currentAssignedRaw.push({ assigned_at: ca.assigned_at || '', u });
+        } else {
+          entry.otherClasses.push({
+            id: pc.id,
+            mataKuliah: pc.mata_kuliah,
+            kelas: pc.kelas,
+            hari: pc.hari,
+            jamMulai: pc.jam_mulai,
+            jamSelesai: pc.jam_selesai,
+          });
+        }
+        loadMap.set(uid, entry);
+      }
+    }
+
+    currentAssignedRaw.sort((a, b) => String(a.assigned_at).localeCompare(String(b.assigned_at)));
+    const relevantIds = Array.from(new Set([...aslabIds, ...assignedIdSet]));
+    const liveSchedMap = await fetchUserSchedulesMap(db, relevantIds);
+    const missingLiveIds = relevantIds.filter((uid) => (liveSchedMap.get(uid)?.length || 0) === 0);
+    const fallbackSchedMap = new Map<
+      string,
+      Array<{ mataKuliah: string; hari: string; jamMulai: string; jamSelesai: string }>
+    >();
+    if (missingLiveIds.length > 0) {
+      const { data: appRows, error: appErr } = await db
+        .from('applications')
+        .select('user_id, student_schedules ( mata_kuliah, hari, jam_mulai, jam_selesai )')
+        .eq('periode_id', cls.periode_id)
+        .in('user_id', missingLiveIds)
+        .limit(500);
+      if (appErr) throwPgError(appErr);
+      for (const ar of appRows || []) {
+        // deno-lint-ignore no-explicit-any
+        const ss = Array.isArray((ar as any).student_schedules) ? (ar as any).student_schedules : [];
+        fallbackSchedMap.set(
+          ar.user_id,
+          // deno-lint-ignore no-explicit-any
+          ss.map((s: any) => ({
+            mataKuliah: s.mata_kuliah,
+            hari: s.hari,
+            jamMulai: s.jam_mulai,
+            jamSelesai: s.jam_selesai,
+          }))
+        );
+      }
+    }
+
+    const evalKrs = (uid: string) => {
+      const live = liveSchedMap.get(uid);
+      const list = live && live.length > 0 ? live : fallbackSchedMap.get(uid) || [];
+      const hits = list.filter(
+        (s) =>
+          s.hari === cls.hari &&
+          isTimeOverlap(s.jamMulai, s.jamSelesai, cls.jam_mulai, cls.jam_selesai)
+      );
+      const detail =
+        hits.length > 0
+          ? `Bentrok kuliah: ${hits
+              .map(
+                (k) =>
+                  `"${k.mataKuliah}" (${String(k.jamMulai).replace(':', '.')}–${String(k.jamSelesai).replace(':', '.')})`
+              )
+              .join(', ')}`
+          : '';
+      return { scheduleCount: list.length, hasKuliahConflict: hits.length > 0, detail };
+    };
+
+    const assigned = currentAssignedRaw.map(({ u }) => {
+      const load = loadMap.get(u.id) || { classCount: 1, totalMinutes: 0, otherClasses: [] };
+      const krs = evalKrs(u.id);
+      return {
+        id: u.id,
+        nim: u.nim_nip,
+        nama: u.nama,
+        role: u.role || 'mahasiswa',
+        roleLabel: u.role === 'koordinator' ? 'Koordinator Lab' : 'Asisten Lab',
+        status: u.status || 'Aktif',
+        classCount: load.classCount,
+        totalMinutes: load.totalMinutes,
+        scheduleCount: krs.scheduleCount,
+        hasKuliahConflict: krs.hasKuliahConflict,
+        conflictDetail: krs.detail,
+      };
+    });
+
+    const rankOf = (st: string) => (st === 'available' ? 0 : st === 'kuliah_conflict' ? 1 : 2);
+    const candidates = (userRows || [])
+      .filter((r) => aslabIds.has(r.id) && !assignedIdSet.has(r.id))
+      .map((r) => {
+        const load = loadMap.get(r.id) || { classCount: 0, totalMinutes: 0, otherClasses: [] };
+        const teachHit = load.otherClasses.find(
+          (oc) =>
+            oc.hari === cls.hari &&
+            isTimeOverlap(oc.jamMulai, oc.jamSelesai, cls.jam_mulai, cls.jam_selesai)
+        );
+        const krs = evalKrs(r.id);
+        let status: 'available' | 'kuliah_conflict' | 'praktikum_conflict' = 'available';
+        let conflictDetail = '';
+        let overridable = false;
+        if (teachHit) {
+          status = 'praktikum_conflict';
+          conflictDetail = `Bentrok mengajar ${teachHit.mataKuliah} Kelas ${teachHit.kelas} (${formatJamRangeWib(
+            teachHit.jamMulai,
+            teachHit.jamSelesai
+          )})`;
+        } else if (krs.hasKuliahConflict) {
+          status = 'kuliah_conflict';
+          conflictDetail = krs.detail;
+          overridable = true;
+        }
+        return {
+          id: r.id,
+          nim: r.nim_nip,
+          nama: r.nama,
+          role: r.role,
+          roleLabel: r.role === 'koordinator' ? 'Koordinator Lab' : 'Asisten Lab',
+          classCount: load.classCount,
+          totalMinutes: load.totalMinutes,
+          scheduleCount: krs.scheduleCount,
+          status,
+          conflictDetail,
+          overridable,
+        };
+      })
+      .sort((a, b) => {
+        const rd = rankOf(a.status) - rankOf(b.status);
+        if (rd !== 0) return rd;
+        if (a.classCount !== b.classCount) return a.classCount - b.classCount;
+        if (a.totalMinutes !== b.totalMinutes) return a.totalMinutes - b.totalMinutes;
+        return a.nama.localeCompare(b.nama, 'id');
+      });
+
+    return jsonResponse(origin, {
+      classId: cls.id,
+      periodeId: cls.periode_id,
+      isApproved: approved,
+      assigned,
+      candidates,
+    });
+  }
+
+  const classAssistantsMatch = path.match(/^\/classes\/([^/]+)\/assistants$/);
+  if (classAssistantsMatch && method === 'POST') {
+    const { user: actor } = await requireAuth(req, ['koordinator']);
+    const classId = assertUuidParam(classAssistantsMatch[1], 'ID kelas');
+    const body = await readJsonBody(req);
+    const targetUserId = assertUuidParam(String(body.userId || ''), 'ID asisten');
+    const confirmConflict = body.confirmConflict === true;
+    const { data: updatedClassId, error } = await db.rpc('assign_class_assistant', {
+      p_class_id: classId,
+      p_user_id: targetUserId,
+      p_confirm_conflict: confirmConflict,
+      p_actor_id: actor.id,
+      p_actor_name: actor.nama,
+      p_actor_role: actor.role,
+    });
+    if (error) throwPgError(error);
+    return jsonResponse(origin, await fetchClassById(db, updatedClassId), 201);
+  }
+
+  const classAssistantUserMatch = path.match(/^\/classes\/([^/]+)\/assistants\/([^/]+)$/);
+  if (classAssistantUserMatch && method === 'DELETE') {
+    const { user: actor } = await requireAuth(req, ['koordinator']);
+    const classId = assertUuidParam(classAssistantUserMatch[1], 'ID kelas');
+    const targetUserId = assertUuidParam(classAssistantUserMatch[2], 'ID asisten');
+    const { data: updatedClassId, error } = await db.rpc('remove_class_assistant', {
+      p_class_id: classId,
+      p_user_id: targetUserId,
+      p_actor_id: actor.id,
+      p_actor_name: actor.nama,
+      p_actor_role: actor.role,
+    });
+    if (error) throwPgError(error);
+    return jsonResponse(origin, await fetchClassById(db, updatedClassId));
+  }
+
   /* 3B. INTERVIEWERS & MASS PERIOD UPGRADING SCHEDULES */
   if (method === 'GET' && path === '/interviewers') {
     await requireAuth(req, ['koordinator']);

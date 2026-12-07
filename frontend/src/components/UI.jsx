@@ -171,7 +171,7 @@ export function Modal({ open, onClose, title, size = 'md', children }) {
   const onCloseRef = useRef(onClose);
   const backdropDownRef = useRef(false);
   onCloseRef.current = onClose;
-  const maxW = size === 'xl' ? 'max-w-4xl' : 'max-w-lg';
+  const maxW = size === 'xl' ? 'max-w-4xl' : size === 'lg' ? 'max-w-2xl' : 'max-w-lg';
 
   useEffect(() => {
     if (!open) return undefined;
