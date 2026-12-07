@@ -225,7 +225,18 @@ export default function WawancaraPage() {
       return <span className="text-xs text-[var(--ink-muted)]">Belum diatur</span>;
     }
     if (item.wawancara.status === 'Lolos') return <StatusBadge status="Lolos" />;
-    if (item.wawancara.konfirmasi === 'Reschedule') return <StatusBadge status="Reschedule" />;
+    if (item.wawancara.konfirmasi === 'Reschedule') {
+      return (
+        <StatusBadge
+          status="Reschedule"
+          title={
+            item.wawancara.rescheduleReason
+              ? `Alasan: ${item.wawancara.rescheduleReason}`
+              : undefined
+          }
+        />
+      );
+    }
     if (item.wawancara.konfirmasi === 'Hadir') return <StatusBadge status="Hadir" />;
     return <StatusBadge status="Dijadwalkan" />;
   };
@@ -303,8 +314,6 @@ export default function WawancaraPage() {
                       {filtered.map((item) => {
                         const schedDisabled = isPeriodLocked || loading || Boolean(item.diumumkan);
                         const ivPassed = item.wawancara?.status === 'Lolos';
-                        const isReschedule =
-                          !ivPassed && item.wawancara?.konfirmasi === 'Reschedule';
                         const modifiedLate = isModifiedAfterUpgrading(item, earliestUpgradingMs);
                         return (
                           <div
@@ -314,21 +323,26 @@ export default function WawancaraPage() {
                             <div className="flex min-w-0 items-center gap-3">
                               <Avatar name={item.nama} tone="blue" />
                               <div className="min-w-0 leading-tight">
-                                <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
-                                  {item.nama}
-                                </p>
+                                <div className="flex items-center gap-1.5">
+                                  <p
+                                    title={item.nama}
+                                    className="truncate text-[13px] font-semibold text-[var(--ink-primary)]"
+                                  >
+                                    {item.nama}
+                                  </p>
+                                  {modifiedLate && (
+                                    <span
+                                      title="Jadwal kuliah diubah setelah jadwal upgrading terbit"
+                                      className="inline-flex shrink-0 text-[var(--status-warn-fg)]"
+                                      aria-label="Jadwal kuliah diubah setelah jadwal upgrading terbit"
+                                    >
+                                      <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </span>
+                                  )}
+                                </div>
                                 <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
                                   {item.nim}
                                 </p>
-                                {modifiedLate && (
-                                  <span
-                                    title="Jadwal kuliah diubah setelah jadwal upgrading terbit"
-                                    className="chip-warn mt-1"
-                                  >
-                                    <AlertTriangle className="h-3 w-3" />
-                                    Jadwal diubah
-                                  </span>
-                                )}
                               </div>
                             </div>
 
@@ -350,14 +364,6 @@ export default function WawancaraPage() {
                                       ? ` · ${item.wawancara.pewawancara}`
                                       : ''}
                                   </p>
-                                  {isReschedule && item.wawancara.rescheduleReason && (
-                                    <p
-                                      className="mt-0.5 truncate text-[11px] font-medium text-[var(--status-warn-fg)]"
-                                      title={item.wawancara.rescheduleReason}
-                                    >
-                                      Alasan: {item.wawancara.rescheduleReason}
-                                    </p>
-                                  )}
                                 </>
                               ) : (
                                 <span className="text-xs text-[var(--ink-muted)]">—</span>

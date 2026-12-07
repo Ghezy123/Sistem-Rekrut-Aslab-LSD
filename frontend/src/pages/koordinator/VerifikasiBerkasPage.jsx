@@ -174,29 +174,26 @@ export default function VerifikasiBerkasPage() {
                         <div className="flex min-w-0 items-center gap-3">
                           <Avatar name={item.nama} tone="blue" />
                           <div className="min-w-0 leading-tight">
-                            <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
-                              {item.nama}
-                            </p>
+                            <div className="flex items-center gap-1.5">
+                              <p
+                                title={item.nama}
+                                className="truncate text-[13px] font-semibold text-[var(--ink-primary)]"
+                              >
+                                {item.nama}
+                              </p>
+                              {modifiedLate && (
+                                <span
+                                  title="Jadwal kuliah diubah setelah jadwal upgrading terbit"
+                                  className="inline-flex shrink-0 text-[var(--status-warn-fg)]"
+                                  aria-label="Jadwal kuliah diubah setelah jadwal upgrading terbit"
+                                >
+                                  <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                                </span>
+                              )}
+                            </div>
                             <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
                               {item.nim}
                             </p>
-                            {modifiedLate && (
-                              <span
-                                title="Jadwal kuliah diubah setelah jadwal upgrading terbit"
-                                className="chip-warn mt-1"
-                              >
-                                <AlertTriangle className="h-3 w-3" />
-                                Jadwal diubah
-                              </span>
-                            )}
-                            {item.statusBerkas === 'Tidak Lolos' && item.catatanBerkas && (
-                              <p
-                                className="mt-0.5 truncate text-[11px] text-[var(--status-danger-fg)]"
-                                title={item.catatanBerkas}
-                              >
-                                {item.catatanBerkas}
-                              </p>
-                            )}
                           </div>
                         </div>
 
@@ -206,6 +203,11 @@ export default function VerifikasiBerkasPage() {
                               item.statusBerkas === 'Menunggu Verifikasi'
                                 ? 'Menunggu'
                                 : item.statusBerkas
+                            }
+                            title={
+                              item.statusBerkas === 'Tidak Lolos' && item.catatanBerkas
+                                ? `Alasan: ${item.catatanBerkas}`
+                                : undefined
                             }
                           />
                         </div>

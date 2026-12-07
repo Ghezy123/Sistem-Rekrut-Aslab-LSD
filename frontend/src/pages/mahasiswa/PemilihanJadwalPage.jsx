@@ -396,31 +396,46 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                             key={cls.id}
                             className="grid grid-cols-[1.35fr_54px_146px_124px_108px] items-center gap-3 px-5 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                           >
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
+                            <div className="min-w-0 leading-tight">
+                              <div className="flex min-w-0 flex-nowrap items-center gap-1.5">
+                                <p
+                                  title={cls.mataKuliah}
+                                  className="min-w-0 truncate text-[13px] font-semibold text-[var(--ink-primary)]"
+                                >
                                   {cls.mataKuliah}
                                 </p>
+                                {detail && !isSelfLocked && (
+                                  <span
+                                    title={detail}
+                                    aria-label={detail}
+                                    className={`inline-flex shrink-0 ${
+                                      overridable
+                                        ? 'text-[var(--status-warn-fg)]'
+                                        : 'text-[var(--status-danger-fg)]'
+                                    }`}
+                                  >
+                                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </span>
+                                )}
                                 {sessionStatus !== 'Terjadwal' && (
-                                  <StatusBadge status={sessionStatus} />
+                                  <StatusBadge
+                                    status={sessionStatus}
+                                    title={
+                                      sessionStatus === 'Selesai'
+                                        ? 'Sudah dikonfirmasi selesai oleh Koordinator Lab'
+                                        : sessionStatus === 'Berlangsung'
+                                        ? 'Sedang berlangsung (WIB) — pilihan mandiri terkunci'
+                                        : 'Jam selesai sudah lewat — menunggu konfirmasi Koordinator Lab'
+                                    }
+                                  />
                                 )}
                               </div>
-                              <p className="tabular mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
+                              <p
+                                title={metaText}
+                                className="tabular mt-0.5 truncate text-[11px] text-[var(--ink-muted)]"
+                              >
                                 {metaText}
                               </p>
-                              {detail && !isSelfLocked && (
-                                <p
-                                  className={`mt-1.5 flex items-center gap-1.5 text-[11px] font-medium ${
-                                    overridable
-                                      ? 'text-[var(--status-warn-fg)]'
-                                      : 'text-[var(--status-danger-fg)]'
-                                  }`}
-                                  title={detail}
-                                >
-                                  <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                  <span className="min-w-0 truncate">{detail}</span>
-                                </p>
-                              )}
                             </div>
                             <div className="flex justify-center">
                               <span className="tabular inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--bg-subtle)] text-xs font-bold text-[var(--ink-primary)]">
@@ -621,7 +636,10 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <p className="truncate text-xs font-bold text-[var(--ink-primary)]">
+                                <p
+                                  title={`${cls.mataKuliah} · Kelas ${cls.kelas}`}
+                                  className="truncate text-xs font-bold text-[var(--ink-primary)]"
+                                >
                                   {cls.mataKuliah} · {cls.kelas}
                                 </p>
                                 <span
@@ -634,7 +652,10 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                                   {mine?.isCustomSks ? `${effSks}/${clsSks}` : effSks} SKS
                                 </span>
                               </div>
-                              <p className="tabular mt-0.5 truncate text-[11px] text-[var(--ink-secondary)]">
+                              <p
+                                title={`${cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari}, ${formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}${cls.lokasi ? ` · ${cls.lokasi}` : ''}`}
+                                className="tabular mt-0.5 truncate text-[11px] text-[var(--ink-secondary)]"
+                              >
                                 {cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari},{' '}
                                 {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)} · {cls.lokasi}
                               </p>

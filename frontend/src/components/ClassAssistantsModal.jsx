@@ -579,16 +579,6 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                                       <span className="text-[var(--ink-muted)]"> · KRS belum diisi</span>
                                     )}
                                   </p>
-                                  {c.status === 'available' && (
-                                    <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-[var(--status-success-fg)]">
-                                      <CheckCircle2 className="h-3 w-3 shrink-0" />
-                                      <span>
-                                        {c.scheduleCount === 0
-                                          ? 'Bebas bentrok praktikum'
-                                          : 'Aman (sesuai KRS)'}
-                                      </span>
-                                    </p>
-                                  )}
                                   {isKuliahConflict && (
                                     <p className="mt-1 flex items-start gap-1 text-[11px] font-medium text-[var(--status-warn-fg)]">
                                       <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />

@@ -775,18 +775,23 @@ export default function PraktikumPage() {
                           {cls.kodeMk ? `${cls.kodeMk} · ` : ''}
                           {cls.mataKuliah}
                         </p>
-                        <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
+                        <p
+                          title={[
+                            `Kelas ${cls.kelas}`,
+                            `${cls.sks || 2} SKS`,
+                            cls.semesterMatkul ? `Smt ${cls.semesterMatkul}` : '',
+                            cls.lokasi || '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                          className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]"
+                        >
                           Kelas {cls.kelas} · {cls.sks || 2} SKS
                           {cls.semesterMatkul ? ` · Smt ${cls.semesterMatkul}` : ''}
+                          {cls.lokasi ? ` · ${cls.lokasi}` : ''}
                         </p>
-                        <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
+                        <p className="tabular mt-0.5 text-xs text-[var(--ink-muted)]">
                           {dateLabel} · {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
-                        </p>
-                        <p
-                          title={cls.lokasi || undefined}
-                          className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]"
-                        >
-                          {cls.lokasi}
                         </p>
                       </div>
                       <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
