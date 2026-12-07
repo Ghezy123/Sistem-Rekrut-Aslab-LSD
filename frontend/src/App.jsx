@@ -11,6 +11,7 @@ import LoginPage from './pages/LoginPage';
 import StatusSeleksiPage from './pages/mahasiswa/StatusSeleksiPage';
 import PemilihanJadwalPage from './pages/mahasiswa/PemilihanJadwalPage';
 import DashboardMasterPage from './pages/koordinator/DashboardMasterPage';
+import PraktikumPage from './pages/koordinator/PraktikumPage';
 import VerifikasiBerkasPage from './pages/koordinator/VerifikasiBerkasPage';
 import WawancaraPage from './pages/koordinator/WawancaraPage';
 import UpgradingPage from './pages/koordinator/UpgradingPage';
@@ -138,6 +139,14 @@ function AppRoutes() {
           element={
             <RequireRole role="koordinator">
               <InputNilaiPage />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="/koordinator/praktikum"
+          element={
+            <RequireRole role="koordinator">
+              <PraktikumPage />
             </RequireRole>
           }
         />

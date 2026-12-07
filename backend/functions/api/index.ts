@@ -1558,6 +1558,8 @@ async function handleRequest(req: Request): Promise<Response> {
       .from('classes')
       .select(CLASS_SELECT)
       .eq('semester_id', targetSid)
+      .order('tanggal', { ascending: true, nullsFirst: false })
+      .order('jam_mulai', { ascending: true })
       .order('created_at', { ascending: true })
       .limit(300);
     if (error) throwPgError(error);
@@ -1567,14 +1569,14 @@ async function handleRequest(req: Request): Promise<Response> {
   if (method === 'POST' && path === '/classes') {
     const { user: actor } = await requireAuth(req, ['koordinator']);
     const body = await readJsonBody(req);
-    const clean = validateClassBody(body);
+    const clean = validateClassBody(body, { requireDate: true });
     const rawSid = body.semesterId ?? body.periodeId;
     const targetSid = await resolveSemesterId(
       db,
       rawSid === undefined || rawSid === null ? null : String(rawSid)
     );
     if (!targetSid) {
-      throw new HttpError('Buat semester praktikum terlebih dahulu sebelum menambah kelas.', 422);
+      throw new HttpError('Buat semester praktikum terlebih dahulu sebelum menambah jadwal.', 422);
     }
 
     const { data: createdId, error } = await db.rpc('save_class_atomic', {
@@ -1583,6 +1585,7 @@ async function handleRequest(req: Request): Promise<Response> {
       p_kode_mk: clean.kodeMk,
       p_mata_kuliah: clean.mataKuliah,
       p_kelas: clean.kelas,
+      p_tanggal: clean.tanggal,
       p_hari: clean.hari,
       p_jam_mulai: clean.jamMulai,
       p_jam_selesai: clean.jamSelesai,
@@ -1599,9 +1602,9 @@ async function handleRequest(req: Request): Promise<Response> {
   const classIdMatch = path.match(/^\/classes\/([^/]+)$/);
   if (classIdMatch && method === 'PATCH') {
     const { user: actor } = await requireAuth(req, ['koordinator']);
-    const classId = assertUuidParam(classIdMatch[1], 'ID kelas');
+    const classId = assertUuidParam(classIdMatch[1], 'ID jadwal');
     const body = await readJsonBody(req);
-    const clean = validateClassBody(body);
+    const clean = validateClassBody(body, { requireDate: false });
 
     const { data: updatedId, error } = await db.rpc('save_class_atomic', {
       p_id: classId,
@@ -1609,6 +1612,7 @@ async function handleRequest(req: Request): Promise<Response> {
       p_kode_mk: clean.kodeMk,
       p_mata_kuliah: clean.mataKuliah,
       p_kelas: clean.kelas,
+      p_tanggal: clean.tanggal,
       p_hari: clean.hari,
       p_jam_mulai: clean.jamMulai,
       p_jam_selesai: clean.jamSelesai,
@@ -1655,11 +1659,11 @@ async function handleRequest(req: Request): Promise<Response> {
     const classId = assertUuidParam(classCandidatesMatch[1], 'ID kelas');
     const { data: cls, error: clsErr } = await db
       .from('classes')
-      .select('id, semester_id, kode_mk, mata_kuliah, kelas, hari, jam_mulai, jam_selesai, lokasi, min_asisten')
+      .select('id, semester_id, kode_mk, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, lokasi, min_asisten')
       .eq('id', classId)
       .maybeSingle();
     if (clsErr) throwPgError(clsErr);
-    if (!cls) throw new HttpError('Kelas tidak ditemukan.', 404);
+    if (!cls) throw new HttpError('Jadwal praktikum tidak ditemukan.', 404);
 
     const [{ data: userRows, error: uErr }, { data: periodClasses, error: pcErr }, approved] =
       await Promise.all([
@@ -1673,7 +1677,7 @@ async function handleRequest(req: Request): Promise<Response> {
         db
           .from('classes')
           .select(
-            'id, mata_kuliah, kelas, hari, jam_mulai, jam_selesai, class_assistants ( user_id, assigned_at, users ( id, nim_nip, nama, role, status ) )'
+            'id, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, class_assistants ( user_id, assigned_at, users ( id, nim_nip, nama, role, status ) )'
           )
           .eq('semester_id', cls.semester_id)
           .limit(300),
@@ -1694,6 +1698,7 @@ async function handleRequest(req: Request): Promise<Response> {
           id: string;
           mataKuliah: string;
           kelas: string;
+          tanggal: string | null;
           hari: string;
           jamMulai: string;
           jamSelesai: string;
@@ -1726,6 +1731,7 @@ async function handleRequest(req: Request): Promise<Response> {
             id: pc.id,
             mataKuliah: pc.mata_kuliah,
             kelas: pc.kelas,
+            tanggal: pc.tanggal ? String(pc.tanggal).slice(0, 10) : null,
             hari: pc.hari,
             jamMulai: pc.jam_mulai,
             jamSelesai: pc.jam_selesai,
@@ -1806,23 +1812,25 @@ async function handleRequest(req: Request): Promise<Response> {
       };
     });
 
+    const clsTanggal = cls.tanggal ? String(cls.tanggal).slice(0, 10) : null;
     const rankOf = (st: string) => (st === 'available' ? 0 : st === 'kuliah_conflict' ? 1 : 2);
     const candidates = (userRows || [])
       .filter((r) => aslabIds.has(r.id) && !assignedIdSet.has(r.id))
       .map((r) => {
         const load = loadMap.get(r.id) || { classCount: 0, totalMinutes: 0, otherClasses: [] };
-        const teachHit = load.otherClasses.find(
-          (oc) =>
-            oc.hari === cls.hari &&
-            isTimeOverlap(oc.jamMulai, oc.jamSelesai, cls.jam_mulai, cls.jam_selesai)
-        );
+        const teachHit = load.otherClasses.find((oc) => {
+          const sameDay =
+            clsTanggal && oc.tanggal ? clsTanggal === oc.tanggal : oc.hari === cls.hari;
+          return sameDay && isTimeOverlap(oc.jamMulai, oc.jamSelesai, cls.jam_mulai, cls.jam_selesai);
+        });
         const krs = evalKrs(r.id);
         let status: 'available' | 'kuliah_conflict' | 'praktikum_conflict' = 'available';
         let conflictDetail = '';
         let overridable = false;
         if (teachHit) {
           status = 'praktikum_conflict';
-          conflictDetail = `Bentrok mengajar ${teachHit.mataKuliah} Kelas ${teachHit.kelas} (${formatJamRangeWib(
+          const dtPart = teachHit.tanggal ? `${teachHit.tanggal} · ` : '';
+          conflictDetail = `Bentrok mengajar ${teachHit.mataKuliah} Kelas ${teachHit.kelas} (${dtPart}${formatJamRangeWib(
             teachHit.jamMulai,
             teachHit.jamSelesai
           )})`;
@@ -3350,7 +3358,7 @@ async function handleRequest(req: Request): Promise<Response> {
 
     const { data, error } = await db
       .from('honorarium_configs')
-      .select('tarif_per_jam, pertemuan_per_semester')
+      .select('tarif_per_pertemuan, pertemuan_per_semester')
       .eq('semester_id', targetSid)
       .maybeSingle();
     if (error) throwPgError(error);
@@ -3360,17 +3368,12 @@ async function handleRequest(req: Request): Promise<Response> {
   if (method === 'PUT' && path === '/honorarium/tariff') {
     const { user: actor } = await requireAuth(req, ['kepala']);
     const body = await readJsonBody(req);
+    const rawTarif = body.tarifPerPertemuan ?? body.tarifPerJam;
     const numTarif = parseStrictInt(
-      body.tarifPerJam,
+      rawTarif,
       1,
       10_000_000,
-      'Tarif honorarium harus bilangan bulat Rp 1 hingga Rp 10.000.000.'
-    );
-    const numPert = parseStrictInt(
-      body.pertemuanPerSemester,
-      1,
-      32,
-      'Jumlah pertemuan harus bilangan bulat 1 hingga 32.'
+      'Tarif per pertemuan harus bilangan bulat Rp 1 hingga Rp 10.000.000.'
     );
 
     const rawSid = body.semesterId ?? body.periodeId;
@@ -3388,7 +3391,7 @@ async function handleRequest(req: Request): Promise<Response> {
 
     const { data: prev, error: prevErr } = await db
       .from('honorarium_configs')
-      .select('tarif_per_jam, pertemuan_per_semester')
+      .select('tarif_per_pertemuan')
       .eq('semester_id', targetSid)
       .maybeSingle();
     if (prevErr) throwPgError(prevErr);
@@ -3398,23 +3401,22 @@ async function handleRequest(req: Request): Promise<Response> {
       .upsert(
         {
           semester_id: targetSid,
-          tarif_per_jam: numTarif,
-          pertemuan_per_semester: numPert,
+          tarif_per_pertemuan: numTarif,
+          pertemuan_per_semester: 1,
         },
         { onConflict: 'semester_id' }
       )
-      .select('tarif_per_jam, pertemuan_per_semester')
+      .select('tarif_per_pertemuan, pertemuan_per_semester')
       .single();
     if (error || !saved) throwPgError(error);
 
-    const prevTarif = prev?.tarif_per_jam ?? DEFAULT_HONOR.tarifPerJam;
-    const prevPert = prev?.pertemuan_per_semester ?? DEFAULT_HONOR.pertemuanPerSemester;
+    const prevTarif = prev?.tarif_per_pertemuan ?? DEFAULT_HONOR.tarifPerPertemuan;
     await pushAudit(
       db,
       actor,
       'Ubah Tarif Honor',
-      `Rp ${prevTarif} (${prevPert}x)`,
-      `Rp ${numTarif} (${numPert}x)`
+      `Rp ${prevTarif}/pertemuan`,
+      `Rp ${numTarif}/pertemuan`
     );
     return jsonResponse(origin, mapHonor(saved));
   }
@@ -3478,7 +3480,10 @@ async function handleRequest(req: Request): Promise<Response> {
   throw new HttpError('Endpoint tidak ditemukan.', 404);
 }
 
-function validateClassBody(body: Record<string, unknown>) {
+function validateClassBody(
+  body: Record<string, unknown>,
+  opts: { requireDate?: boolean } = {}
+) {
   const minAsisten =
     body.minAsisten === undefined
       ? 6
@@ -3491,7 +3496,10 @@ function validateClassBody(body: Record<string, unknown>) {
   const kodeMk = sanitizeText(body.kodeMk || '', 16).toUpperCase();
   const mataKuliah = sanitizeText(body.mataKuliah, 80);
   const kelas = sanitizeText(body.kelas, 10).toUpperCase();
-  const hari = body.hari;
+  const rawTanggal =
+    body.tanggal === undefined || body.tanggal === null || body.tanggal === ''
+      ? null
+      : String(body.tanggal).trim();
   const jamMulai = body.jamMulai;
   const jamSelesai = body.jamSelesai;
   const lokasi = sanitizeText(body.lokasi || 'Lab System Development', 50) || 'Lab System Development';
@@ -3499,9 +3507,26 @@ function validateClassBody(body: Record<string, unknown>) {
   if (!mataKuliah || !kelas) {
     throw new HttpError('Mata kuliah dan kelas wajib diisi.', 400);
   }
-  if (!isValidDay(hari)) {
-    throw new HttpError('Hari praktikum tidak valid.', 400);
+
+  let tanggal: string | null = null;
+  let hari = '';
+  if (rawTanggal !== null) {
+    if (!isValidIsoDate(rawTanggal)) {
+      throw new HttpError('Format tanggal praktikum tidak valid (YYYY-MM-DD).', 400);
+    }
+    tanggal = rawTanggal;
+    hari = getIndonesianDayFromIso(rawTanggal);
+  } else {
+    if (opts.requireDate) {
+      throw new HttpError('Tanggal pelaksanaan praktikum wajib diisi.', 400);
+    }
+    const rawHari = body.hari;
+    if (rawHari !== 'Minggu' && !isValidDay(rawHari)) {
+      throw new HttpError('Hari atau tanggal praktikum tidak valid.', 400);
+    }
+    hari = rawHari as string;
   }
+
   if (!isValidTime24(jamMulai) || !isValidTime24(jamSelesai)) {
     throw new HttpError('Format jam tidak valid (HH:MM).', 400);
   }
@@ -3513,7 +3538,8 @@ function validateClassBody(body: Record<string, unknown>) {
     kodeMk,
     mataKuliah,
     kelas,
-    hari: hari as string,
+    tanggal,
+    hari,
     jamMulai,
     jamSelesai,
     lokasi,
@@ -3624,10 +3650,11 @@ async function detectPersonalScheduleConflicts(
   const conflictingCandidateAppIds = new Set<string>();
   const allMyUnapprovedClassIds: string[] = [];
 
-  // 1. Overlapping unapproved class_assistants (teaching schedules)
+  // 1. Overlapping upcoming/undated unapproved class_assistants (teaching sessions)
+  const todayWib = getTodayIsoWib();
   const { data: myCa, error: caErr } = await db
     .from('class_assistants')
-    .select('class_id, classes!inner ( id, semester_id, mata_kuliah, kelas, hari, jam_mulai, jam_selesai )')
+    .select('class_id, classes!inner ( id, semester_id, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai )')
     .eq('user_id', userId);
   if (caErr) throwPgError(caErr);
 
@@ -3635,6 +3662,8 @@ async function detectPersonalScheduleConflicts(
     const c = Array.isArray(row.classes) ? row.classes[0] : row.classes;
     if (!c || approvedSemesterIds.has(c.semester_id)) continue;
     allMyUnapprovedClassIds.push(c.id);
+    const cTgl = c.tanggal ? String(c.tanggal).slice(0, 10) : null;
+    if (cTgl && cTgl < todayWib) continue;
     for (const s of newSchedules) {
       if (s.hari === c.hari && isTimeOverlap(s.jamMulai, s.jamSelesai, c.jam_mulai, c.jam_selesai)) {
         conflictingClassIds.add(c.id);
@@ -3757,7 +3786,7 @@ async function checkInterviewConflicts(
   const roomKey = normalizeRoomKey(params.ruang);
   const allUserIds = [params.candidateUserId, ...params.interviewers.map((i) => i.id)];
 
-  const activeSemesterIds = isSunday ? [] : await fetchActiveSemesterIds(db);
+  const activeSemesterIds = await fetchActiveSemesterIds(db);
   const activeSemSet = new Set(activeSemesterIds);
 
   const [
@@ -3779,11 +3808,11 @@ async function checkInterviewConflicts(
           .from('student_schedules')
           .select('mata_kuliah, hari, jam_mulai, jam_selesai')
           .eq('application_id', params.appId),
-    isSunday || activeSemesterIds.length === 0
+    activeSemesterIds.length === 0
       ? Promise.resolve({ data: [] })
       : db
           .from('class_assistants')
-          .select('user_id, classes!inner ( semester_id, mata_kuliah, kelas, hari, jam_mulai, jam_selesai )')
+          .select('user_id, classes!inner ( semester_id, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai )')
           .in('user_id', params.interviewers.map((i) => i.id)),
     db
       .from('applications')
@@ -3799,11 +3828,11 @@ async function checkInterviewConflicts(
       .select('id, judul, tanggal, jam_mulai, jam_selesai, ruang')
       .eq('periode_id', params.periodeId)
       .eq('tanggal', params.tanggal),
-    isSunday || virtual || activeSemesterIds.length === 0
+    virtual || activeSemesterIds.length === 0
       ? Promise.resolve({ data: [] })
       : db
           .from('classes')
-          .select('id, mata_kuliah, kelas, hari, jam_mulai, jam_selesai, lokasi')
+          .select('id, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, lokasi')
           .in('semester_id', activeSemesterIds)
           .eq('hari', hari),
   ]);
@@ -3842,23 +3871,24 @@ async function checkInterviewConflicts(
         }
       }
     }
-
-    const ivNameById = new Map(params.interviewers.map((i) => [i.id, i.nama]));
-    for (const row of ivClasses || []) {
-      const c = Array.isArray(row.classes) ? row.classes[0] : row.classes;
-      if (!c || !activeSemSet.has(c.semester_id)) continue;
-      if (c.hari === hari && isTimeOverlap(c.jam_mulai, c.jam_selesai, params.jamMulai, params.jamSelesai)) {
-        const ivNama = ivNameById.get(row.user_id) || 'Pewawancara';
-        conflicts.push({
-          type: 'mengajar_pewawancara',
-          label: `Mengajar ${ivNama}: ${c.mata_kuliah} ${c.kelas}`,
-          detail: `Pewawancara ${ivNama} mengajar ${c.mata_kuliah} Kelas ${c.kelas} (${hari} ${c.jam_mulai}–${c.jam_selesai}).`,
-        });
-      }
-    }
   }
 
   const ivNameById = new Map(params.interviewers.map((i) => [i.id, i.nama]));
+  for (const row of ivClasses || []) {
+    const c = Array.isArray(row.classes) ? row.classes[0] : row.classes;
+    if (!c || !activeSemSet.has(c.semester_id)) continue;
+    const cTgl = c.tanggal ? String(c.tanggal).slice(0, 10) : null;
+    const sameDay = cTgl ? cTgl === params.tanggal : c.hari === hari;
+    if (sameDay && isTimeOverlap(c.jam_mulai, c.jam_selesai, params.jamMulai, params.jamSelesai)) {
+      const ivNama = ivNameById.get(row.user_id) || 'Pewawancara';
+      conflicts.push({
+        type: 'mengajar_pewawancara',
+        label: `Mengajar ${ivNama}: ${c.mata_kuliah} ${c.kelas}`,
+        detail: `Pewawancara ${ivNama} mengajar ${c.mata_kuliah} Kelas ${c.kelas} (${hari} ${c.jam_mulai}–${c.jam_selesai}).`,
+      });
+    }
+  }
+
   for (const app of otherApps || []) {
     if (app.periode_id !== params.periodeId && finalizedPeriodIds.has(app.periode_id)) continue;
     const w = app.wawancara as Record<string, unknown>;
@@ -3900,8 +3930,10 @@ async function checkInterviewConflicts(
     }
   }
 
-  if (!isSunday && !virtual) {
+  if (!virtual) {
     for (const c of semesterClasses || []) {
+      const cTgl = c.tanggal ? String(c.tanggal).slice(0, 10) : null;
+      if (cTgl && cTgl !== params.tanggal) continue;
       if (
         !isVirtualRoom(c.lokasi || '') &&
         normalizeRoomKey(c.lokasi || '') === roomKey &&
@@ -3938,7 +3970,7 @@ async function checkUpgradingConflicts(
   const virtual = isVirtualRoom(params.ruang);
   const roomKey = normalizeRoomKey(params.ruang);
 
-  const activeSemesterIds = isSunday || virtual ? [] : await fetchActiveSemesterIds(db);
+  const activeSemesterIds = virtual ? [] : await fetchActiveSemesterIds(db);
 
   const [{ data: otherUpg }, { data: verifiedApps }, { data: semesterClasses }] = await Promise.all([
     db
@@ -3956,11 +3988,11 @@ async function checkUpgradingConflicts(
       .eq('users.status', 'Aktif')
       .eq('users.role', 'mahasiswa')
       .limit(500),
-    isSunday || virtual || activeSemesterIds.length === 0
+    virtual || activeSemesterIds.length === 0
       ? Promise.resolve({ data: [] })
       : db
           .from('classes')
-          .select('id, mata_kuliah, kelas, hari, jam_mulai, jam_selesai, lokasi')
+          .select('id, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, lokasi')
           .in('semester_id', activeSemesterIds)
           .eq('hari', hari),
   ]);
@@ -4040,8 +4072,10 @@ async function checkUpgradingConflicts(
     }
   }
 
-  if (!isSunday && !virtual) {
+  if (!virtual) {
     for (const c of semesterClasses || []) {
+      const cTgl = c.tanggal ? String(c.tanggal).slice(0, 10) : null;
+      if (cTgl && cTgl !== params.tanggal) continue;
       if (
         !isVirtualRoom(c.lokasi || '') &&
         normalizeRoomKey(c.lokasi || '') === roomKey &&

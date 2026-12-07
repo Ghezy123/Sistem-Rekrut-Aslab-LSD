@@ -1,0 +1,986 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Plus,
+  Search,
+  Pencil,
+  Trash2,
+  AlertCircle,
+  Lock,
+  Users,
+} from 'lucide-react';
+import { DashboardLayout } from '../../components/Layout';
+import ClassAssistantsModal from '../../components/ClassAssistantsModal';
+import {
+  StatusBadge,
+  Modal,
+  ConfirmModal,
+  QuotaProgressBar,
+  EmptyState,
+  RevisionBadge,
+  StatTile,
+} from '../../components/UI';
+import {
+  useApp,
+  formatTimeDisplay,
+  timeToMinutes,
+} from '../../context/AppContext';
+import {
+  formatIsoDateId,
+  getIndonesianDayFromIso,
+  getTodayIsoWib,
+  isValidIsoDate,
+} from '../../utils/security';
+
+const SEMESTER_NAME_RE = /^(Ganjil|Genap)\s+(.+)$/i;
+
+function suggestNextSemester(semesters = []) {
+  const latest = semesters[0]?.nama || '';
+  const match = latest.trim().match(/^(Ganjil|Genap)\s+(\d{4})\/(\d{4})$/i);
+  if (match) {
+    const isGanjil = match[1].toLowerCase() === 'ganjil';
+    const y1 = Number(match[2]);
+    const y2 = Number(match[3]);
+    if (isGanjil) {
+      return { jenis: 'Genap', tahunAjaran: `${y1}/${y2}` };
+    }
+    return { jenis: 'Ganjil', tahunAjaran: `${y1 + 1}/${y2 + 1}` };
+  }
+  const today = getTodayIsoWib();
+  const yr = Number(today.slice(0, 4)) || 2026;
+  const mo = Number(today.slice(5, 7)) || 1;
+  if (mo >= 8) {
+    return { jenis: 'Ganjil', tahunAjaran: `${yr}/${yr + 1}` };
+  }
+  return { jenis: 'Genap', tahunAjaran: `${yr - 1}/${yr}` };
+}
+
+const EMPTY_SESSION = {
+  id: '',
+  kodeMk: '',
+  mataKuliah: '',
+  kelas: '',
+  tanggal: '',
+  hari: 'Senin',
+  jamMulai: '08:00',
+  jamSelesai: '10:00',
+  lokasi: 'Lab System Development',
+  minAsisten: 6,
+};
+
+const EMPTY_SEMESTER = {
+  id: '',
+  useCustomName: false,
+  jenis: 'Ganjil',
+  tahunAjaran: '',
+  customNama: '',
+  tanggalMulai: '',
+  tanggalSelesai: '',
+  isApproved: false,
+};
+
+export default function PraktikumPage() {
+  const {
+    semesters,
+    selectedSemester,
+    selectedSemesterId,
+    loading,
+    selectSemester,
+    classes,
+    pengesahan,
+    saveSemester,
+    deleteSemester,
+    saveClass,
+    deleteClass,
+  } = useApp();
+
+  const [query, setQuery] = useState('');
+  const [semesterModal, setSemesterModal] = useState(false);
+  const [semesterForm, setSemesterForm] = useState(EMPTY_SEMESTER);
+  const [semesterErr, setSemesterErr] = useState('');
+
+  const [classModal, setClassModal] = useState(false);
+  const [classForm, setClassForm] = useState(EMPTY_SESSION);
+  const [classErr, setClassErr] = useState('');
+
+  const [confirmDelete, setConfirmDelete] = useState(null); // { type: 'class'|'semester', id, label }
+  const [manageClassId, setManageClassId] = useState('');
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+
+  useEffect(() => {
+    setQuery('');
+    setClassModal(false);
+    setClassErr('');
+    setConfirmDelete(null);
+    setManageClassId('');
+  }, [selectedSemesterId]);
+
+  const managedClass = manageClassId ? classes.find((c) => c.id === manageClassId) || null : null;
+
+  const isLocked = pengesahan.status === 'Disahkan';
+  const unfinishedSemester = semesters.find((s) => !s.isApproved) || null;
+  const readyCount = classes.filter((c) => (c.asisten || []).length >= c.minAsisten).length;
+  const underMinCount = classes.length - readyCount;
+
+  const q = query.trim().toLowerCase();
+  const filteredClasses = classes.filter((c) => {
+    if (!q) return true;
+    const dateText = c.tanggal ? formatIsoDateId(c.tanggal).toLowerCase() : '';
+    return (
+      c.mataKuliah.toLowerCase().includes(q) ||
+      (c.kodeMk || '').toLowerCase().includes(q) ||
+      c.kelas.toLowerCase().includes(q) ||
+      c.hari.toLowerCase().includes(q) ||
+      (c.tanggal || '').includes(q) ||
+      dateText.includes(q)
+    );
+  });
+
+  const openSemesterModal = (semester = null) => {
+    if (semester?.isApproved || (!semester && unfinishedSemester) || loading) return;
+    setSemesterErr('');
+    if (semester) {
+      const m = String(semester.nama || '').trim().match(SEMESTER_NAME_RE);
+      setSemesterForm(
+        m
+          ? {
+              id: semester.id,
+              useCustomName: false,
+              jenis: m[1].toLowerCase() === 'genap' ? 'Genap' : 'Ganjil',
+              tahunAjaran: m[2].trim(),
+              customNama: semester.nama,
+              tanggalMulai: semester.tanggalMulai || '',
+              tanggalSelesai: semester.tanggalSelesai || '',
+              isApproved: Boolean(semester.isApproved),
+            }
+          : {
+              id: semester.id,
+              useCustomName: true,
+              jenis: 'Ganjil',
+              tahunAjaran: '',
+              customNama: semester.nama || '',
+              tanggalMulai: semester.tanggalMulai || '',
+              tanggalSelesai: semester.tanggalSelesai || '',
+              isApproved: Boolean(semester.isApproved),
+            }
+      );
+    } else {
+      const next = suggestNextSemester(semesters);
+      setSemesterForm({
+        ...EMPTY_SEMESTER,
+        jenis: next.jenis,
+        tahunAjaran: next.tahunAjaran,
+      });
+    }
+    setSemesterModal(true);
+  };
+
+  const openClassModal = (cls = null) => {
+    if (isLocked || loading) return;
+    setClassErr('');
+    setClassForm(
+      cls
+        ? {
+            id: cls.id,
+            kodeMk: cls.kodeMk || '',
+            mataKuliah: cls.mataKuliah,
+            kelas: cls.kelas,
+            tanggal: cls.tanggal || '',
+            hari: cls.hari,
+            jamMulai: cls.jamMulai,
+            jamSelesai: cls.jamSelesai,
+            lokasi: cls.lokasi || 'Lab System Development',
+            minAsisten: cls.minAsisten,
+          }
+        : { ...EMPTY_SESSION, tanggal: getTodayIsoWib() }
+    );
+    setClassModal(true);
+  };
+
+  const handleSaveSemester = async (e) => {
+    e.preventDefault();
+    if (savingRef.current || saving) return;
+    const composedName = semesterForm.useCustomName
+      ? semesterForm.customNama.trim()
+      : `${semesterForm.jenis} ${semesterForm.tahunAjaran.trim()}`.trim();
+
+    if (!semesterForm.useCustomName && !semesterForm.tahunAjaran.trim()) {
+      return setSemesterErr('Tahun ajaran wajib diisi (contoh: 2027/2028).');
+    }
+    if (!composedName) {
+      return setSemesterErr('Nama semester wajib diisi.');
+    }
+    if (
+      semesterForm.tanggalMulai &&
+      semesterForm.tanggalSelesai &&
+      semesterForm.tanggalMulai > semesterForm.tanggalSelesai
+    ) {
+      return setSemesterErr('Tanggal selesai harus sama atau setelah tanggal mulai.');
+    }
+    savingRef.current = true;
+    setSaving(true);
+    setSemesterErr('');
+    try {
+      const res = await saveSemester({
+        id: semesterForm.id || undefined,
+        nama: composedName,
+        tanggalMulai: semesterForm.tanggalMulai || null,
+        tanggalSelesai: semesterForm.tanggalSelesai || null,
+      });
+      if (!res.ok) return setSemesterErr(res.error);
+      setSemesterModal(false);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  const handleSaveClass = async (e) => {
+    e.preventDefault();
+    if (savingRef.current || saving) return;
+    if (!classForm.mataKuliah.trim() || !classForm.kelas.trim()) {
+      return setClassErr('Mata kuliah dan kelas wajib diisi.');
+    }
+    const cleanTanggal = String(classForm.tanggal || '').trim();
+    if (!cleanTanggal && !classForm.id) {
+      return setClassErr('Tanggal pelaksanaan praktikum wajib diisi.');
+    }
+    if (cleanTanggal && !isValidIsoDate(cleanTanggal)) {
+      return setClassErr('Format tanggal praktikum tidak valid.');
+    }
+    const startMin = timeToMinutes(classForm.jamMulai);
+    const endMin = timeToMinutes(classForm.jamSelesai);
+    if (Number.isNaN(startMin) || Number.isNaN(endMin) || startMin >= endMin) {
+      return setClassErr('Jam selesai harus lebih besar dari jam mulai.');
+    }
+    const rawMinStr = String(classForm.minAsisten ?? '').trim();
+    const minNum = Number(rawMinStr);
+    if (!/^\d+$/.test(rawMinStr) || !Number.isInteger(minNum) || minNum < 6 || minNum > 50) {
+      return setClassErr('Minimal asisten harus bilangan bulat antara 6 hingga 50 orang.');
+    }
+    const derivedHari = cleanTanggal ? getIndonesianDayFromIso(cleanTanggal) : classForm.hari;
+    savingRef.current = true;
+    setSaving(true);
+    setClassErr('');
+    try {
+      const res = await saveClass({
+        id: classForm.id || undefined,
+        kodeMk: classForm.kodeMk,
+        mataKuliah: classForm.mataKuliah,
+        kelas: classForm.kelas,
+        tanggal: cleanTanggal || null,
+        hari: derivedHari,
+        jamMulai: classForm.jamMulai,
+        jamSelesai: classForm.jamSelesai,
+        lokasi: classForm.lokasi,
+        minAsisten: minNum,
+      });
+      if (!res.ok) return setClassErr(res.error);
+      setClassModal(false);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDelete) return;
+    if (confirmDelete.type === 'class') await deleteClass(confirmDelete.id);
+    else await deleteSemester(confirmDelete.id);
+    setConfirmDelete(null);
+  };
+
+  const derivedDayLabel = isValidIsoDate(classForm.tanggal)
+    ? getIndonesianDayFromIso(classForm.tanggal)
+    : '';
+
+  return (
+    <DashboardLayout
+      role="koordinator"
+      title="Jadwal Praktikum"
+      switcherMode="none"
+      headerRight={
+        pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi ? (
+          <RevisionBadge note={pengesahan.catatanRevisi} periodName={selectedSemester?.nama} />
+        ) : null
+      }
+    >
+      <div className="space-y-5">
+        {isLocked && (
+          <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-success-fg)]">
+            <Lock className="h-4 w-4 shrink-0" />
+            <span>
+              Jadwal semester {selectedSemester?.nama || ''} sudah disahkan dan terkunci.
+            </span>
+          </div>
+        )}
+
+        {/* KPI Row */}
+        <section className="grid gap-3.5 sm:grid-cols-3">
+          <StatTile
+            label={'Total\nPertemuan'}
+            value={classes.length}
+            icon="layers"
+            tone="blue"
+          />
+          <StatTile
+            label={'Memenuhi\nKuota'}
+            value={readyCount}
+            icon="check"
+            tone="green"
+          />
+          <StatTile
+            label={underMinCount > 0 ? 'Belum\nKuota' : 'Semua\nTerpenuhi'}
+            value={underMinCount}
+            icon={underMinCount > 0 ? 'alert' : 'check'}
+            tone={underMinCount > 0 ? 'amber' : 'green'}
+          />
+        </section>
+
+        {/* Semester Praktikum Chips */}
+        <section className="space-y-2">
+          <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+            Semester Praktikum
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {semesters.length === 0 ? (
+              <span className="text-xs text-[var(--ink-secondary)]">Belum ada semester.</span>
+            ) : (
+              semesters.map((s) => {
+                const isViewing = s.id === selectedSemester?.id;
+                const semBadge = s.isApproved
+                  ? 'Disahkan'
+                  : s.approvalStatus === 'Perlu Revisi'
+                  ? 'Perlu Revisi'
+                  : 'Aktif';
+                return (
+                  <div
+                    key={s.id}
+                    className={`inline-flex max-w-full items-center gap-1.5 rounded-full border py-1 pl-3.5 pr-1.5 text-xs shadow-surface transition ${
+                      isViewing
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]'
+                        : 'border-[var(--border-default)] bg-white'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => selectSemester(s.id)}
+                      className={`truncate font-semibold disabled:opacity-60 ${
+                        isViewing
+                          ? 'text-[var(--accent-primary)]'
+                          : 'text-[var(--ink-primary)] hover:text-[var(--accent-primary)]'
+                      }`}
+                      title="Tampilkan jadwal praktikum semester ini"
+                    >
+                      {s.nama}
+                    </button>
+                    <StatusBadge status={semBadge} />
+                    <button
+                      type="button"
+                      disabled={Boolean(s.isApproved) || loading}
+                      onClick={() => openSemesterModal(s)}
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-white hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-35"
+                      aria-label={`Edit semester ${s.nama}`}
+                      title={
+                        s.isApproved ? 'Terkunci (jadwal semester sudah disahkan)' : 'Edit semester'
+                      }
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(s.isApproved) || loading}
+                      onClick={() =>
+                        setConfirmDelete({ type: 'semester', id: s.id, label: s.nama })
+                      }
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-fg)] disabled:cursor-not-allowed disabled:opacity-35"
+                      aria-label={`Hapus semester ${s.nama}`}
+                      title={
+                        s.isApproved
+                          ? 'Terkunci (jadwal semester sudah disahkan)'
+                          : 'Hapus semester'
+                      }
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+            <button
+              type="button"
+              disabled={loading || Boolean(unfinishedSemester)}
+              onClick={() => openSemesterModal(null)}
+              title={
+                unfinishedSemester
+                  ? `Sahkan semester ${unfinishedSemester.nama} terlebih dahulu sebelum memulai semester baru`
+                  : 'Mulai semester praktikum baru'
+              }
+              aria-label="Mulai semester baru"
+              className={`focus-ring inline-flex h-[38px] shrink-0 items-center justify-center rounded-full border border-dashed border-[var(--border-strong)] bg-white text-xs font-medium text-[var(--ink-secondary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[var(--border-strong)] disabled:hover:bg-white disabled:hover:text-[var(--ink-secondary)] ${
+                semesters.length > 0 ? 'w-[38px]' : 'gap-1.5 px-3.5'
+              }`}
+            >
+              <Plus className="h-4 w-4" />
+              {semesters.length === 0 && <span>Mulai Semester</span>}
+            </button>
+          </div>
+        </section>
+
+        {/* Search & Add Session Toolbar */}
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative w-full sm:max-w-sm">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
+            <input
+              type="search"
+              aria-label="Cari jadwal praktikum"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Cari mata kuliah, kelas, atau tanggal..."
+              className="input-field pl-10"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={isLocked || !selectedSemester || loading}
+            onClick={() => openClassModal(null)}
+            className="btn-primary w-full sm:w-auto"
+            title={
+              !selectedSemester
+                ? 'Mulai semester praktikum terlebih dahulu'
+                : isLocked
+                ? 'Terkunci karena jadwal semester sudah disahkan'
+                : 'Tambah pertemuan praktikum'
+            }
+          >
+            <Plus className="h-4 w-4" />
+            Jadwal Baru
+          </button>
+        </div>
+
+        {/* Practicum Sessions List */}
+        {filteredClasses.length === 0 ? (
+          <EmptyState
+            title={classes.length === 0 ? 'Belum ada jadwal praktikum' : 'Jadwal tidak ditemukan'}
+            description={
+              classes.length === 0
+                ? selectedSemester
+                  ? 'Tambahkan pertemuan praktikum setelah menerima info dari dosen.'
+                  : 'Mulai semester Ganjil/Genap terlebih dahulu.'
+                : 'Coba ubah kata kunci pencarian.'
+            }
+            action={
+              classes.length === 0 && !isLocked && selectedSemester ? (
+                <button type="button" onClick={() => openClassModal(null)} className="btn-primary">
+                  <Plus className="h-4 w-4" />
+                  Tambah Jadwal
+                </button>
+              ) : classes.length === 0 && !selectedSemester && !unfinishedSemester ? (
+                <button
+                  type="button"
+                  onClick={() => openSemesterModal(null)}
+                  className="btn-primary"
+                >
+                  <Plus className="h-4 w-4" />
+                  Mulai Semester
+                </button>
+              ) : null
+            }
+          />
+        ) : (
+          <>
+            {/* Desktop Table */}
+            <section className="card hidden overflow-x-auto lg:block">
+              <div className="min-w-[850px]">
+                <div className="table-head grid grid-cols-[1.45fr_58px_162px_108px_142px_132px] items-center gap-3 px-6 py-3">
+                  <span>Mata Kuliah</span>
+                  <span className="text-center">Kelas</span>
+                  <span>Tanggal</span>
+                  <span>Jam</span>
+                  <span>Asisten</span>
+                  <span className="text-right">Aksi</span>
+                </div>
+                <div className="divide-y divide-[var(--border-default)]">
+                  {filteredClasses.map((cls) => {
+                    const dateLabel = cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari;
+                    return (
+                      <div
+                        key={cls.id}
+                        className="grid grid-cols-[1.45fr_58px_162px_108px_142px_132px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                      >
+                        <div className="min-w-0 leading-tight">
+                          <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
+                            {cls.kodeMk ? `${cls.kodeMk} · ` : ''}
+                            {cls.mataKuliah}
+                          </p>
+                          <p className="mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                            {cls.lokasi}
+                          </p>
+                        </div>
+                        <div className="flex justify-center">
+                          <span className="tabular inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--bg-subtle)] text-xs font-bold text-[var(--ink-primary)]">
+                            {cls.kelas}
+                          </span>
+                        </div>
+                        <span className="tabular truncate text-[13px] font-medium text-[var(--ink-primary)]">
+                          {dateLabel}
+                        </span>
+                        <span className="tabular text-xs font-medium text-[var(--ink-secondary)]">
+                          {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
+                        </span>
+                        <QuotaProgressBar count={(cls.asisten || []).length} min={cls.minAsisten} />
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => setManageClassId(cls.id)}
+                            className="btn-action w-9 px-0"
+                            title={isLocked ? 'Lihat daftar asisten' : 'Kelola asisten & backup'}
+                            aria-label={
+                              isLocked
+                                ? `Lihat asisten ${cls.mataKuliah}`
+                                : `Kelola asisten ${cls.mataKuliah}`
+                            }
+                          >
+                            <Users className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isLocked || loading}
+                            onClick={() => openClassModal(cls)}
+                            className="btn-ghost-blue w-9 px-0"
+                            title="Edit jadwal"
+                            aria-label={`Edit ${cls.mataKuliah}`}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isLocked || loading}
+                            onClick={() =>
+                              setConfirmDelete({
+                                type: 'class',
+                                id: cls.id,
+                                label: `${cls.mataKuliah} Kelas ${cls.kelas} (${dateLabel})`,
+                              })
+                            }
+                            className="btn-danger-outline w-9 px-0"
+                            title="Hapus jadwal"
+                            aria-label={`Hapus ${cls.mataKuliah}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+
+            {/* Mobile & Tablet Cards */}
+            <section className="space-y-3 lg:hidden">
+              {filteredClasses.map((cls) => {
+                const dateLabel = cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari;
+                return (
+                  <div key={cls.id} className="card space-y-3 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
+                          {cls.kodeMk ? `${cls.kodeMk} · ` : ''}
+                          {cls.mataKuliah}
+                        </p>
+                        <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
+                          Kelas {cls.kelas} · {dateLabel} ·{' '}
+                          {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
+                        </p>
+                        <p className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
+                          {cls.lokasi}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 gap-1.5">
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => setManageClassId(cls.id)}
+                          className="btn-action w-9 px-0"
+                          title={isLocked ? 'Lihat daftar asisten' : 'Kelola asisten & backup'}
+                          aria-label={
+                            isLocked
+                              ? `Lihat asisten ${cls.mataKuliah}`
+                              : `Kelola asisten ${cls.mataKuliah}`
+                          }
+                        >
+                          <Users className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isLocked || loading}
+                          onClick={() => openClassModal(cls)}
+                          className="btn-ghost-blue w-9 px-0"
+                          title="Edit jadwal"
+                          aria-label={`Edit ${cls.mataKuliah}`}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isLocked || loading}
+                          onClick={() =>
+                            setConfirmDelete({
+                              type: 'class',
+                              id: cls.id,
+                              label: `${cls.mataKuliah} Kelas ${cls.kelas} (${dateLabel})`,
+                            })
+                          }
+                          className="btn-danger-outline w-9 px-0"
+                          title="Hapus jadwal"
+                          aria-label={`Hapus ${cls.mataKuliah}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <QuotaProgressBar count={(cls.asisten || []).length} min={cls.minAsisten} />
+                  </div>
+                );
+              })}
+            </section>
+          </>
+        )}
+      </div>
+
+      {/* Modal Tambah / Edit Pertemuan Praktikum */}
+      <Modal
+        open={classModal}
+        onClose={saving ? () => {} : () => setClassModal(false)}
+        title={classForm.id ? 'Edit Jadwal Praktikum' : 'Tambah Jadwal Praktikum'}
+      >
+        <form onSubmit={handleSaveClass} className="space-y-4" noValidate>
+          {classErr && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{classErr}</span>
+            </div>
+          )}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[110px_1fr_76px]">
+            <div>
+              <label htmlFor="m-cls-kode" className="mb-1.5 block text-xs font-semibold">
+                Kode MK
+              </label>
+              <input
+                id="m-cls-kode"
+                type="text"
+                maxLength={16}
+                disabled={saving}
+                value={classForm.kodeMk}
+                onChange={(e) => setClassForm({ ...classForm, kodeMk: e.target.value })}
+                placeholder="IF201"
+                className="input-field tabular uppercase"
+              />
+            </div>
+            <div>
+              <label htmlFor="m-cls-mk" className="mb-1.5 block text-xs font-semibold">
+                Mata Kuliah
+              </label>
+              <input
+                id="m-cls-mk"
+                type="text"
+                maxLength={80}
+                disabled={saving}
+                value={classForm.mataKuliah}
+                onChange={(e) => {
+                  setClassForm({ ...classForm, mataKuliah: e.target.value });
+                  if (classErr) setClassErr('');
+                }}
+                placeholder="Pemrograman Web"
+                className="input-field"
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="m-cls-kls" className="mb-1.5 block text-xs font-semibold">
+                Kelas
+              </label>
+              <input
+                id="m-cls-kls"
+                type="text"
+                maxLength={10}
+                disabled={saving}
+                value={classForm.kelas}
+                onChange={(e) => {
+                  setClassForm({ ...classForm, kelas: e.target.value });
+                  if (classErr) setClassErr('');
+                }}
+                placeholder="A"
+                className="input-field tabular uppercase"
+                required
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="m-cls-tgl" className="mb-1.5 block text-xs font-semibold">
+                Tanggal
+              </label>
+              <input
+                id="m-cls-tgl"
+                type="date"
+                disabled={saving}
+                value={classForm.tanggal}
+                onChange={(e) => {
+                  setClassForm({ ...classForm, tanggal: e.target.value });
+                  if (classErr) setClassErr('');
+                }}
+                className="input-field tabular"
+                required={!classForm.id}
+              />
+              {derivedDayLabel ? (
+                <p className="mt-1 text-[11px] text-[var(--ink-muted)]">Hari: {derivedDayLabel}</p>
+              ) : classForm.id ? (
+                <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                  Jadwal lama ({classForm.hari}) — pilih tanggal untuk memperbarui.
+                </p>
+              ) : null}
+            </div>
+            <div>
+              <label htmlFor="m-cls-ruang" className="mb-1.5 block text-xs font-semibold">
+                Ruangan
+              </label>
+              <input
+                id="m-cls-ruang"
+                type="text"
+                maxLength={50}
+                disabled={saving}
+                value={classForm.lokasi}
+                onChange={(e) => setClassForm({ ...classForm, lokasi: e.target.value })}
+                className="input-field"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label htmlFor="m-cls-mulai" className="mb-1.5 block text-xs font-semibold">
+                Mulai
+              </label>
+              <input
+                id="m-cls-mulai"
+                type="time"
+                disabled={saving}
+                value={classForm.jamMulai}
+                onChange={(e) => {
+                  setClassForm({ ...classForm, jamMulai: e.target.value });
+                  if (classErr) setClassErr('');
+                }}
+                className="input-field tabular"
+              />
+            </div>
+            <div>
+              <label htmlFor="m-cls-selesai" className="mb-1.5 block text-xs font-semibold">
+                Selesai
+              </label>
+              <input
+                id="m-cls-selesai"
+                type="time"
+                disabled={saving}
+                value={classForm.jamSelesai}
+                onChange={(e) => {
+                  setClassForm({ ...classForm, jamSelesai: e.target.value });
+                  if (classErr) setClassErr('');
+                }}
+                className="input-field tabular"
+              />
+            </div>
+            <div>
+              <label htmlFor="m-cls-min" className="mb-1.5 block text-xs font-semibold">
+                Min. Asisten
+              </label>
+              <input
+                id="m-cls-min"
+                type="number"
+                step={1}
+                min={6}
+                max={50}
+                disabled={saving}
+                value={classForm.minAsisten}
+                onChange={(e) => {
+                  setClassForm({ ...classForm, minAsisten: e.target.value });
+                  if (classErr) setClassErr('');
+                }}
+                className="input-field tabular"
+              />
+            </div>
+          </div>
+
+          <div className="modal-footer">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => setClassModal(false)}
+              className="btn-outline w-full sm:w-auto"
+            >
+              Batal
+            </button>
+            <button type="submit" disabled={saving} className="btn-primary w-full sm:w-auto">
+              {saving ? 'Menyimpan…' : 'Simpan'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal Mulai / Edit Semester Praktikum */}
+      <Modal
+        open={semesterModal}
+        onClose={saving ? () => {} : () => setSemesterModal(false)}
+        title={semesterForm.id ? 'Edit Semester' : 'Mulai Semester Baru'}
+      >
+        <form onSubmit={handleSaveSemester} className="space-y-4" noValidate>
+          {semesterErr && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{semesterErr}</span>
+            </div>
+          )}
+
+          {semesterForm.useCustomName ? (
+            <div>
+              <label htmlFor="m-sem-nama" className="mb-1.5 block text-xs font-semibold">
+                Nama Semester
+              </label>
+              <input
+                id="m-sem-nama"
+                type="text"
+                maxLength={60}
+                disabled={saving}
+                value={semesterForm.customNama}
+                onChange={(e) => {
+                  setSemesterForm({ ...semesterForm, customNama: e.target.value });
+                  if (semesterErr) setSemesterErr('');
+                }}
+                placeholder="Contoh: Ganjil 2027/2028"
+                className="input-field"
+                required
+              />
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[140px_1fr]">
+              <div>
+                <label htmlFor="m-sem-jenis" className="mb-1.5 block text-xs font-semibold">
+                  Semester
+                </label>
+                <select
+                  id="m-sem-jenis"
+                  disabled={saving}
+                  value={semesterForm.jenis}
+                  onChange={(e) => {
+                    setSemesterForm({ ...semesterForm, jenis: e.target.value });
+                    if (semesterErr) setSemesterErr('');
+                  }}
+                  className="input-field"
+                >
+                  <option value="Ganjil">Ganjil</option>
+                  <option value="Genap">Genap</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="m-sem-tahun" className="mb-1.5 block text-xs font-semibold">
+                  Tahun Ajaran
+                </label>
+                <input
+                  id="m-sem-tahun"
+                  type="text"
+                  maxLength={32}
+                  disabled={saving}
+                  value={semesterForm.tahunAjaran}
+                  onChange={(e) => {
+                    setSemesterForm({ ...semesterForm, tahunAjaran: e.target.value });
+                    if (semesterErr) setSemesterErr('');
+                  }}
+                  placeholder="2027/2028"
+                  className="input-field tabular"
+                  required
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="m-sem-mulai" className="mb-1.5 block text-xs font-semibold">
+                Tanggal Mulai{' '}
+                <span className="font-normal text-[var(--ink-muted)]">(opsional)</span>
+              </label>
+              <input
+                id="m-sem-mulai"
+                type="date"
+                disabled={saving}
+                value={semesterForm.tanggalMulai}
+                onChange={(e) => {
+                  setSemesterForm({ ...semesterForm, tanggalMulai: e.target.value });
+                  if (semesterErr) setSemesterErr('');
+                }}
+                className="input-field tabular"
+              />
+            </div>
+            <div>
+              <label htmlFor="m-sem-selesai" className="mb-1.5 block text-xs font-semibold">
+                Tanggal Selesai{' '}
+                <span className="font-normal text-[var(--ink-muted)]">(opsional)</span>
+              </label>
+              <input
+                id="m-sem-selesai"
+                type="date"
+                min={semesterForm.tanggalMulai || undefined}
+                disabled={saving}
+                value={semesterForm.tanggalSelesai}
+                onChange={(e) => {
+                  setSemesterForm({ ...semesterForm, tanggalSelesai: e.target.value });
+                  if (semesterErr) setSemesterErr('');
+                }}
+                className="input-field tabular"
+              />
+            </div>
+          </div>
+
+          <div className="modal-footer">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => setSemesterModal(false)}
+              className="btn-outline w-full sm:w-auto"
+            >
+              Batal
+            </button>
+            <button type="submit" disabled={saving} className="btn-primary w-full sm:w-auto">
+              {saving ? 'Menyimpan…' : semesterForm.id ? 'Simpan' : 'Mulai Semester'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <ClassAssistantsModal
+        open={Boolean(managedClass)}
+        onClose={() => setManageClassId('')}
+        cls={managedClass}
+        isLocked={isLocked}
+      />
+
+      <ConfirmModal
+        open={Boolean(confirmDelete)}
+        onClose={() => setConfirmDelete(null)}
+        onConfirm={handleConfirmDelete}
+        title="Konfirmasi Hapus"
+        message={`Hapus "${confirmDelete?.label || ''}"? Tindakan ini tidak dapat dibatalkan.`}
+      />
+    </DashboardLayout>
+  );
+}

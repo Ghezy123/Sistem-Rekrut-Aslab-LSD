@@ -4,7 +4,7 @@ import { RefreshCw, Download, Printer, AlertTriangle } from 'lucide-react';
 import { DashboardLayout, LabLogo } from '../../components/Layout';
 import { StatusBadge, Avatar, EmptyState, StatTile } from '../../components/UI';
 import { useApp, timeToMinutes, formatHours } from '../../context/AppContext';
-import { escapeCsvCell, downloadCsvFile } from '../../utils/security';
+import { escapeCsvCell, downloadCsvFile, formatShortDateId } from '../../utils/security';
 
 function formatRupiah(num) {
   return new Intl.NumberFormat('id-ID').format(Math.round(num || 0));
@@ -17,89 +17,102 @@ export default function RekapHonorariumPage() {
     selectedSemesterId,
     loading,
     pengesahan,
-    tarifPerJam,
-    pertemuanPerSemester,
+    tarifPerPertemuan,
     updateTarifHonorarium,
     showToast,
   } = useApp();
 
-  const [tarifInput, setTarifInput] = useState(String(tarifPerJam));
-  const [pertemuanInput, setPertemuanInput] = useState(String(pertemuanPerSemester));
+  const [tarifInput, setTarifInput] = useState(String(tarifPerPertemuan));
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
 
   useEffect(() => {
-    setTarifInput(String(tarifPerJam));
-    setPertemuanInput(String(pertemuanPerSemester));
-  }, [tarifPerJam, pertemuanPerSemester, selectedSemesterId]);
+    setTarifInput(String(tarifPerPertemuan));
+  }, [tarifPerPertemuan, selectedSemesterId]);
 
   const isApproved = pengesahan.status === 'Disahkan';
-  const isDirty =
-    tarifInput.trim() !== String(tarifPerJam) ||
-    pertemuanInput.trim() !== String(pertemuanPerSemester);
+  const isDirty = tarifInput.trim() !== String(tarifPerPertemuan);
 
   const rekapList = useMemo(() => {
     const map = new Map();
     classes.forEach((cls) => {
       const diffMin = timeToMinutes(cls.jamSelesai) - timeToMinutes(cls.jamMulai);
       const menitPerSesi = Number.isFinite(diffMin) && diffMin > 0 ? diffMin : 0;
-      const menitSemester = menitPerSesi * pertemuanPerSemester;
+      const groupKey = `${String(cls.mataKuliah || '').trim().toLowerCase()}||${String(
+        cls.kelas || ''
+      )
+        .trim()
+        .toLowerCase()}`;
+      const groupLabel = `${cls.mataKuliah} · ${cls.kelas}`;
+      const dateLabel = cls.tanggal ? formatShortDateId(cls.tanggal) : cls.hari;
+
       (cls.asisten || []).forEach((a) => {
         if (!map.has(a.id)) {
           map.set(a.id, {
             id: a.id,
             nim: a.nim,
             nama: a.nama,
-            kelasList: [],
-            totalMenitSemester: 0,
+            groupsMap: new Map(),
+            totalPertemuan: 0,
+            totalMenit: 0,
           });
         }
         const entry = map.get(a.id);
-        entry.kelasList.push(`${cls.mataKuliah} · ${cls.kelas}`);
-        entry.totalMenitSemester += menitSemester;
+        const grp = entry.groupsMap.get(groupKey) || {
+          key: groupKey,
+          label: groupLabel,
+          count: 0,
+          dates: [],
+        };
+        grp.count += 1;
+        if (dateLabel) grp.dates.push(dateLabel);
+        entry.groupsMap.set(groupKey, grp);
+        entry.totalPertemuan += 1;
+        entry.totalMenit += menitPerSesi;
       });
     });
 
-    // Exact integer-minute arithmetic avoids IEEE-754 floating-point drift on 50/100/150-minute blocks
     return Array.from(map.values())
-      .map((row) => ({
-        ...row,
-        totalJamSemester: row.totalMenitSemester / 60,
-        totalHonor: Math.round((row.totalMenitSemester * tarifPerJam) / 60),
-      }))
+      .map((row) => {
+        const matkulGroups = Array.from(row.groupsMap.values());
+        const summaryList = matkulGroups.map((g) =>
+          g.count > 1 ? `${g.label} (${g.count}×)` : g.label
+        );
+        return {
+          id: row.id,
+          nim: row.nim,
+          nama: row.nama,
+          matkulGroups,
+          summaryList,
+          totalPertemuan: row.totalPertemuan,
+          totalJam: row.totalMenit / 60,
+          totalHonor: Math.round(row.totalPertemuan * tarifPerPertemuan),
+        };
+      })
       .sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id-ID'));
-  }, [classes, pertemuanPerSemester, tarifPerJam]);
+  }, [classes, tarifPerPertemuan]);
 
-  const grandTotalMenit = rekapList.reduce((s, r) => s + r.totalMenitSemester, 0);
-  const grandTotalJam = grandTotalMenit / 60;
+  const grandTotalPertemuan = rekapList.reduce((s, r) => s + r.totalPertemuan, 0);
+  const grandTotalJam = rekapList.reduce((s, r) => s + r.totalJam, 0);
   const grandTotalHonor = rekapList.reduce((s, r) => s + r.totalHonor, 0);
 
   const handleRecalc = async (e) => {
     e.preventDefault();
     if (savingRef.current || saving || loading) return;
     const rawTarif = tarifInput.trim();
-    const rawPert = pertemuanInput.trim();
     if (!/^\d+$/.test(rawTarif)) {
       return showToast('Nominal tarif harus berupa angka bulat positif.', 'error');
     }
-    if (!/^\d+$/.test(rawPert)) {
-      return showToast('Jumlah pertemuan harus antara 1 – 32.', 'error');
-    }
     const numericTarif = Number(rawTarif);
-    const numericPert = Number(rawPert);
     if (numericTarif < 1 || numericTarif > 10_000_000) {
       return showToast('Nominal tarif harus antara Rp 1 – Rp 10.000.000.', 'error');
-    }
-    if (numericPert < 1 || numericPert > 32) {
-      return showToast('Jumlah pertemuan harus antara 1 – 32.', 'error');
     }
     savingRef.current = true;
     setSaving(true);
     try {
-      const res = await updateTarifHonorarium(numericTarif, numericPert);
+      const res = await updateTarifHonorarium(numericTarif);
       if (res?.ok) {
         setTarifInput(String(numericTarif));
-        setPertemuanInput(String(numericPert));
       }
     } finally {
       savingRef.current = false;
@@ -112,11 +125,10 @@ export default function RekapHonorariumPage() {
     const headers = [
       'NIM',
       'Nama Asisten',
-      'Kelas',
-      'Jumlah Kelas',
+      'Praktikum Diajar',
       'Pertemuan',
-      'Tarif / Jam (Rp)',
       'Total Jam',
+      'Tarif / Pertemuan (Rp)',
       'Total Honorarium (Rp)',
     ];
     const lines = [
@@ -125,11 +137,10 @@ export default function RekapHonorariumPage() {
         [
           r.nim,
           r.nama,
-          r.kelasList.join('; '),
-          r.kelasList.length,
-          pertemuanPerSemester,
-          tarifPerJam,
-          Number(r.totalJamSemester.toFixed(2)),
+          r.summaryList.join('; '),
+          r.totalPertemuan,
+          Number(r.totalJam.toFixed(2)),
+          tarifPerPertemuan,
           r.totalHonor,
         ]
           .map(escapeCsvCell)
@@ -182,8 +193,8 @@ export default function RekapHonorariumPage() {
             Laboratory of System Development
           </p>
           <p className="tabular text-xs text-[var(--ink-secondary)]">
-            Rekap Beban Mengajar &amp; Honorarium · {selectedSemester?.nama || '—'} · Disahkan{' '}
-            {pengesahan.tanggal || '—'}
+            Rekap Honorarium Praktikum · Semester {selectedSemester?.nama || '—'} · Tarif Rp{' '}
+            {formatRupiah(tarifPerPertemuan)}/pertemuan · Disahkan {pengesahan.tanggal || '—'}
           </p>
         </div>
       </div>
@@ -200,7 +211,7 @@ export default function RekapHonorariumPage() {
                 Jadwal belum disahkan
               </p>
               <p className="mt-0.5 text-xs text-[var(--status-warn-fg)]">
-                Sahkan jadwal terlebih dahulu.
+                Sahkan jadwal semester ini terlebih dahulu sebelum menghitung honorarium.
               </p>
             </div>
           </div>
@@ -210,7 +221,7 @@ export default function RekapHonorariumPage() {
         </div>
       ) : (
         <div className="space-y-5">
-          {/* KPI Row — custom protruding icon tiles */}
+          {/* KPI Row */}
           <section className="grid gap-3.5 sm:grid-cols-3">
             <StatTile
               label={'Total\nHonorarium'}
@@ -221,9 +232,12 @@ export default function RekapHonorariumPage() {
               compactValue
             />
             <StatTile
-              label={'Total Jam\nMengajar'}
-              value={`${formatHours(grandTotalJam)} jam`}
-              icon="clock"
+              label={'Total\nPertemuan'}
+              value={`${grandTotalPertemuan}×`}
+              title={`${grandTotalPertemuan} kehadiran asisten · ${classes.length} sesi · ${formatHours(
+                grandTotalJam
+              )} jam`}
+              icon="layers"
               tone="green"
               compactValue
             />
@@ -241,38 +255,20 @@ export default function RekapHonorariumPage() {
             className="card space-y-2.5 p-4 sm:p-5 print:hidden"
           >
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-              <div className="grid flex-1 grid-cols-1 gap-3 sm:max-w-md sm:grid-cols-2">
-                <div>
-                  <label htmlFor="tarif-honor" className="mb-1.5 block text-xs font-semibold">
-                    Tarif / Jam (Rp)
-                  </label>
-                  <input
-                    id="tarif-honor"
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={10}
-                    disabled={saving || loading}
-                    value={tarifInput}
-                    onChange={(e) => setTarifInput(e.target.value.replace(/[^\d]/g, ''))}
-                    className="input-field tabular font-semibold"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="pert-count" className="mb-1.5 block text-xs font-semibold">
-                    Pertemuan
-                  </label>
-                  <input
-                    id="pert-count"
-                    type="number"
-                    step={1}
-                    min={1}
-                    max={32}
-                    disabled={saving || loading}
-                    value={pertemuanInput}
-                    onChange={(e) => setPertemuanInput(e.target.value)}
-                    className="input-field tabular font-semibold"
-                  />
-                </div>
+              <div className="w-full sm:max-w-xs">
+                <label htmlFor="tarif-honor" className="mb-1.5 block text-xs font-semibold">
+                  Tarif / Pertemuan (Rp)
+                </label>
+                <input
+                  id="tarif-honor"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={10}
+                  disabled={saving || loading}
+                  value={tarifInput}
+                  onChange={(e) => setTarifInput(e.target.value.replace(/[^\d]/g, ''))}
+                  className="input-field tabular font-semibold"
+                />
               </div>
               <button
                 type="submit"
@@ -283,9 +279,13 @@ export default function RekapHonorariumPage() {
                 {saving ? 'Menyimpan…' : 'Simpan & Hitung'}
               </button>
             </div>
-            {isDirty && (
+            {isDirty ? (
               <p className="text-[11px] font-medium text-[var(--status-warn-fg)]">
                 Belum disimpan — klik &ldquo;Simpan &amp; Hitung&rdquo; dulu.
+              </p>
+            ) : (
+              <p className="text-[11px] text-[var(--ink-muted)]">
+                Dihitung otomatis dari jumlah pertemuan praktikum yang dijaga setiap asisten (kegiatan OR tidak termasuk).
               </p>
             )}
           </form>
@@ -293,17 +293,17 @@ export default function RekapHonorariumPage() {
           {rekapList.length === 0 ? (
             <EmptyState
               title="Belum ada data honorarium"
-              description="Tidak ada asisten yang tercatat pada jadwal kelas."
+              description="Tidak ada asisten yang tercatat pada jadwal praktikum."
             />
           ) : (
             <>
               {/* Desktop & Print Table */}
               <section className="card hidden overflow-x-auto lg:block print:block">
                 <div className="min-w-[780px] print:min-w-0">
-                  <div className="table-head grid grid-cols-[1.45fr_1.4fr_104px_148px_132px] items-center gap-3 px-6 py-3">
+                  <div className="table-head grid grid-cols-[1.45fr_1.45fr_116px_144px_130px] items-center gap-3 px-6 py-3">
                     <span>Asisten</span>
-                    <span>Kelas Diajar</span>
-                    <span>Beban</span>
+                    <span>Praktikum Diajar</span>
+                    <span>Pertemuan</span>
                     <span className="text-right">Honorarium</span>
                     <span className="text-right">Sertifikat</span>
                   </div>
@@ -311,7 +311,7 @@ export default function RekapHonorariumPage() {
                     {rekapList.map((row) => (
                       <div
                         key={row.id}
-                        className="grid grid-cols-[1.45fr_1.4fr_104px_148px_132px] items-center gap-3 px-6 py-3.5 print:break-inside-avoid print:px-3"
+                        className="grid grid-cols-[1.45fr_1.45fr_116px_144px_130px] items-center gap-3 px-6 py-3.5 print:break-inside-avoid print:px-3"
                       >
                         <div className="flex min-w-0 items-center gap-3">
                           <span className="print:hidden">
@@ -327,15 +327,25 @@ export default function RekapHonorariumPage() {
                           </div>
                         </div>
                         <div className="min-w-0 space-y-0.5 text-xs text-[var(--ink-secondary)]">
-                          {row.kelasList.map((k) => (
-                            <p key={k} className="truncate print:whitespace-normal print:overflow-visible">
-                              {k}
+                          {row.matkulGroups.map((grp) => (
+                            <p
+                              key={`${row.id}-${grp.key}`}
+                              title={grp.dates.length > 0 ? grp.dates.join(', ') : undefined}
+                              className="truncate print:whitespace-normal print:overflow-visible"
+                            >
+                              {grp.label}
+                              {grp.count > 1 ? ` (${grp.count}×)` : ''}
                             </p>
                           ))}
                         </div>
-                        <span className="tabular text-xs font-semibold text-[var(--ink-primary)]">
-                          {formatHours(row.totalJamSemester)} jam
-                        </span>
+                        <div className="leading-tight">
+                          <p className="tabular text-xs font-semibold text-[var(--ink-primary)]">
+                            {row.totalPertemuan} pertemuan
+                          </p>
+                          <p className="tabular mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                            {formatHours(row.totalJam)} jam
+                          </p>
+                        </div>
                         <span className="tabular text-right text-[13px] font-bold text-[var(--ink-primary)]">
                           Rp {formatRupiah(row.totalHonor)}
                         </span>
@@ -365,13 +375,13 @@ export default function RekapHonorariumPage() {
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="min-w-0 break-words text-xs text-[var(--ink-secondary)]">
-                        {row.kelasList.join(', ')}
+                        {row.summaryList.join(', ')}
                       </p>
                       <StatusBadge status="Siap Sertifikat" />
                     </div>
                     <div className="flex items-center justify-between border-t border-[var(--border-default)] pt-2.5">
                       <span className="tabular font-semibold text-[var(--ink-primary)]">
-                        {formatHours(row.totalJamSemester)} jam
+                        {row.totalPertemuan} pertemuan · {formatHours(row.totalJam)} jam
                       </span>
                       <span className="tabular text-sm font-bold text-[var(--accent-primary)]">
                         Rp {formatRupiah(row.totalHonor)}

@@ -33,13 +33,14 @@ backend/
 │   ├── 011_lock_new_period_until_approved.sql # Kunci buat periode baru selama periode aktif belum Disahkan
 │   ├── 012_manage_class_assistants.sql      # RPC atomik assign/remove asisten kelas oleh Koordinator (Opsi A)
 │   ├── 013_dynamic_saw_criteria_and_scores.sql # Tabel 3NF period_criteria & application_scores + RPC SPK SAW dinamis
-│   └── 014_decouple_or_periods_and_semesters.sql # Pisahkan Periode OR (periods) & Semester Praktikum (semesters + semester_approvals)
+│   ├── 014_decouple_or_periods_and_semesters.sql # Pisahkan Periode OR (periods) & Semester Praktikum (semesters + semester_approvals)
+│   └── 015_one_off_dated_practicum_sessions.sql # Sesi praktikum sekali pakai bertanggal (classes.tanggal, Minggu) & honorarium per pertemuan
 └── functions/
     └── api/
         ├── deno.json                        # Pinned @supabase/supabase-js@2.95.0
         ├── security.ts                      # PBKDF2-SHA256, CSPRNG session token, PDF magic bytes, CORS strict
         ├── db.ts                            # Admin client (SUPABASE_SECRET_KEYS), error mapper, camelCase DTO
-        └── index.ts                         # Router REST API (53 endpoint, Edge Function v11)
+        └── index.ts                         # Router REST API (53 endpoint, Edge Function v12)
 ```
 
 ---

@@ -515,7 +515,7 @@ export function RevisionBadge({
         <div className="space-y-4">
           {(subtitle || periodName) && (
             <p className="text-xs text-[var(--ink-muted)]">
-              {[subtitle, periodName ? `Periode ${periodName}` : ''].filter(Boolean).join(' · ')}
+              {[subtitle, periodName ? `Semester ${periodName}` : ''].filter(Boolean).join(' · ')}
             </p>
           )}
           <div className="whitespace-pre-wrap break-words rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-4 py-3.5 text-[13px] leading-relaxed text-[var(--ink-primary)]">

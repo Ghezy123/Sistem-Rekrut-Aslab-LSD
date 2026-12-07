@@ -28,8 +28,9 @@ export const DEFAULT_APPROVAL = {
 };
 
 export const DEFAULT_HONOR = {
+  tarifPerPertemuan: 50000,
   tarifPerJam: 50000,
-  pertemuanPerSemester: 16,
+  pertemuanPerSemester: 1,
 };
 
 export interface AuthUser {
@@ -123,8 +124,8 @@ export function throwPgError(err: { code?: string; message?: string } | null): n
     if (msg.includes('periods_single_open')) {
       throw new HttpError('Hanya 1 periode OR yang dapat dibuka bersamaan.', 409);
     }
-    if (msg.includes('classes_period_mk_kelas')) {
-      throw new HttpError('Mata kuliah dan kelas tersebut sudah terdaftar pada semester ini.', 409);
+    if (msg.includes('classes_period_mk_kelas') || msg.includes('classes_semester_session')) {
+      throw new HttpError('Jadwal praktikum pada tanggal dan jam tersebut sudah terdaftar.', 409);
     }
     if (msg.includes('applications_user_period')) {
       throw new HttpError('Anda sudah mendaftar pada periode OR ini.', 409);
@@ -278,6 +279,7 @@ export function mapClass(row: any): Record<string, unknown> {
     kodeMk: row.kode_mk || '',
     mataKuliah: row.mata_kuliah,
     kelas: row.kelas,
+    tanggal: row.tanggal ? String(row.tanggal).slice(0, 10) : null,
     hari: row.hari,
     jamMulai: row.jam_mulai,
     jamSelesai: row.jam_selesai,
@@ -417,9 +419,12 @@ export function mapApproval(row: any): Record<string, unknown> {
 // deno-lint-ignore no-explicit-any
 export function mapHonor(row: any): Record<string, unknown> {
   if (!row) return { ...DEFAULT_HONOR };
+  const tarif =
+    Number(row.tarif_per_pertemuan ?? row.tarif_per_jam) || DEFAULT_HONOR.tarifPerPertemuan;
   return {
-    tarifPerJam: Number(row.tarif_per_jam) || DEFAULT_HONOR.tarifPerJam,
-    pertemuanPerSemester: Number(row.pertemuan_per_semester) || DEFAULT_HONOR.pertemuanPerSemester,
+    tarifPerPertemuan: tarif,
+    tarifPerJam: tarif,
+    pertemuanPerSemester: Number(row.pertemuan_per_semester) || 1,
   };
 }
 
@@ -438,7 +443,7 @@ export function mapAuditLog(row: any): Record<string, unknown> {
 }
 
 export const CLASS_SELECT = `
-  id, semester_id, kode_mk, mata_kuliah, kelas, hari, jam_mulai, jam_selesai, lokasi, min_asisten, created_at,
+  id, semester_id, kode_mk, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, lokasi, min_asisten, created_at,
   class_assistants (
     assigned_at,
     conflict_reason,

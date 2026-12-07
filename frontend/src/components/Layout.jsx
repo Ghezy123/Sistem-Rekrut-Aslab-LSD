@@ -6,6 +6,7 @@ import {
   LogOut,
   ShieldCheck,
   Activity,
+  Calendar,
   CalendarCheck,
   LayoutDashboard,
   FileCheck2,
@@ -38,16 +39,26 @@ export const ROLE_META = {
     badge: 'KOORDINATOR LAB',
     footer: 'Koordinator Lab',
     defaultRoute: '/koordinator/dashboard',
-    menus: [
-      { to: '/koordinator/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-      { to: '/koordinator/verifikasi', label: 'Verifikasi Berkas', icon: FileCheck2 },
-      { to: '/koordinator/wawancara', label: 'Wawancara', icon: MessageSquare },
-      { to: '/koordinator/upgrading', label: 'Upgrading', icon: GraduationCap },
-      { to: '/koordinator/nilai', label: 'Rekap Nilai', icon: Award },
+    sections: [
+      {
+        title: 'Open Recruitment',
+        items: [
+          { to: '/koordinator/dashboard', label: 'Periode OR', icon: LayoutDashboard },
+          { to: '/koordinator/verifikasi', label: 'Verifikasi Berkas', icon: FileCheck2 },
+          { to: '/koordinator/wawancara', label: 'Wawancara', icon: MessageSquare },
+          { to: '/koordinator/upgrading', label: 'Upgrading', icon: GraduationCap },
+          { to: '/koordinator/nilai', label: 'Rekap Nilai', icon: Award },
+        ],
+      },
+      {
+        title: 'Praktikum',
+        items: [
+          { to: '/koordinator/praktikum', label: 'Jadwal Praktikum', icon: Calendar },
+          { to: '/koordinator/jadwal', label: 'Jadwal Mengajar', icon: CalendarCheck },
+        ],
+      },
     ],
-    personalMenus: [
-      { to: '/koordinator/jadwal', label: 'Jadwal Mengajar', icon: CalendarCheck },
-    ],
+    menus: [],
   },
   kepala: {
     badge: 'KEPALA LAB',
@@ -321,7 +332,7 @@ export function DashboardLayout({
       : role === 'kepala'
       ? 'semester'
       : role === 'koordinator'
-      ? pathname === '/koordinator/dashboard'
+      ? pathname === '/koordinator/dashboard' || pathname === '/koordinator/praktikum'
         ? 'none'
         : pathname === '/koordinator/jadwal'
         ? 'semester'
@@ -396,25 +407,52 @@ export function DashboardLayout({
           </Link>
 
           <nav aria-label={`Menu ${meta.footer}`} className="mt-6 flex flex-col gap-1">
-            {meta.menus.map((item) => {
-              const Icon = item.icon;
-              return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  className={({ isActive }) =>
-                    `focus-ring flex min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-[13px] transition duration-150 ${
-                      isActive
-                        ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent-primary)]'
-                        : 'font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)]'
-                    }`
-                  }
-                >
-                  <Icon className="h-[17px] w-[17px] shrink-0" aria-hidden="true" />
-                  <span className="truncate">{item.label}</span>
-                </NavLink>
-              );
-            })}
+            {Array.isArray(meta.sections) && meta.sections.length > 0
+              ? meta.sections.map((section, idx) => (
+                  <div key={section.title} className={idx > 0 ? 'mt-4 space-y-1' : 'space-y-1'}>
+                    <p className="px-3 pb-1 text-[10.5px] font-bold uppercase tracking-[0.07em] text-[var(--ink-muted)]">
+                      {section.title}
+                    </p>
+                    {section.items.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <NavLink
+                          key={item.to}
+                          to={item.to}
+                          className={({ isActive }) =>
+                            `focus-ring flex min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-[13px] transition duration-150 ${
+                              isActive
+                                ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent-primary)]'
+                                : 'font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)]'
+                            }`
+                          }
+                        >
+                          <Icon className="h-[17px] w-[17px] shrink-0" aria-hidden="true" />
+                          <span className="truncate">{item.label}</span>
+                        </NavLink>
+                      );
+                    })}
+                  </div>
+                ))
+              : meta.menus.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      className={({ isActive }) =>
+                        `focus-ring flex min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-[13px] transition duration-150 ${
+                          isActive
+                            ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent-primary)]'
+                            : 'font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)]'
+                        }`
+                      }
+                    >
+                      <Icon className="h-[17px] w-[17px] shrink-0" aria-hidden="true" />
+                      <span className="truncate">{item.label}</span>
+                    </NavLink>
+                  );
+                })}
           </nav>
 
           {((meta.personalMenus || []).length > 0 || canEditPersonalSchedule || canReadAudit) && (
@@ -550,26 +588,54 @@ export function DashboardLayout({
 
           {drawerOpen && (
             <nav className="max-h-[calc(100vh-60px)] space-y-1 overflow-y-auto border-t border-[var(--border-default)] bg-white px-4 py-3 sm:px-6">
-              {meta.menus.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    onClick={() => setDrawerOpen(false)}
-                    className={({ isActive }) =>
-                      `flex min-h-[42px] items-center gap-3 rounded-xl px-3 text-[13px] ${
-                        isActive
-                          ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent-primary)]'
-                          : 'font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]'
-                      }`
-                    }
-                  >
-                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>{item.label}</span>
-                  </NavLink>
-                );
-              })}
+              {Array.isArray(meta.sections) && meta.sections.length > 0
+                ? meta.sections.map((section, idx) => (
+                    <div key={section.title} className={idx > 0 ? 'mt-3 space-y-1' : 'space-y-1'}>
+                      <p className="px-3 pb-0.5 text-[10.5px] font-bold uppercase tracking-[0.07em] text-[var(--ink-muted)]">
+                        {section.title}
+                      </p>
+                      {section.items.map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <NavLink
+                            key={item.to}
+                            to={item.to}
+                            onClick={() => setDrawerOpen(false)}
+                            className={({ isActive }) =>
+                              `flex min-h-[42px] items-center gap-3 rounded-xl px-3 text-[13px] ${
+                                isActive
+                                  ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent-primary)]'
+                                  : 'font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]'
+                              }`
+                            }
+                          >
+                            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span>{item.label}</span>
+                          </NavLink>
+                        );
+                      })}
+                    </div>
+                  ))
+                : meta.menus.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <NavLink
+                        key={item.to}
+                        to={item.to}
+                        onClick={() => setDrawerOpen(false)}
+                        className={({ isActive }) =>
+                          `flex min-h-[42px] items-center gap-3 rounded-xl px-3 text-[13px] ${
+                            isActive
+                              ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent-primary)]'
+                              : 'font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]'
+                          }`
+                        }
+                      >
+                        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>{item.label}</span>
+                      </NavLink>
+                    );
+                  })}
 
               {((meta.personalMenus || []).length > 0 ||
                 canEditPersonalSchedule ||

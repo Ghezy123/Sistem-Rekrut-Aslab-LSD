@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { Avatar, ConfirmModal, Modal, QuotaProgressBar } from './UI';
 import { formatHours, formatTimeDisplay, useApp } from '../context/AppContext';
+import { formatIsoDateId } from '../utils/security';
 
 export default function ClassAssistantsModal({ open, onClose, cls, isLocked = false }) {
   const { currentUser, getClassCandidates, assignClassAssistant, removeClassAssistant } = useApp();
@@ -113,8 +114,8 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
   const formatLoad = (row) => {
     const cnt = Number(row.classCount) || 0;
     const mins = Number(row.totalMinutes) || 0;
-    if (cnt === 0) return '0 kelas';
-    return `${cnt} kelas · ${formatHours(mins / 60)}/mgg`;
+    if (cnt === 0) return '0 pertemuan';
+    return `${cnt} pertemuan · ${formatHours(mins / 60)} jam`;
   };
 
   const executeAssign = async (candidate, confirmed = false) => {
@@ -186,7 +187,7 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
       <Modal
         open={open && Boolean(cls)}
         onClose={busyUserId ? () => {} : onClose}
-        title={effectiveLocked ? 'Daftar Asisten Kelas' : 'Kelola Asisten Kelas'}
+        title={effectiveLocked ? 'Daftar Asisten' : 'Kelola Asisten'}
         size="lg"
       >
         {cls && (
@@ -198,7 +199,8 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                   {classLabel}
                 </p>
                 <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
-                  {cls.hari}, {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)} · {cls.lokasi}
+                  {cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari},{' '}
+                  {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)} · {cls.lokasi}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-3">
@@ -245,13 +247,13 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
               <>
                 {/* Assigned assistants */}
                 <section className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="text-xs font-bold uppercase tracking-wide text-[var(--ink-secondary)]">
-                      Terdaftar di Kelas ({assigned.length})
+                      Terdaftar ({assigned.length})
                     </h4>
                     {!effectiveLocked && (
                       <span className="text-[11px] text-[var(--ink-muted)]">
-                        Asisten tetap bisa menyesuaikan sebelum disahkan
+                        Ada backup hari H? Tukar asisten di sini sebelum disahkan.
                       </span>
                     )}
                   </div>

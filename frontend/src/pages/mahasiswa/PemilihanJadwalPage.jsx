@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AlertTriangle, Calendar, ChevronDown, Lock, Trash2 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import {
@@ -12,10 +13,12 @@ import {
   useApp,
   HARI_OPTIONS,
   isTimeOverlap,
+  sameSessionDay,
   formatTimeDisplay,
   durationHours,
   formatHours,
 } from '../../context/AppContext';
+import { formatIsoDateId } from '../../utils/security';
 
 export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
   const {
@@ -96,13 +99,14 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
     // Check teaching-vs-teaching FIRST (always hard-blocked to prevent double honorarium)
     const teachHit = myTeachingClasses.find(
       (s) =>
-        s.hari === cls.hari &&
+        sameSessionDay(s, cls) &&
         isTimeOverlap(s.jamMulai, s.jamSelesai, cls.jamMulai, cls.jamSelesai)
     );
     if (teachHit) {
+      const dtLabel = teachHit.tanggal ? ` · ${formatIsoDateId(teachHit.tanggal)}` : '';
       return {
         status: 'Bentrok jadwal',
-        detail: `Bentrok mengajar ${teachHit.mataKuliah} ${teachHit.kelas}`,
+        detail: `Bentrok mengajar ${teachHit.mataKuliah} ${teachHit.kelas}${dtLabel}`,
         overridable: false,
       };
     }
@@ -238,11 +242,18 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
 
         {classes.length === 0 ? (
           <EmptyState
-            title="Belum ada kelas praktikum"
+            title="Belum ada jadwal praktikum"
             description={
               isKoordinator
-                ? 'Tambahkan kelas praktikum terlebih dahulu di menu Dashboard.'
+                ? 'Tambahkan pertemuan praktikum terlebih dahulu di menu Jadwal Praktikum.'
                 : 'Menunggu Koordinator Lab menambahkan jadwal praktikum.'
+            }
+            action={
+              isKoordinator ? (
+                <Link to="/koordinator/praktikum" className="btn-primary">
+                  Buka Jadwal Praktikum
+                </Link>
+              ) : null
             }
           />
         ) : (
@@ -280,8 +291,8 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
               <div className="min-w-0 space-y-3">
                 {/* Desktop Table */}
                 <section className="card hidden overflow-x-auto lg:block">
-                  <div className="min-w-[610px]">
-                    <div className="table-head grid grid-cols-[1.45fr_54px_108px_124px_112px] items-center gap-3 px-5 py-3">
+                  <div className="min-w-[650px]">
+                    <div className="table-head grid grid-cols-[1.35fr_54px_146px_124px_108px] items-center gap-3 px-5 py-3">
                       <span>Mata Kuliah</span>
                       <span className="text-center">Kelas</span>
                       <span>Waktu</span>
@@ -317,7 +328,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                         return (
                           <div
                             key={cls.id}
-                            className="grid grid-cols-[1.45fr_54px_108px_124px_112px] items-center gap-3 px-5 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                            className="grid grid-cols-[1.35fr_54px_146px_124px_108px] items-center gap-3 px-5 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                           >
                             <div className="min-w-0">
                               <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
@@ -347,9 +358,9 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                                 {cls.kelas}
                               </span>
                             </div>
-                            <div className="leading-tight">
-                              <p className="text-xs font-semibold text-[var(--ink-primary)]">
-                                {cls.hari}
+                            <div className="min-w-0 leading-tight">
+                              <p className="tabular truncate text-xs font-semibold text-[var(--ink-primary)]">
+                                {cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari}
                               </p>
                               <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
                                 {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
@@ -440,7 +451,8 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                         </div>
                         <span className="tabular inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)]">
                           <Calendar className="h-3.5 w-3.5 shrink-0" />
-                          {cls.hari} · {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
+                          {cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari} ·{' '}
+                          {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
                         </span>
                         <QuotaProgressBar count={assistantList.length} min={cls.minAsisten} />
                         <button
@@ -483,7 +495,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-bold text-[var(--ink-primary)]">Jadwal Saya</h2>
                     <span className="chip-blue tabular">
-                      {myTeachingClasses.length} kelas
+                      {myTeachingClasses.length} pertemuan
                     </span>
                   </div>
 
@@ -503,8 +515,8 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                               {cls.mataKuliah} · {cls.kelas}
                             </p>
                             <p className="tabular mt-0.5 truncate text-[11px] text-[var(--ink-secondary)]">
-                              {cls.hari}, {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)} ·{' '}
-                              {cls.lokasi}
+                              {cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari},{' '}
+                              {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)} · {cls.lokasi}
                             </p>
                           </div>
                           <button
@@ -527,7 +539,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                     Total Beban
                   </span>
                   <span className="tabular text-sm font-bold text-[var(--ink-primary)]">
-                    {formatHours(totalHoursPerWeek)} jam / minggu
+                    {myTeachingClasses.length} pertemuan · {formatHours(totalHoursPerWeek)} jam
                   </span>
                 </div>
               </aside>
@@ -544,7 +556,14 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
         title="Bentrok Jadwal Kuliah"
         message={
           confirmConflict
-            ? `${confirmConflict.cls.mataKuliah} Kelas ${confirmConflict.cls.kelas} (${confirmConflict.cls.hari} ${formatTimeDisplay(confirmConflict.cls.jamMulai, confirmConflict.cls.jamSelesai)}) — ${confirmConflict.detail}. Tetap ambil kelas ini?`
+            ? `${confirmConflict.cls.mataKuliah} Kelas ${confirmConflict.cls.kelas} (${
+                confirmConflict.cls.tanggal
+                  ? formatIsoDateId(confirmConflict.cls.tanggal)
+                  : confirmConflict.cls.hari
+              }, ${formatTimeDisplay(
+                confirmConflict.cls.jamMulai,
+                confirmConflict.cls.jamSelesai
+              )}) — ${confirmConflict.detail}. Tetap ambil jadwal ini?`
             : ''
         }
         confirmLabel="Tetap Ambil"

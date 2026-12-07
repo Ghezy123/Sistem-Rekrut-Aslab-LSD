@@ -16,6 +16,7 @@ import {
   StatTile,
 } from '../../components/UI';
 import { useApp, formatTimeDisplay } from '../../context/AppContext';
+import { formatIsoDateId } from '../../utils/security';
 
 export default function PengesahanJadwalPage() {
   const {
@@ -151,7 +152,7 @@ export default function PengesahanJadwalPage() {
         {/* KPI Row — custom protruding icon tiles */}
         <section className="grid gap-3.5 sm:grid-cols-3">
           <StatTile
-            label={'Kelas\nDiajukan'}
+            label={'Pertemuan\nDiajukan'}
             value={classes.length}
             icon="layers"
             tone="blue"
@@ -189,8 +190,8 @@ export default function PengesahanJadwalPage() {
           <>
             {/* Desktop Table */}
             <section className="card hidden overflow-x-auto lg:block">
-              <div className="min-w-[820px]">
-                <div className="table-head grid grid-cols-[1.2fr_60px_124px_1.5fr_156px] items-center gap-3 px-6 py-3">
+              <div className="min-w-[850px]">
+                <div className="table-head grid grid-cols-[1.15fr_56px_162px_1.45fr_144px] items-center gap-3 px-6 py-3">
                   <span>Mata Kuliah</span>
                   <span className="text-center">Kelas</span>
                   <span>Waktu</span>
@@ -206,7 +207,7 @@ export default function PengesahanJadwalPage() {
                     return (
                       <div
                         key={cls.id}
-                        className="grid grid-cols-[1.2fr_60px_124px_1.5fr_156px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                        className="grid grid-cols-[1.15fr_56px_162px_1.45fr_144px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                       >
                         <div className="min-w-0 leading-tight">
                           <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
@@ -221,9 +222,9 @@ export default function PengesahanJadwalPage() {
                             {cls.kelas}
                           </span>
                         </div>
-                        <div className="leading-tight">
-                          <p className="text-xs font-semibold text-[var(--ink-primary)]">
-                            {cls.hari}
+                        <div className="min-w-0 leading-tight">
+                          <p className="tabular truncate text-xs font-semibold text-[var(--ink-primary)]">
+                            {cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari}
                           </p>
                           <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
                             {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
@@ -281,7 +282,8 @@ export default function PengesahanJadwalPage() {
                     </div>
                     <p className="tabular flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)]">
                       <Calendar className="h-3.5 w-3.5 shrink-0" />
-                      {cls.hari} · {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
+                      {cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari} ·{' '}
+                      {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
                     </p>
                     <div className="space-y-1 break-words rounded-xl bg-[var(--bg-canvas)] p-3 text-xs text-[var(--ink-primary)]">
                       {asisten.length > 0 ? (

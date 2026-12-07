@@ -1,12 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { api, timeToMinutes, isTimeOverlap } from '../services/api';
+import { api, timeToMinutes, isTimeOverlap, sameSessionDay } from '../services/api';
 import { setUnauthorizedHandler } from '../services/httpClient';
 import { VALID_DAYS } from '../utils/security';
 
 const AppContext = createContext(null);
 
 export const HARI_OPTIONS = VALID_DAYS;
-export { timeToMinutes, isTimeOverlap };
+export { timeToMinutes, isTimeOverlap, sameSessionDay };
 
 export function formatTimeDisplay(start, end) {
   const fmt = (v) => (v ? v.replace(':', '.') : '');
@@ -128,8 +128,9 @@ export function AppProvider({ children }) {
   const [criteria, setCriteria] = useState([]);
   const [pengesahan, setPengesahan] = useState(EMPTY_APPROVAL);
   const [honorariumConfig, setHonorariumConfig] = useState({
+    tarifPerPertemuan: 50000,
     tarifPerJam: 50000,
-    pertemuanPerSemester: 16,
+    pertemuanPerSemester: 1,
   });
   const [hasilDiumumkan, setHasilDiumumkan] = useState(false);
   const [notifications, setNotifications] = useState([]);
@@ -184,7 +185,7 @@ export function AppProvider({ children }) {
     setInterviewers([]);
     setCriteria([]);
     setPengesahan(EMPTY_APPROVAL);
-    setHonorariumConfig({ tarifPerJam: 50000, pertemuanPerSemester: 16 });
+    setHonorariumConfig({ tarifPerPertemuan: 50000, tarifPerJam: 50000, pertemuanPerSemester: 1 });
     setHasilDiumumkan(false);
     setNotifications([]);
     setAuditLogs([]);
@@ -619,7 +620,7 @@ export function AppProvider({ children }) {
     try {
       await api.saveClass(data, currentUser, selectedSemesterIdRef.current);
       await refreshWorkspace();
-      showToast(data.id ? 'Kelas diperbarui.' : 'Kelas ditambahkan.');
+      showToast(data.id ? 'Jadwal praktikum diperbarui.' : 'Jadwal praktikum ditambahkan.');
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err.message };
@@ -630,7 +631,7 @@ export function AppProvider({ children }) {
     try {
       await api.deleteClass(id, currentUser);
       await refreshWorkspace();
-      showToast('Kelas dihapus.');
+      showToast('Jadwal praktikum dihapus.');
       return { ok: true };
     } catch (err) {
       showToast(err.message, 'error');
@@ -963,13 +964,10 @@ export function AppProvider({ children }) {
     }
   };
 
-  const updateTarifHonorarium = async (tarifPerJam, pertemuanPerSemester) => {
+  const updateTarifHonorarium = async (tarifPerPertemuan) => {
     try {
       await api.updateHonorariumConfig(
-        {
-          tarifPerJam,
-          pertemuanPerSemester: pertemuanPerSemester ?? honorariumConfig.pertemuanPerSemester,
-        },
+        { tarifPerPertemuan },
         currentUser,
         selectedSemesterIdRef.current
       );
@@ -1032,8 +1030,9 @@ export function AppProvider({ children }) {
         isCurrentUserAslab,
         hasilDiumumkan,
         pengesahan,
-        tarifPerJam: honorariumConfig.tarifPerJam,
-        pertemuanPerSemester: honorariumConfig.pertemuanPerSemester,
+        tarifPerPertemuan: honorariumConfig.tarifPerPertemuan ?? honorariumConfig.tarifPerJam,
+        tarifPerJam: honorariumConfig.tarifPerPertemuan ?? honorariumConfig.tarifPerJam,
+        pertemuanPerSemester: honorariumConfig.pertemuanPerSemester ?? 1,
         notifications,
         unreadNotifCount,
         markNotificationsRead,
