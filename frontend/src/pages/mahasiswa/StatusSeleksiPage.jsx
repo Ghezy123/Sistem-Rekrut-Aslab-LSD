@@ -347,11 +347,6 @@ export default function StatusSeleksiPage() {
                       Pewawancara: <span className="font-medium text-[var(--ink-primary)]">{app.wawancara.pewawancara}</span>
                     </p>
                   )}
-                  {app.wawancara.overrideReason && (
-                    <p className="mt-1.5 rounded-lg bg-[var(--status-warn-bg)] px-2.5 py-1.5 text-[11px] text-[var(--status-warn-fg)]">
-                      Catatan jadwal: {app.wawancara.overrideReason}
-                    </p>
-                  )}
                   {app.wawancara.rescheduleReason && app.wawancara.konfirmasi === 'Reschedule' && (
                     <p className="mt-1.5 rounded-lg bg-[var(--status-warn-bg)] px-2.5 py-1.5 text-[11px] text-[var(--status-warn-fg)]">
                       Alasan reschedule: {app.wawancara.rescheduleReason}

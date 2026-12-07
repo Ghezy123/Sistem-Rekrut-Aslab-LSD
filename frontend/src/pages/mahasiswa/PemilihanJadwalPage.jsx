@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, AlertTriangle, Calendar, Lock, Trash2 } from 'lucide-react';
+import { AlertTriangle, Calendar, Lock, Trash2 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
-import { StatusBadge, QuotaProgressBar, EmptyState, Modal } from '../../components/UI';
+import { StatusBadge, QuotaProgressBar, EmptyState, ConfirmModal } from '../../components/UI';
 import {
   useApp,
   HARI_OPTIONS,
@@ -31,9 +31,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
   const [alert, setAlert] = useState('');
   const [dayFilter, setDayFilter] = useState('Semua');
   const [busyId, setBusyId] = useState('');
-  const [overrideModal, setOverrideModal] = useState(null); // { cls, detail }
-  const [overrideReason, setOverrideReason] = useState('');
-  const [overrideErr, setOverrideErr] = useState('');
+  const [confirmConflict, setConfirmConflict] = useState(null); // { cls, detail }
   const busyRef = useRef(false);
   const scrollTimerRef = useRef(null);
   const alertRef = useRef(null);
@@ -123,9 +121,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
   const handleSelect = async (cls, conflictInfo) => {
     if (busyRef.current || busyId) return;
     if (conflictInfo?.overridable) {
-      setOverrideReason('');
-      setOverrideErr('');
-      setOverrideModal({ cls, detail: conflictInfo.detail });
+      setConfirmConflict({ cls, detail: conflictInfo.detail });
       return;
     }
     busyRef.current = true;
@@ -135,9 +131,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
       const res = await selectTeachingClass(cls.id);
       if (!res.ok) {
         if (res.code === 'OVERRIDE_REASON_REQUIRED') {
-          setOverrideReason('');
-          setOverrideErr('');
-          setOverrideModal({ cls, detail: res.error });
+          setConfirmConflict({ cls, detail: res.error });
           return;
         }
         setAlert(res.error);
@@ -149,23 +143,19 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
     }
   };
 
-  const handleConfirmOverride = async (e) => {
-    e.preventDefault();
-    if (!overrideModal || busyRef.current || busyId) return;
-    const clean = overrideReason.trim();
-    if (clean.length < 5) {
-      return setOverrideErr('Alasan override minimal 5 karakter.');
-    }
+  const handleConfirmConflict = async () => {
+    if (!confirmConflict || busyRef.current || busyId) return;
+    const target = confirmConflict;
     busyRef.current = true;
-    setBusyId(overrideModal.cls.id);
-    setOverrideErr('');
+    setBusyId(target.cls.id);
+    setAlert('');
     try {
-      const res = await selectTeachingClass(overrideModal.cls.id, clean);
+      const res = await selectTeachingClass(target.cls.id, true);
+      setConfirmConflict(null);
       if (!res.ok) {
-        return setOverrideErr(res.error);
+        setAlert(res.error);
+        scrollAlert();
       }
-      setOverrideModal(null);
-      setOverrideReason('');
     } finally {
       busyRef.current = false;
       setBusyId('');
@@ -337,7 +327,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                                 disabled={disabled}
                                 title={
                                   overridable
-                                    ? 'Tetap ambil dengan menyertakan alasan'
+                                    ? 'Tetap ambil meski bentrok kuliah'
                                     : detail || undefined
                                 }
                                 className={
@@ -355,7 +345,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                                   : isHardBlock
                                   ? 'Bentrok'
                                   : overridable
-                                  ? 'Ambil (Alasan)'
+                                  ? 'Tetap Ambil'
                                   : 'Pilih'}
                               </button>
                             </div>
@@ -427,7 +417,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                             : isHardBlock
                             ? 'Bentrok Mengajar'
                             : overridable
-                            ? 'Ambil (Alasan)'
+                            ? 'Tetap Ambil'
                             : 'Pilih Jadwal'}
                         </button>
                       </div>
@@ -452,50 +442,31 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                         Belum ada jadwal dipilih.
                       </p>
                     ) : (
-                      myTeachingClasses.map((cls) => {
-                        const myEntry = (cls.asisten || []).find((a) => a.id === currentUser?.id);
-                        const reason = myEntry?.conflictReason || '';
-                        return (
-                          <div
-                            key={cls.id}
-                            className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <p className="truncate text-xs font-bold text-[var(--ink-primary)]">
-                                  {cls.mataKuliah} · {cls.kelas}
-                                </p>
-                                {reason && (
-                                  <span
-                                    title={`Alasan override: ${reason}`}
-                                    className="chip-warn"
-                                  >
-                                    Override
-                                  </span>
-                                )}
-                              </div>
-                              <p className="tabular mt-0.5 truncate text-[11px] text-[var(--ink-secondary)]">
-                                {cls.hari}, {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)} ·{' '}
-                                {cls.lokasi}
-                              </p>
-                              {reason && (
-                                <p className="mt-1 break-words text-[11px] text-[var(--status-warn-fg)]">
-                                  Alasan: {reason}
-                                </p>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleCancel(cls.id)}
-                              disabled={pengesahan.status === 'Disahkan' || Boolean(busyId)}
-                              className="focus-ring inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)] disabled:opacity-35"
-                              aria-label={`Batalkan ${cls.mataKuliah}`}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
+                      myTeachingClasses.map((cls) => (
+                        <div
+                          key={cls.id}
+                          className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-bold text-[var(--ink-primary)]">
+                              {cls.mataKuliah} · {cls.kelas}
+                            </p>
+                            <p className="tabular mt-0.5 truncate text-[11px] text-[var(--ink-secondary)]">
+                              {cls.hari}, {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)} ·{' '}
+                              {cls.lokasi}
+                            </p>
                           </div>
-                        );
-                      })
+                          <button
+                            type="button"
+                            onClick={() => handleCancel(cls.id)}
+                            disabled={pengesahan.status === 'Disahkan' || Boolean(busyId)}
+                            className="focus-ring inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)] disabled:opacity-35"
+                            aria-label={`Batalkan ${cls.mataKuliah}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      ))
                     )}
                   </div>
                 </div>
@@ -514,68 +485,20 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
         )}
       </div>
 
-      {/* Modal Alasan Override Bentrok Kuliah */}
-      <Modal
-        open={Boolean(overrideModal)}
-        onClose={busyId ? () => {} : () => setOverrideModal(null)}
-        title="Ambil Jadwal Bentrok"
-      >
-        {overrideModal && (
-          <form onSubmit={handleConfirmOverride} className="space-y-4" noValidate>
-            <div className="rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3.5 py-3 text-xs text-[var(--status-warn-fg)]">
-              <p className="font-bold">
-                {overrideModal.cls.mataKuliah} · Kelas {overrideModal.cls.kelas} ({overrideModal.cls.hari}{' '}
-                {formatTimeDisplay(overrideModal.cls.jamMulai, overrideModal.cls.jamSelesai)})
-              </p>
-              <p className="mt-1">{overrideModal.detail}</p>
-            </div>
-
-            {overrideErr && (
-              <div
-                role="alert"
-                className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{overrideErr}</span>
-              </div>
-            )}
-
-            <div>
-              <label htmlFor="ovr-reason" className="mb-1.5 block text-xs font-semibold">
-                Alasan
-              </label>
-              <textarea
-                id="ovr-reason"
-                rows={3}
-                maxLength={200}
-                disabled={Boolean(busyId)}
-                value={overrideReason}
-                onChange={(e) => {
-                  setOverrideReason(e.target.value);
-                  if (overrideErr) setOverrideErr('');
-                }}
-                placeholder="Mis. kelas kuliah dipindahkan dosen (min. 5 karakter)"
-                className="input-field resize-none"
-                required
-              />
-            </div>
-
-            <div className="modal-footer">
-              <button
-                type="button"
-                disabled={Boolean(busyId)}
-                onClick={() => setOverrideModal(null)}
-                className="btn-outline w-full sm:w-auto"
-              >
-                Batal
-              </button>
-              <button type="submit" disabled={Boolean(busyId)} className="btn-primary w-full sm:w-auto">
-                {busyId ? 'Menyimpan…' : 'Tetap Ambil Kelas'}
-              </button>
-            </div>
-          </form>
-        )}
-      </Modal>
+      {/* Konfirmasi 1 klik saat bentrok kuliah */}
+      <ConfirmModal
+        open={Boolean(confirmConflict)}
+        onClose={() => setConfirmConflict(null)}
+        onConfirm={handleConfirmConflict}
+        title="Bentrok Jadwal Kuliah"
+        message={
+          confirmConflict
+            ? `${confirmConflict.cls.mataKuliah} Kelas ${confirmConflict.cls.kelas} (${confirmConflict.cls.hari} ${formatTimeDisplay(confirmConflict.cls.jamMulai, confirmConflict.cls.jamSelesai)}) — ${confirmConflict.detail}. Tetap ambil kelas ini?`
+            : ''
+        }
+        confirmLabel="Tetap Ambil"
+        tone="primary"
+      />
     </DashboardLayout>
   );
 }

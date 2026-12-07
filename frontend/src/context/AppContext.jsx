@@ -739,11 +739,11 @@ export function AppProvider({ children }) {
   };
 
   /* ---------------- SCHEDULES ---------------- */
-  const selectTeachingClass = async (classId, overrideReason = '') => {
+  const selectTeachingClass = async (classId, confirmConflict = false) => {
     try {
-      await api.selectSchedule(classId, currentUser, overrideReason);
+      await api.selectSchedule(classId, currentUser, confirmConflict);
       await refreshWorkspace();
-      showToast(overrideReason ? 'Jadwal dipilih dengan catatan override.' : 'Jadwal praktikum dipilih.');
+      showToast('Jadwal praktikum dipilih.');
       return { ok: true };
     } catch (err) {
       return {

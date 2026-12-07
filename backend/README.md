@@ -26,13 +26,14 @@ backend/
 │   ├── 004_seed_initial_data.sql            # Seed periode awal + 1 akun Admin bootstrap (PBKDF2-SHA256)
 │   ├── 005_audit_hardening.sql              # CHECK constraint, immutability triggers, anti-deadlock RPCs
 │   ├── 006_schedule_upgrading_and_aslab.sql # user_schedules, period_upgrading_schedules, override, Option A aslab
-│   └── 007_users_status_nonaktif.sql        # Tambah status akun Nonaktif pada users_status_check
+│   ├── 007_users_status_nonaktif.sql        # Tambah status akun Nonaktif pada users_status_check
+│   └── 008_confirm_conflict_without_reason.sql # Konfirmasi bentrok 1 klik tanpa alasan wajib (audit log tetap tercatat)
 └── functions/
     └── api/
         ├── deno.json                        # Pinned @supabase/supabase-js@2.95.0
         ├── security.ts                      # PBKDF2-SHA256, CSPRNG session token, PDF magic bytes, CORS strict
         ├── db.ts                            # Admin client (SUPABASE_SECRET_KEYS), error mapper, camelCase DTO
-        └── index.ts                         # Router REST API (42 endpoint, Edge Function v5)
+        └── index.ts                         # Router REST API (42 endpoint, Edge Function v6)
 ```
 
 ---

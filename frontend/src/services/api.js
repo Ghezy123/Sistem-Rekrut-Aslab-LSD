@@ -1898,7 +1898,7 @@ export const api = {
       pewawancaraIds: Array.isArray(schedule?.pewawancaraIds)
         ? schedule.pewawancaraIds.filter(Boolean)
         : [],
-      overrideReason: sanitizeText(schedule?.overrideReason || '', 200) || undefined,
+      confirmConflict: schedule?.confirmConflict === true ? true : undefined,
       status:
         schedule?.status === 'Lolos'
           ? 'Lolos'
@@ -1963,7 +1963,7 @@ export const api = {
       jamSelesai: String(data?.jamSelesai || '').trim(),
       ruang: sanitizeText(data?.ruang || 'Lab System Development', 50) || 'Lab System Development',
       catatan: sanitizeText(data?.catatan || '', 200),
-      overrideReason: sanitizeText(data?.overrideReason || '', 200) || undefined,
+      confirmConflict: data?.confirmConflict === true ? true : undefined,
     };
     if (!isValidIsoDate(clean.tanggal)) throw new Error('Tanggal upgrading tidak valid.');
     if (!isValidTime24(clean.jamMulai) || !isValidTime24(clean.jamSelesai)) {
@@ -2231,12 +2231,11 @@ export const api = {
   },
 
   /* ---------------- ASISTEN: SCHEDULE SELECTION (FR-08, FR-09, PER PERIOD) ---------------- */
-  async selectSchedule(classId, actor, overrideReason = '') {
+  async selectSchedule(classId, actor, confirmConflict = false) {
     if (IS_REMOTE_API) {
-      const cleanReason = sanitizeText(overrideReason || '', 200);
       const res = await http.post('/schedules/select', {
         classId,
-        ...(cleanReason ? { overrideReason: cleanReason } : {}),
+        ...(confirmConflict ? { confirmConflict: true } : {}),
       });
       return res?.data ?? res;
     }

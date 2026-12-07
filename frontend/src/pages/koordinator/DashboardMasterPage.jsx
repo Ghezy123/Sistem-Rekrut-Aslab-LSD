@@ -521,18 +521,6 @@ export default function DashboardMasterPage() {
                         <p className="mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
                           {cls.lokasi}
                         </p>
-                        {(cls.asisten || []).some((a) => a.conflictReason) && (
-                          <span
-                            title={(cls.asisten || [])
-                              .filter((a) => a.conflictReason)
-                              .map((a) => `${a.nama}: ${a.conflictReason}`)
-                              .join(' | ')}
-                            className="chip-warn mt-1"
-                          >
-                            <AlertTriangle className="h-3 w-3" />
-                            {(cls.asisten || []).filter((a) => a.conflictReason).length} override kuliah
-                          </span>
-                        )}
                       </div>
                       <div className="flex justify-center">
                         <span className="tabular inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--bg-subtle)] text-xs font-bold text-[var(--ink-primary)]">
@@ -595,18 +583,6 @@ export default function DashboardMasterPage() {
                       <p className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
                         {cls.lokasi}
                       </p>
-                      {(cls.asisten || []).some((a) => a.conflictReason) && (
-                        <span
-                          title={(cls.asisten || [])
-                            .filter((a) => a.conflictReason)
-                            .map((a) => `${a.nama}: ${a.conflictReason}`)
-                            .join(' | ')}
-                          className="chip-warn mt-1.5"
-                        >
-                          <AlertTriangle className="h-3 w-3" />
-                          {(cls.asisten || []).filter((a) => a.conflictReason).length} override kuliah
-                        </span>
-                      )}
                     </div>
                     <div className="flex shrink-0 gap-1.5">
                       <button

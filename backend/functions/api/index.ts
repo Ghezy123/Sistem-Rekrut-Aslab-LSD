@@ -1576,6 +1576,7 @@ async function handleRequest(req: Request): Promise<Response> {
     const jamSelesai = String(body.jamSelesai || '').trim();
     const ruang = sanitizeText(body.ruang || 'Lab System Development', 50) || 'Lab System Development';
     const catatan = sanitizeText(body.catatan || '', 200);
+    const confirmConflict = body.confirmConflict === true;
     const overrideReason = sanitizeText(body.overrideReason || '', 200);
 
     if (!isValidIsoDate(tanggal)) throw new HttpError('Format tanggal tidak valid (YYYY-MM-DD).', 400);
@@ -1599,9 +1600,9 @@ async function handleRequest(req: Request): Promise<Response> {
       excludeId: null,
       publishedAt: null,
     });
-    if (check.conflicts.length > 0 && overrideReason.length < 5) {
+    if (check.conflicts.length > 0 && !confirmConflict && !overrideReason) {
       throw new HttpError(
-        `Terdeteksi ${check.conflicts.length} potensi bentrok pada slot ini. Masukkan alasan override minimal 5 karakter jika tetap ingin menerbitkan.`,
+        `Terdeteksi ${check.conflicts.length} potensi bentrok pada slot ini. Konfirmasi jika tetap ingin menerbitkan.`,
         422,
         check.conflicts,
         undefined,
@@ -1619,7 +1620,7 @@ async function handleRequest(req: Request): Promise<Response> {
         jam_selesai: jamSelesai,
         ruang,
         catatan,
-        override_reason: check.conflicts.length > 0 ? overrideReason : '',
+        override_reason: '',
         created_by: actor.id,
       })
       .select('*')
@@ -1631,11 +1632,9 @@ async function handleRequest(req: Request): Promise<Response> {
     await pushAudit(
       db,
       actor,
-      check.conflicts.length > 0 ? 'Tambah Jadwal Upgrading (Override)' : 'Tambah Jadwal Upgrading',
-      '—',
-      `${judul} · ${hariLabel}, ${tanggal} ${jamLabel} (${ruang})${
-        check.conflicts.length > 0 ? ` — Alasan: ${overrideReason}` : ''
-      }`
+      'Tambah Jadwal Upgrading',
+      check.conflicts.length > 0 ? `${check.conflicts.length} potensi bentrok` : '—',
+      `${judul} · ${hariLabel}, ${tanggal} ${jamLabel} (${ruang})`
     );
     await pushNotification(
       db,
@@ -1670,6 +1669,7 @@ async function handleRequest(req: Request): Promise<Response> {
     const jamSelesai = String(body.jamSelesai || prev.jam_selesai || '').trim();
     const ruang = sanitizeText(body.ruang || prev.ruang || 'Lab System Development', 50) || 'Lab System Development';
     const catatan = sanitizeText(body.catatan !== undefined ? body.catatan : prev.catatan || '', 200);
+    const confirmConflict = body.confirmConflict === true;
     const overrideReason = sanitizeText(body.overrideReason || '', 200);
 
     if (!isValidIsoDate(tanggal)) throw new HttpError('Format tanggal tidak valid (YYYY-MM-DD).', 400);
@@ -1694,18 +1694,15 @@ async function handleRequest(req: Request): Promise<Response> {
       excludeId: upgId,
       publishedAt: prev.created_at,
     });
-    const effectiveOverride =
-      overrideReason ||
-      (tanggal === prevTanggal &&
+    const slotSame =
+      tanggal === prevTanggal &&
       jamMulai === prev.jam_mulai &&
       jamSelesai === prev.jam_selesai &&
-      normalizeRoomKey(ruang) === normalizeRoomKey(prev.ruang)
-        ? String(prev.override_reason || '')
-        : '');
+      normalizeRoomKey(ruang) === normalizeRoomKey(prev.ruang);
 
-    if (check.conflicts.length > 0 && effectiveOverride.length < 5) {
+    if (check.conflicts.length > 0 && !confirmConflict && !overrideReason && !slotSame) {
       throw new HttpError(
-        `Terdeteksi ${check.conflicts.length} potensi bentrok pada slot ini. Masukkan alasan override minimal 5 karakter jika tetap ingin menyimpan.`,
+        `Terdeteksi ${check.conflicts.length} potensi bentrok pada slot ini. Konfirmasi jika tetap ingin menyimpan.`,
         422,
         check.conflicts,
         undefined,
@@ -1722,7 +1719,7 @@ async function handleRequest(req: Request): Promise<Response> {
         jam_selesai: jamSelesai,
         ruang,
         catatan,
-        override_reason: check.conflicts.length > 0 ? effectiveOverride : '',
+        override_reason: '',
       })
       .eq('id', upgId)
       .select('*')
@@ -2241,6 +2238,7 @@ async function handleRequest(req: Request): Promise<Response> {
       const jamMulai = String(body.jamMulai || '').trim();
       const jamSelesai = String(body.jamSelesai || '').trim();
       const ruang = sanitizeText(body.ruang, 50);
+      const confirmConflict = body.confirmConflict === true;
       const overrideReason = sanitizeText(body.overrideReason || '', 200);
 
       if (!isValidIsoDate(tanggal)) {
@@ -2324,13 +2322,9 @@ async function handleRequest(req: Request): Promise<Response> {
         prevW.jamSelesai === jamSelesai &&
         normalizeRoomKey(String(prevW.ruang || '')) === normalizeRoomKey(ruang);
 
-      const effectiveOverride =
-        overrideReason ||
-        (slotUnchanged && typeof prevW?.overrideReason === 'string' ? prevW.overrideReason : '');
-
-      if (conflicts.length > 0 && effectiveOverride.length < 5) {
+      if (conflicts.length > 0 && !confirmConflict && !overrideReason && !slotUnchanged) {
         throw new HttpError(
-          `Terdeteksi ${conflicts.length} bentrok jadwal wawancara. Masukkan alasan override minimal 5 karakter jika tetap ingin menyimpan.`,
+          `Terdeteksi ${conflicts.length} bentrok jadwal wawancara. Konfirmasi jika tetap ingin menyimpan.`,
           422,
           conflicts,
           undefined,
@@ -2360,7 +2354,7 @@ async function handleRequest(req: Request): Promise<Response> {
         pewawancara,
         status,
         konfirmasi,
-        overrideReason: conflicts.length > 0 ? effectiveOverride : '',
+        overrideReason: '',
         conflictsSummary: conflicts.map((c) => c.detail),
       };
       if (slotUnchanged && typeof prevW?.rescheduleReason === 'string' && prevW.rescheduleReason) {
@@ -2376,11 +2370,9 @@ async function handleRequest(req: Request): Promise<Response> {
       await pushAudit(
         db,
         actor,
-        conflicts.length > 0 ? 'Atur Jadwal Wawancara (Override)' : 'Atur Jadwal Wawancara',
-        owner.nama,
-        `${hari}, ${tanggal} ${jam} (${pewawancara})${
-          conflicts.length > 0 ? ` — Alasan: ${effectiveOverride}` : ''
-        }`
+        'Atur Jadwal Wawancara',
+        conflicts.length > 0 ? `${owner.nama} (${conflicts.length} bentrok)` : owner.nama,
+        `${hari}, ${tanggal} ${jam} (${pewawancara})`
       );
       await pushNotification(
         db,
@@ -2596,12 +2588,13 @@ async function handleRequest(req: Request): Promise<Response> {
     const { user: actor } = await requireAuth(req, ['mahasiswa', 'koordinator']);
     const body = await readJsonBody(req);
     const classId = assertUuidParam(String(body.classId || ''), 'ID kelas');
+    const confirmConflict = body.confirmConflict === true;
     const overrideReason = sanitizeText(body.overrideReason || '', 200);
 
     const { data: selectedClassId, error } = await db.rpc('select_teaching_schedule', {
       p_class_id: classId,
       p_user_id: actor.id,
-      p_override_reason: overrideReason,
+      p_override_reason: confirmConflict ? 'CONFIRMED' : overrideReason,
     });
     if (error) throwPgError(error);
     return jsonResponse(origin, await fetchClassById(db, selectedClassId));

@@ -67,7 +67,6 @@ export default function VerifikasiBerkasPage() {
     jamSelesai: '10:00',
     ruang: 'Lab System Development',
     pewawancaraIds: [],
-    overrideReason: '',
   });
   const [ivConflicts, setIvConflicts] = useState([]);
   const [ivErr, setIvErr] = useState('');
@@ -83,7 +82,6 @@ export default function VerifikasiBerkasPage() {
     jamSelesai: '12:00',
     ruang: 'Lab System Development',
     catatan: '',
-    overrideReason: '',
   });
   const [upgPreview, setUpgPreview] = useState(null);
   const [upgPreviewLoading, setUpgPreviewLoading] = useState(false);
@@ -214,7 +212,6 @@ export default function VerifikasiBerkasPage() {
       jamSelesai,
       ruang: existing?.ruang || 'Lab System Development',
       pewawancaraIds: existingIds,
-      overrideReason: existing?.overrideReason || '',
     });
     setIvModal(app);
   };
@@ -251,9 +248,6 @@ export default function VerifikasiBerkasPage() {
     if (ivForm.pewawancaraIds.length === 0) {
       return setIvErr('Pilih minimal 1 pewawancara dari daftar Koordinator/Asisten Lab.');
     }
-    if (ivConflicts.length > 0 && ivForm.overrideReason.trim().length < 5) {
-      return setIvErr('Masukkan alasan override minimal 5 karakter untuk menyimpan jadwal bentrok.');
-    }
 
     savingIvRef.current = true;
     setSavingIv(true);
@@ -265,7 +259,7 @@ export default function VerifikasiBerkasPage() {
         jamSelesai: ivForm.jamSelesai,
         ruang: ivForm.ruang.trim(),
         pewawancaraIds: ivForm.pewawancaraIds,
-        overrideReason: ivForm.overrideReason.trim() || undefined,
+        confirmConflict: ivConflicts.length > 0,
       });
       if (!res.ok) {
         if (res.code === 'OVERRIDE_REASON_REQUIRED' && Array.isArray(res.details)) {
@@ -308,7 +302,6 @@ export default function VerifikasiBerkasPage() {
         jamSelesai: session.jamSelesai || '12:00',
         ruang: session.ruang || 'Lab System Development',
         catatan: session.catatan || '',
-        overrideReason: session.overrideReason || '',
       });
       setUpgModal({ mode: 'edit', id: session.id, prevTanggal: session.tanggal });
     } else {
@@ -320,7 +313,6 @@ export default function VerifikasiBerkasPage() {
         jamSelesai: '12:00',
         ruang: 'Lab System Development',
         catatan: '',
-        overrideReason: '',
       });
       setUpgModal({ mode: 'add' });
     }
@@ -342,9 +334,6 @@ export default function VerifikasiBerkasPage() {
     }
     if (!upgForm.ruang.trim()) return setUpgErr('Ruangan wajib diisi.');
     const hasConflicts = (upgPreview?.conflicts?.length || 0) > 0;
-    if (hasConflicts && upgForm.overrideReason.trim().length < 5) {
-      return setUpgErr('Terdeteksi bentrok. Masukkan alasan override minimal 5 karakter.');
-    }
 
     savingUpgRef.current = true;
     setSavingUpg(true);
@@ -358,7 +347,7 @@ export default function VerifikasiBerkasPage() {
         jamSelesai: upgForm.jamSelesai,
         ruang: upgForm.ruang.trim(),
         catatan: upgForm.catatan.trim(),
-        overrideReason: upgForm.overrideReason.trim() || undefined,
+        confirmConflict: hasConflicts,
       });
       if (!res.ok) {
         if (res.code === 'OVERRIDE_REASON_REQUIRED' && Array.isArray(res.details)) {
@@ -469,28 +458,13 @@ export default function VerifikasiBerkasPage() {
                   className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3.5 text-xs"
                 >
                   <div className="space-y-1">
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="font-bold text-[var(--ink-primary)]">{sesi.judul}</p>
-                      {sesi.overrideReason && (
-                        <span
-                          title={`Override: ${sesi.overrideReason}`}
-                          className="chip-warn"
-                        >
-                          Override
-                        </span>
-                      )}
-                    </div>
+                    <p className="font-bold text-[var(--ink-primary)]">{sesi.judul}</p>
                     <p className="tabular font-medium text-[var(--ink-secondary)]">
                       {formatIsoDateId(sesi.tanggal)} · {sesi.jam}
                     </p>
                     <p className="text-[11px] text-[var(--ink-muted)]">{sesi.ruang}</p>
                     {sesi.catatan && (
                       <p className="text-[11px] text-[var(--ink-secondary)]">{sesi.catatan}</p>
-                    )}
-                    {sesi.overrideReason && (
-                      <p className="text-[11px] font-medium text-[var(--status-warn-fg)]">
-                        Override: {sesi.overrideReason}
-                      </p>
                     )}
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-[var(--border-default)] pt-2.5">
@@ -1106,24 +1080,6 @@ export default function VerifikasiBerkasPage() {
                   <li key={`${c.type}-${i}`}>{c.detail}</li>
                 ))}
               </ul>
-              <div className="pt-1">
-                <label htmlFor="iv-ovr" className="mb-1 block text-[11px] font-bold">
-                  Alasan Override
-                </label>
-                <textarea
-                  id="iv-ovr"
-                  rows={2}
-                  maxLength={200}
-                  disabled={savingIv}
-                  value={ivForm.overrideReason}
-                  onChange={(e) => {
-                    setIvForm({ ...ivForm, overrideReason: e.target.value });
-                    if (ivErr) setIvErr('');
-                  }}
-                  placeholder="Mis. kelas ditunda / sudah sepakat (min. 5 karakter)"
-                  className="input-field resize-none bg-white text-[var(--ink-primary)]"
-                />
-              </div>
             </div>
           )}
 
@@ -1140,7 +1096,7 @@ export default function VerifikasiBerkasPage() {
               {savingIv
                 ? 'Menyimpan…'
                 : ivConflicts.length > 0
-                ? 'Tetap Simpan (Override)'
+                ? 'Tetap Simpan'
                 : 'Simpan Jadwal'}
             </button>
           </div>
@@ -1314,24 +1270,6 @@ export default function VerifikasiBerkasPage() {
                       </li>
                     ))}
                   </ul>
-                  <div className="pt-1">
-                    <label htmlFor="upg-ovr" className="mb-1 block text-[11px] font-bold">
-                      Alasan Override
-                    </label>
-                    <textarea
-                      id="upg-ovr"
-                      rows={2}
-                      maxLength={200}
-                      disabled={savingUpg}
-                      value={upgForm.overrideReason}
-                      onChange={(e) => {
-                        setUpgForm({ ...upgForm, overrideReason: e.target.value });
-                        if (upgErr) setUpgErr('');
-                      }}
-                      placeholder="Mis. mayoritas peserta kosong (min. 5 karakter)"
-                      className="input-field resize-none bg-white text-[var(--ink-primary)]"
-                    />
-                  </div>
                 </div>
               )
             ) : (
@@ -1354,7 +1292,9 @@ export default function VerifikasiBerkasPage() {
               {savingUpg
                 ? 'Menyimpan…'
                 : (upgPreview?.conflicts?.length || 0) > 0
-                ? 'Terbitkan (Override)'
+                ? upgModal?.mode === 'edit'
+                  ? 'Tetap Simpan'
+                  : 'Tetap Terbitkan'
                 : upgModal?.mode === 'edit'
                 ? 'Simpan Perubahan'
                 : 'Terbitkan Sesi'}

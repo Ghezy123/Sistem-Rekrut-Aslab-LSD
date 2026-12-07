@@ -58,7 +58,7 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 | `PATCH` | `/periods/:id` | `koordinator` | `{ nama, label, tanggalMulai, tanggalTutup, status }` | Periode diperbarui |
 | `PATCH` | `/periods/:id/extend` | `koordinator` | `{ tanggalTutup, bukaKembali?, alasan? }` *(validasi `tanggalTutup >` tanggal tutup lama)* | Periode diperbarui |
 | `DELETE` | `/periods/:id` | `koordinator` | — | `204 No Content` |
-| `GET` | `/classes?periodeId=` | Non-`admin` | Query opsional `periodeId` (default periode aktif) | Array kelas *(sertakan `conflictReason` per asisten jika override)* |
+| `GET` | `/classes?periodeId=` | Non-`admin` | Query opsional `periodeId` (default periode aktif) | Array kelas |
 | `POST` | `/classes` | `koordinator` | `{ periodeId?, kodeMk?, mataKuliah, kelas, hari, jamMulai, jamSelesai, lokasi, minAsisten }` | Kelas baru |
 | `PATCH` | `/classes/:id` | `koordinator` | Sama seperti `POST` | Kelas diperbarui |
 | `DELETE` | `/classes/:id` | `koordinator` | — | `204 No Content` |
@@ -72,12 +72,12 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 | `POST` | `/applications` | `mahasiswa` | **`multipart/form-data`**: `periode_id`, `jadwal_kuliah` (JSON string array), `cv` (File PDF ≤ 5MB), `transkrip` (File PDF ≤ 5MB) | Lamaran baru |
 | `GET` | `/applications/:id/files/:type` | `mahasiswa` (milik sendiri), `koordinator`, `kepala` | `:type` = `cv` \| `transkrip`. Response `application/pdf` binary | Binary PDF |
 | `PATCH` | `/applications/:id/verify` | `koordinator` | `{ statusBerkas: "Terverifikasi" \| "Tidak Lolos", catatanBerkas? }` | Lamaran diperbarui |
-| `PATCH` | `/applications/:id/interview-schedule` | `koordinator` | `{ tanggal, jamMulai, jamSelesai, ruang, pewawancaraIds, overrideReason?, status? }` *(Senin–Minggu; cek bentrok 7 arah, bisa override dengan `overrideReason` ≥ 5 karakter)* | Lamaran diperbarui |
+| `PATCH` | `/applications/:id/interview-schedule` | `koordinator` | `{ tanggal, jamMulai, jamSelesai, ruang, pewawancaraIds, confirmConflict?, status? }` *(Senin–Minggu; cek bentrok 7 arah, bisa tetap disimpan dengan `confirmConflict: true`)* | Lamaran diperbarui |
 | `PATCH` | `/applications/:id/interview-status` | `koordinator` | `{ status: "Lolos" \| "Dijadwalkan" }` | Lamaran diperbarui |
 | `PATCH` | `/applications/:id/upgrading-schedule` | `koordinator` | `{ tanggal, jam, ruang, status? }` *(legacy per-pelamar)* | Lamaran diperbarui |
 | `GET` | `/upgrading-schedules?periodeId=` | Non-`admin` | Query opsional `periodeId` | Array sesi upgrading massal periode |
 | `POST` | `/upgrading-schedules/preview-conflicts` | `koordinator` | `{ periodeId?, tanggal, jamMulai, jamSelesai, ruang?, excludeId? }` | Ringkasan bentrok peserta + flag `diubahSetelahTerbit` |
-| `POST` | `/upgrading-schedules` | `koordinator` | `{ periodeId?, judul?, tanggal, jamMulai, jamSelesai, ruang?, catatan?, overrideReason? }` *(Senin–Minggu; terkunci jika `Disahkan`)* | Sesi upgrading baru |
+| `POST` | `/upgrading-schedules` | `koordinator` | `{ periodeId?, judul?, tanggal, jamMulai, jamSelesai, ruang?, catatan?, confirmConflict? }` *(Senin–Minggu; terkunci jika `Disahkan`)* | Sesi upgrading baru |
 | `PATCH` | `/upgrading-schedules/:id` | `koordinator` | Sama seperti `POST` | Sesi upgrading diperbarui |
 | `DELETE` | `/upgrading-schedules/:id` | `koordinator` | — | `204 No Content` |
 | `PATCH` | `/applications/:id/interview-confirm` | `mahasiswa` | `{ konfirmasi: "Hadir" \| "Reschedule" }` | Lamaran diperbarui |
@@ -87,7 +87,7 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 ### 5. Pemilihan Jadwal Mengajar (`FR-08`, `FR-09`, `NFR-09`)
 | Method | Endpoint | Role | Request | Response |
 |---|---|---|---|---|
-| `POST` | `/schedules/select` | `mahasiswa` (`isAslab`), `koordinator` | `{ classId, overrideReason? }` *(2 praktikum di jam sama tetap ditolak keras `422`; bentrok kuliah bisa override dengan `overrideReason` 5–200 karakter)* | Kelas diperbarui |
+| `POST` | `/schedules/select` | `mahasiswa` (`isAslab`), `koordinator` | `{ classId, confirmConflict? }` *(2 praktikum di jam sama tetap ditolak keras `422`; bentrok kuliah cukup konfirmasi 1 klik `confirmConflict: true`, tercatat diam-diam di Audit Log)* | Kelas diperbarui |
 | `DELETE` | `/schedules/:classId` | `mahasiswa` (`isAslab`), `koordinator` | — | `204 No Content` |
 
 ### 6. Pengesahan & Honorarium (`FR-10`, `FR-11`, `BR-01`, `BR-10`)

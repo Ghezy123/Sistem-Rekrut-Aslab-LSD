@@ -218,16 +218,8 @@ export default function PengesahanJadwalPage() {
                         <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-[var(--ink-primary)]">
                           {asisten.length > 0 ? (
                             asisten.map((a) => (
-                              <span key={a.id} className="inline-flex min-w-0 items-center gap-1">
-                                <span className="truncate">{a.nama}</span>
-                                {a.conflictReason && (
-                                  <span
-                                    title={`Override bentrok kuliah: ${a.conflictReason}`}
-                                    className="chip-warn"
-                                  >
-                                    Override
-                                  </span>
-                                )}
+                              <span key={a.id} className="truncate">
+                                {a.nama}
                               </span>
                             ))
                           ) : (
@@ -280,19 +272,9 @@ export default function PengesahanJadwalPage() {
                     <div className="space-y-1 break-words rounded-xl bg-[var(--bg-canvas)] p-3 text-xs text-[var(--ink-primary)]">
                       {asisten.length > 0 ? (
                         asisten.map((a) => (
-                          <div key={a.id} className="space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-medium">{a.nama}</span>
-                              {a.conflictReason && (
-                                <span className="chip-warn">Override</span>
-                              )}
-                            </div>
-                            {a.conflictReason && (
-                              <p className="break-words text-[11px] text-[var(--status-warn-fg)]">
-                                Alasan: {a.conflictReason}
-                              </p>
-                            )}
-                          </div>
+                          <p key={a.id} className="font-medium">
+                            {a.nama}
+                          </p>
                         ))
                       ) : (
                         <span className="text-[var(--ink-muted)]">Belum ada asisten</span>
