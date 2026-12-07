@@ -91,7 +91,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
         overridable: false,
       };
     }
-    // Personal class schedule overlap is overridable with mandatory reason
+    // Personal class schedule overlap requires 1-click confirmation
     const kuliahHits = activeKuliahList.filter(
       (jk) =>
         jk.hari === cls.hari &&
@@ -286,23 +286,21 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                                 {cls.mataKuliah}
                               </p>
                               {cls.lokasi && (
-                                <p className="truncate text-[11px] text-[var(--ink-muted)]">
+                                <p className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
                                   {cls.lokasi}
                                 </p>
                               )}
-                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                                <StatusBadge status={status} />
-                              </div>
                               {detail && (
                                 <p
-                                  className={`mt-1 truncate text-[11px] font-medium ${
+                                  className={`mt-1.5 flex items-center gap-1.5 text-[11px] font-medium ${
                                     overridable
                                       ? 'text-[var(--status-warn-fg)]'
                                       : 'text-[var(--status-danger-fg)]'
                                   }`}
                                   title={detail}
                                 >
-                                  {detail}
+                                  <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span className="min-w-0 truncate">{detail}</span>
                                 </p>
                               )}
                             </div>
@@ -366,28 +364,27 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                     const assistantList = cls.asisten || [];
                     return (
                       <div key={cls.id} className="card space-y-3 p-4">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
-                              {cls.mataKuliah}
-                            </p>
-                            <p className="text-xs text-[var(--ink-secondary)]">
-                              Kelas {cls.kelas} · {cls.lokasi}
-                            </p>
-                          </div>
-                          <StatusBadge status={status} />
-                        </div>
-                        {detail && (
-                          <p
-                            className={`text-[11px] font-medium ${
-                              overridable
-                                ? 'text-[var(--status-warn-fg)]'
-                                : 'text-[var(--status-danger-fg)]'
-                            }`}
-                          >
-                            {detail}
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-[var(--ink-primary)]">
+                            {cls.mataKuliah}
                           </p>
-                        )}
+                          <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+                            Kelas {cls.kelas}
+                            {cls.lokasi ? ` · ${cls.lokasi}` : ''}
+                          </p>
+                          {detail && (
+                            <p
+                              className={`mt-1.5 flex items-start gap-1.5 text-[11px] font-medium ${
+                                overridable
+                                  ? 'text-[var(--status-warn-fg)]'
+                                  : 'text-[var(--status-danger-fg)]'
+                              }`}
+                            >
+                              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span className="min-w-0 break-words">{detail}</span>
+                            </p>
+                          )}
+                        </div>
                         <span className="tabular inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)]">
                           <Calendar className="h-3.5 w-3.5 shrink-0" />
                           {cls.hari} · {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
