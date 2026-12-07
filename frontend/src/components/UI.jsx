@@ -13,11 +13,7 @@ export function getInitials(name = '') {
 }
 
 export function Avatar({ name, src, tone = 'blue', size = 'md', className = '' }) {
-  const [imgErr, setImgErr] = useState(false);
-
-  useEffect(() => {
-    setImgErr(false);
-  }, [src]);
+  const [failedSrc, setFailedSrc] = useState('');
 
   const sizes = {
     sm: 'h-8 w-8 text-[11px]',
@@ -31,7 +27,7 @@ export function Avatar({ name, src, tone = 'blue', size = 'md', className = '' }
     blue: 'bg-[var(--accent-soft)] text-[var(--accent-ink)]',
     slate: 'bg-[var(--bg-subtle)] text-[var(--ink-primary)]',
   };
-  const showImg = Boolean(src) && isSafeAvatarUrl(src) && !imgErr;
+  const showImg = Boolean(src) && isSafeAvatarUrl(src) && failedSrc !== src;
 
   return (
     <span
@@ -48,7 +44,7 @@ export function Avatar({ name, src, tone = 'blue', size = 'md', className = '' }
           decoding="async"
           referrerPolicy="no-referrer"
           draggable={false}
-          onError={() => setImgErr(true)}
+          onError={() => setFailedSrc(src)}
           className="h-full w-full select-none object-cover"
         />
       ) : (
