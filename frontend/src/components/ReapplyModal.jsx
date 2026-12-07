@@ -232,7 +232,7 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc, isFirstTime 
             {jadwalKuliah.map((row, idx) => (
               <div
                 key={row.id}
-                className="grid grid-cols-1 gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3 sm:grid-cols-[1fr_116px_108px_108px_36px] sm:items-center sm:border-0 sm:bg-transparent sm:p-0"
+                className="grid grid-cols-1 gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3 sm:grid-cols-[1fr_124px_112px_112px_36px] sm:items-center sm:border-0 sm:bg-transparent sm:p-0"
               >
                 <input
                   type="text"
@@ -249,7 +249,7 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc, isFirstTime 
                   disabled={submitting}
                   value={row.hari}
                   onChange={(e) => handleUpdateRow(row.id, 'hari', e.target.value)}
-                  className="input-field"
+                  className="input-field px-2.5"
                 >
                   {HARI_OPTIONS.map((h) => (
                     <option key={h} value={h}>

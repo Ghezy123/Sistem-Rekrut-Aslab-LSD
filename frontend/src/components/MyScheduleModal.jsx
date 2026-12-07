@@ -185,9 +185,9 @@ export default function MyScheduleModal({ open, onClose }) {
               {rows.map((row, idx) => (
                 <div
                   key={row.id}
-                  className="grid grid-cols-1 gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-2.5 sm:grid-cols-12 sm:items-center"
+                  className="grid grid-cols-1 gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-2.5 sm:grid-cols-[1fr_124px_228px_36px] sm:items-center"
                 >
-                  <div className="sm:col-span-5">
+                  <div>
                     <input
                       type="text"
                       maxLength={80}
@@ -199,13 +199,13 @@ export default function MyScheduleModal({ open, onClose }) {
                       className="input-field bg-white"
                     />
                   </div>
-                  <div className="sm:col-span-2">
+                  <div>
                     <select
                       disabled={saving}
                       value={row.hari}
                       onChange={(e) => updateRow(row.id, 'hari', e.target.value)}
                       aria-label={`Hari baris ${idx + 1}`}
-                      className="input-field bg-white"
+                      className="input-field bg-white px-2.5"
                     >
                       {HARI_OPTIONS.map((h) => (
                         <option key={h} value={h}>
@@ -214,14 +214,14 @@ export default function MyScheduleModal({ open, onClose }) {
                       ))}
                     </select>
                   </div>
-                  <div className="grid grid-cols-2 gap-2 sm:col-span-4">
+                  <div className="grid grid-cols-2 gap-2">
                     <input
                       type="time"
                       disabled={saving}
                       value={row.jamMulai}
                       onChange={(e) => updateRow(row.id, 'jamMulai', e.target.value)}
                       aria-label={`Jam mulai baris ${idx + 1}`}
-                      className="input-field tabular bg-white"
+                      className="input-field tabular bg-white px-2.5"
                     />
                     <input
                       type="time"
@@ -229,10 +229,10 @@ export default function MyScheduleModal({ open, onClose }) {
                       value={row.jamSelesai}
                       onChange={(e) => updateRow(row.id, 'jamSelesai', e.target.value)}
                       aria-label={`Jam selesai baris ${idx + 1}`}
-                      className="input-field tabular bg-white"
+                      className="input-field tabular bg-white px-2.5"
                     />
                   </div>
-                  <div className="flex justify-end sm:col-span-1">
+                  <div className="flex justify-end">
                     <button
                       type="button"
                       disabled={saving || (hasUnapprovedApp && rows.length <= 1)}

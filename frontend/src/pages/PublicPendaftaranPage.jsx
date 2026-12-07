@@ -663,7 +663,7 @@ export default function PublicPendaftaranPage() {
 
                   {/* Desktop Table Rows */}
                   <div className="mt-4 hidden space-y-2.5 md:block">
-                    <div className="grid grid-cols-[1fr_124px_116px_116px_38px] items-center gap-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                    <div className="grid grid-cols-[1fr_128px_118px_118px_38px] items-center gap-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
                       <span>Mata Kuliah</span>
                       <span>Hari</span>
                       <span>Mulai</span>
@@ -673,7 +673,7 @@ export default function PublicPendaftaranPage() {
                     {jadwalKuliah.map((row, idx) => (
                       <div
                         key={row.id}
-                        className="grid grid-cols-[1fr_124px_116px_116px_38px] items-center gap-2.5"
+                        className="grid grid-cols-[1fr_128px_118px_118px_38px] items-center gap-2.5"
                       >
                         <input
                           type="text"
@@ -690,7 +690,7 @@ export default function PublicPendaftaranPage() {
                           value={row.hari}
                           onChange={(e) => handleUpdateRow(row.id, 'hari', e.target.value)}
                           disabled={formLocked}
-                          className="input-field"
+                          className="input-field px-2.5"
                         >
                           {HARI_OPTIONS.map((h) => (
                             <option key={h} value={h}>

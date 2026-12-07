@@ -423,7 +423,7 @@ export default function InputNilaiPage() {
               aria-label="Filter status berkas"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="input-field min-w-0 flex-1 sm:w-44 sm:flex-none"
+              className="input-field min-w-[180px] flex-1 pr-8 sm:w-auto sm:flex-none"
             >
               <option value="Semua">Semua Status ({statusCounts.all})</option>
               <option value="Terverifikasi">Terverifikasi ({statusCounts.verified})</option>
@@ -435,7 +435,7 @@ export default function InputNilaiPage() {
               aria-label="Urutkan"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
-              className="input-field min-w-0 flex-1 sm:w-40 sm:flex-none"
+              className="input-field min-w-[158px] flex-1 pr-8 sm:w-auto sm:flex-none"
             >
               <option value="nama">Urut: Nama</option>
               <option value="peringkat">Urut: Peringkat</option>
@@ -605,7 +605,7 @@ export default function InputNilaiPage() {
                             aria-label={`Kelulusan ${a.nama}`}
                             value={a.statusKelulusan ?? ''}
                             onChange={(e) => handleStatusChange(a, e.target.value)}
-                            className={`focus-ring min-h-[36px] w-32 rounded-lg border px-2.5 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+                            className={`focus-ring min-h-[36px] w-auto min-w-[136px] rounded-lg border py-1 pl-2.5 pr-7 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
                               a.statusKelulusan === 'Lulus'
                                 ? 'border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-fg)]'
                                 : a.statusKelulusan === 'Tidak Lulus'

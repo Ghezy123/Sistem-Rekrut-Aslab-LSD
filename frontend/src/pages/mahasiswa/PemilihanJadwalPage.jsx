@@ -298,7 +298,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
         ) : (
           <>
             <div className="flex items-center justify-between gap-3">
-              <div className="relative w-full sm:w-52">
+              <div className="relative w-full sm:inline-flex sm:w-auto sm:max-w-[280px]">
                 <Calendar
                   className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
                   aria-hidden="true"
@@ -307,7 +307,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                   aria-label="Filter hari praktikum"
                   value={activeDay}
                   onChange={(e) => setDayFilter(e.target.value)}
-                  className="input-field cursor-pointer appearance-none pl-9 pr-9 font-medium"
+                  className="input-field w-full cursor-pointer appearance-none pl-9 pr-9 font-medium sm:w-auto sm:min-w-[216px] sm:max-w-full"
                 >
                   <option value="Semua">Semua Hari ({classes.length})</option>
                   {dayOptions.map((d) => {

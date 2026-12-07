@@ -428,17 +428,18 @@ export default function PraktikumPage() {
               <span className="text-xs text-[var(--ink-secondary)]">Belum ada semester.</span>
             ) : (
               <>
-                <div className="relative w-full sm:w-72">
+                <div className="relative w-full sm:inline-flex sm:w-auto sm:max-w-[380px]">
                   <Calendar
                     className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
                     aria-hidden="true"
                   />
                   <select
                     id="semester-select"
+                    title={selectedSemester?.nama || undefined}
                     disabled={loading}
                     value={selectedSemester?.id || ''}
                     onChange={(e) => selectSemester(e.target.value)}
-                    className="input-field cursor-pointer appearance-none pl-9 pr-9 font-semibold"
+                    className="input-field w-full cursor-pointer appearance-none pl-9 pr-9 font-semibold sm:w-auto sm:min-w-[260px] sm:max-w-full"
                   >
                     {semesters.map((s) => {
                       const semBadge = s.isApproved
@@ -988,40 +989,43 @@ export default function PraktikumPage() {
             </div>
           </div>
 
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="m-cls-mulai" className="mb-1.5 block text-xs font-semibold">
+                Mulai
+              </label>
+              <input
+                id="m-cls-mulai"
+                type="time"
+                disabled={saving}
+                value={classForm.jamMulai}
+                onChange={(e) => {
+                  setClassForm({ ...classForm, jamMulai: e.target.value });
+                  if (classErr) setClassErr('');
+                }}
+                className="input-field tabular"
+              />
+            </div>
+            <div>
+              <label htmlFor="m-cls-selesai" className="mb-1.5 block text-xs font-semibold">
+                Selesai
+              </label>
+              <input
+                id="m-cls-selesai"
+                type="time"
+                disabled={saving}
+                value={classForm.jamSelesai}
+                onChange={(e) => {
+                  setClassForm({ ...classForm, jamSelesai: e.target.value });
+                  if (classErr) setClassErr('');
+                }}
+                className="input-field tabular"
+              />
+            </div>
+          </div>
+
           <div className="space-y-1.5">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div>
-                <label htmlFor="m-cls-mulai" className="mb-1.5 block text-xs font-semibold">
-                  Mulai
-                </label>
-                <input
-                  id="m-cls-mulai"
-                  type="time"
-                  disabled={saving}
-                  value={classForm.jamMulai}
-                  onChange={(e) => {
-                    setClassForm({ ...classForm, jamMulai: e.target.value });
-                    if (classErr) setClassErr('');
-                  }}
-                  className="input-field tabular"
-                />
-              </div>
-              <div>
-                <label htmlFor="m-cls-selesai" className="mb-1.5 block text-xs font-semibold">
-                  Selesai
-                </label>
-                <input
-                  id="m-cls-selesai"
-                  type="time"
-                  disabled={saving}
-                  value={classForm.jamSelesai}
-                  onChange={(e) => {
-                    setClassForm({ ...classForm, jamSelesai: e.target.value });
-                    if (classErr) setClassErr('');
-                  }}
-                  className="input-field tabular"
-                />
-              </div>
+            <div className="grid grid-cols-2 gap-3">
               <div>
                 <label htmlFor="m-cls-sks" className="mb-1.5 block text-xs font-semibold">
                   SKS

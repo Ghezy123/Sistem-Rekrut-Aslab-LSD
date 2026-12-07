@@ -241,8 +241,8 @@ export default function CriteriaModal({
         <div
           className={`hidden items-center gap-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-muted)] sm:grid ${
             isLocked
-              ? 'sm:grid-cols-[44px_1fr_104px_82px_78px]'
-              : 'sm:grid-cols-[44px_1fr_104px_82px_78px_36px]'
+              ? 'sm:grid-cols-[44px_1fr_112px_82px_78px]'
+              : 'sm:grid-cols-[44px_1fr_112px_82px_78px_36px]'
           }`}
         >
           <span>Kode</span>
@@ -262,8 +262,8 @@ export default function CriteriaModal({
                 key={r.key}
                 className={`rounded-xl border border-[var(--border-default)] bg-white p-2.5 sm:grid sm:items-center sm:gap-2 sm:border-0 sm:bg-transparent sm:p-0 ${
                   isLocked
-                    ? 'sm:grid-cols-[44px_1fr_104px_82px_78px]'
-                    : 'sm:grid-cols-[44px_1fr_104px_82px_78px_36px]'
+                    ? 'sm:grid-cols-[44px_1fr_112px_82px_78px]'
+                    : 'sm:grid-cols-[44px_1fr_112px_82px_78px_36px]'
                 }`}
               >
                 {/* Mobile header row */}

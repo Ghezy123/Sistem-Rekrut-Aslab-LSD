@@ -132,7 +132,7 @@ export default function VerifikasiBerkasPage() {
             aria-label="Filter status berkas"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            className="input-field min-w-0 sm:w-48"
+            className="input-field w-full pr-8 sm:w-auto sm:min-w-[196px]"
           >
             <option value="Semua">Semua Status ({applicants.length})</option>
             <option value="Terverifikasi">Terverifikasi ({verifiedCount})</option>

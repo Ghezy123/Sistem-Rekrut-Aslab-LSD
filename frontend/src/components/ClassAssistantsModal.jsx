@@ -424,7 +424,7 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                                   disabled={anyBusy}
                                   value={a.sksAktual ?? clsSks}
                                   onChange={(e) => handleChangeSks(a, Number(e.target.value))}
-                                  className={`input-field tabular h-9 w-[86px] py-0 pl-2.5 pr-6 text-xs font-semibold ${
+                                  className={`input-field tabular h-9 w-auto min-w-[92px] py-0 pl-2.5 pr-7 text-xs font-semibold ${
                                     a.isCustomSks
                                       ? 'border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]'
                                       : ''
@@ -511,7 +511,7 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                           aria-label="Filter status jadwal asisten"
                           value={statusFilter}
                           onChange={(e) => setStatusFilter(e.target.value)}
-                          className="input-field min-w-0 text-xs sm:w-48"
+                          className="input-field w-full pr-8 text-xs sm:w-auto sm:min-w-[216px] sm:max-w-[260px]"
                         >
                           <option value="all">Semua ({statusCounts.all})</option>
                           <option value="available">Bebas Bentrok ({statusCounts.available})</option>

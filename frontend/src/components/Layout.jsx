@@ -8,6 +8,7 @@ import {
   Activity,
   Calendar,
   CalendarCheck,
+  ChevronDown,
   LayoutDashboard,
   FileCheck2,
   Award,
@@ -785,36 +786,58 @@ export function DashboardLayout({
 
             <div className="flex flex-wrap items-center gap-2 print:hidden">
               {showPeriodSwitcher && (
-                <select
-                  aria-label="Pilih periode OR"
-                  disabled={loading}
-                  value={selectedPeriod?.id || ''}
-                  onChange={(e) => selectPeriod(e.target.value)}
-                  className="input-field min-h-[40px] w-auto max-w-[200px] py-2 text-[13px] font-semibold disabled:opacity-60"
-                >
-                  {periods.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.nama}
-                      {p.isFinalized ? ' (Selesai)' : p.status === 'Dibuka' ? ' (Aktif)' : ''}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative inline-flex max-w-full">
+                  <select
+                    aria-label="Pilih periode OR"
+                    title={selectedPeriod?.nama || undefined}
+                    disabled={loading}
+                    value={selectedPeriod?.id || ''}
+                    onChange={(e) => selectPeriod(e.target.value)}
+                    className="input-field min-h-[40px] w-auto max-w-full cursor-pointer appearance-none py-2 pl-3.5 pr-9 text-[13px] font-semibold disabled:opacity-60 sm:max-w-[340px]"
+                  >
+                    {periods.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.nama}
+                        {p.isFinalized
+                          ? ' — Selesai'
+                          : p.status === 'Dibuka'
+                          ? ' — Dibuka'
+                          : ' — Ditutup'}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
+                    aria-hidden="true"
+                  />
+                </div>
               )}
               {showSemesterSwitcher && (
-                <select
-                  aria-label="Pilih semester praktikum"
-                  disabled={loading}
-                  value={selectedSemester?.id || ''}
-                  onChange={(e) => selectSemester(e.target.value)}
-                  className="input-field min-h-[40px] w-auto max-w-[200px] py-2 text-[13px] font-semibold disabled:opacity-60"
-                >
-                  {semesters.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.nama}
-                      {s.isApproved ? ' (Disahkan)' : ' (Aktif)'}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative inline-flex max-w-full">
+                  <select
+                    aria-label="Pilih semester praktikum"
+                    title={selectedSemester?.nama || undefined}
+                    disabled={loading}
+                    value={selectedSemester?.id || ''}
+                    onChange={(e) => selectSemester(e.target.value)}
+                    className="input-field min-h-[40px] w-auto max-w-full cursor-pointer appearance-none py-2 pl-3.5 pr-9 text-[13px] font-semibold disabled:opacity-60 sm:max-w-[340px]"
+                  >
+                    {semesters.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.nama}
+                        {s.isApproved
+                          ? ' — Disahkan'
+                          : s.approvalStatus === 'Perlu Revisi'
+                          ? ' — Perlu Revisi'
+                          : ' — Aktif'}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
+                    aria-hidden="true"
+                  />
+                </div>
               )}
               {headerRight}
               <div className="relative hidden lg:block">

@@ -273,7 +273,7 @@ export default function WawancaraPage() {
                 aria-label="Filter status wawancara"
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
-                className="input-field min-w-0 sm:w-48"
+                className="input-field w-full pr-8 sm:w-auto sm:min-w-[196px]"
               >
                 <option value="Semua">Semua Status ({verifiedApplicants.length})</option>
                 <option value="belum">Belum Diatur ({counts.belum})</option>

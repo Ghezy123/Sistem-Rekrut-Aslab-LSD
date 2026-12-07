@@ -248,17 +248,18 @@ export default function DashboardMasterPage() {
               <span className="text-xs text-[var(--ink-secondary)]">Belum ada periode OR.</span>
             ) : (
               <>
-                <div className="relative w-full sm:w-72">
+                <div className="relative w-full sm:inline-flex sm:w-auto sm:max-w-[380px]">
                   <Calendar
                     className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
                     aria-hidden="true"
                   />
                   <select
                     id="period-select"
+                    title={selectedPeriod?.nama || undefined}
                     disabled={loading}
                     value={selectedPeriod?.id || ''}
                     onChange={(e) => selectPeriod(e.target.value)}
-                    className="input-field cursor-pointer appearance-none pl-9 pr-9 font-semibold"
+                    className="input-field w-full cursor-pointer appearance-none pl-9 pr-9 font-semibold sm:w-auto sm:min-w-[260px] sm:max-w-full"
                   >
                     {periods.map((p) => {
                       const stLabel = p.isFinalized ? 'Selesai' : p.status;
