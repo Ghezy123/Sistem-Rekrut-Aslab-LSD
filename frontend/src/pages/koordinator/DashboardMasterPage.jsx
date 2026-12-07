@@ -158,7 +158,7 @@ export default function DashboardMasterPage() {
       icon: FileCheck2,
       label: 'Verifikasi Berkas',
       summary: `${verifiedCount} terverifikasi · ${waitingCount} menunggu`,
-      badge: waitingCount > 0 ? 'Menunggu Verifikasi' : verifiedCount > 0 ? 'Terverifikasi' : 'Draf',
+      badge: waitingCount > 0 ? 'Menunggu Verifikasi' : verifiedCount > 0 ? 'Terverifikasi' : null,
     },
     {
       to: '/koordinator/wawancara',
@@ -170,21 +170,21 @@ export default function DashboardMasterPage() {
           ? 'Lolos'
           : scheduledInterviewCount > 0
           ? 'Dijadwalkan'
-          : 'Draf',
+          : null,
     },
     {
       to: '/koordinator/upgrading',
       icon: GraduationCap,
       label: 'Upgrading',
       summary: `${upgradingSchedules.length} sesi terjadwal · ${verifiedCount} peserta`,
-      badge: upgradingSchedules.length > 0 ? 'Dijadwalkan' : 'Draf',
+      badge: upgradingSchedules.length > 0 ? 'Dijadwalkan' : null,
     },
     {
       to: '/koordinator/nilai',
       icon: Award,
       label: 'Rekap Nilai & Kelulusan',
       summary: `${lulusCount} lulus · ${hasilDiumumkan ? 'Sudah diumumkan' : 'Belum diumumkan'}`,
-      badge: hasilDiumumkan ? 'Diumumkan' : 'Draf',
+      badge: hasilDiumumkan ? 'Diumumkan' : null,
     },
   ];
 
@@ -393,9 +393,11 @@ export default function DashboardMasterPage() {
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2.5">
-                      <span className="hidden sm:inline-flex">
-                        <StatusBadge status={st.badge} />
-                      </span>
+                      {st.badge && (
+                        <span className="hidden sm:inline-flex">
+                          <StatusBadge status={st.badge} />
+                        </span>
+                      )}
                       <ChevronRight
                         className="h-4 w-4 text-[var(--ink-muted)]"
                         aria-hidden="true"
