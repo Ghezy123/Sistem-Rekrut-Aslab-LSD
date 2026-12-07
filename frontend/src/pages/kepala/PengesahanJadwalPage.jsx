@@ -10,7 +10,13 @@ import {
   Lock,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
-import { StatusBadge, Modal, ConfirmModal, EmptyState } from '../../components/UI';
+import {
+  StatusBadge,
+  Modal,
+  ConfirmModal,
+  EmptyState,
+  RevisionCallout,
+} from '../../components/UI';
 import { useApp, formatTimeDisplay } from '../../context/AppContext';
 
 export default function PengesahanJadwalPage() {
@@ -157,13 +163,10 @@ export default function PengesahanJadwalPage() {
         )}
 
         {pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi && (
-          <div
-            role="alert"
-            className="flex items-center gap-2.5 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-warn-fg)]"
-          >
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span className="min-w-0 break-words">Catatan revisi: {pengesahan.catatanRevisi}</span>
-          </div>
+          <RevisionCallout
+            title="Catatan Revisi Terkirim"
+            note={pengesahan.catatanRevisi}
+          />
         )}
 
         {classes.length === 0 ? (

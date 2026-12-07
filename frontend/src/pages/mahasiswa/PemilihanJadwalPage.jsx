@@ -1,7 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Calendar, Lock, Trash2 } from 'lucide-react';
+import { AlertTriangle, Calendar, ChevronDown, Lock, Trash2 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
-import { StatusBadge, QuotaProgressBar, EmptyState, ConfirmModal } from '../../components/UI';
+import {
+  StatusBadge,
+  QuotaProgressBar,
+  EmptyState,
+  ConfirmModal,
+  RevisionCallout,
+} from '../../components/UI';
 import {
   useApp,
   HARI_OPTIONS,
@@ -64,15 +70,19 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
     0
   );
 
-  const presentDays = new Set(classes.map((c) => c.hari));
-  const sortedDays = [
-    ...HARI_OPTIONS.filter((h) => presentDays.has(h)),
-    ...Array.from(presentDays).filter((h) => !HARI_OPTIONS.includes(h)),
-  ];
-  const days = ['Semua', ...sortedDays];
-  const activeDay = days.includes(dayFilter) ? dayFilter : 'Semua';
+  const dayCounts = classes.reduce((map, cls) => {
+    map.set(cls.hari, (map.get(cls.hari) || 0) + 1);
+    return map;
+  }, new Map());
+  const extraDays = Array.from(dayCounts.keys()).filter((h) => !HARI_OPTIONS.includes(h));
+  const dayOptions = [...HARI_OPTIONS, ...extraDays];
+  const activeDay = dayFilter === 'Semua' || dayOptions.includes(dayFilter) ? dayFilter : 'Semua';
   const visibleClasses =
     activeDay === 'Semua' ? classes : classes.filter((c) => c.hari === activeDay);
+  const headerStatus =
+    !isKoordinator && pengesahan.status === 'Perlu Revisi'
+      ? 'Menunggu Pengesahan'
+      : pengesahan.status;
 
   const getClassConflict = (cls) => {
     if ((cls.asisten || []).some((a) => a.id === currentUser?.id)) {
@@ -191,7 +201,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
       role={role}
       title="Jadwal Mengajar"
       subtitle={periodView?.nama ? `Periode ${periodView.nama}` : undefined}
-      headerRight={<StatusBadge status={pengesahan.status} showDot />}
+      headerRight={<StatusBadge status={headerStatus} showDot />}
     >
       <div className="space-y-5">
         {pengesahan.status === 'Disahkan' && (
@@ -203,14 +213,11 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
           </div>
         )}
 
-        {pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi && (
-          <div
-            role="alert"
-            className="flex items-center gap-2.5 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-warn-fg)]"
-          >
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span className="min-w-0 break-words">Revisi: {pengesahan.catatanRevisi}</span>
-          </div>
+        {isKoordinator && pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi && (
+          <RevisionCallout
+            title="Catatan Revisi · Kepala Lab"
+            note={pengesahan.catatanRevisi}
+          />
         )}
 
         {alert && (
@@ -235,21 +242,33 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
           />
         ) : (
           <>
-            <div className="flex flex-wrap gap-2">
-              {days.map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  onClick={() => setDayFilter(d)}
-                  className={`filter-pill ${
-                    activeDay === d
-                      ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
-                      : 'border-[var(--border-default)] bg-white text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-                  }`}
+            <div className="flex items-center justify-between gap-3">
+              <div className="relative w-full sm:w-52">
+                <Calendar
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
+                  aria-hidden="true"
+                />
+                <select
+                  aria-label="Filter hari praktikum"
+                  value={activeDay}
+                  onChange={(e) => setDayFilter(e.target.value)}
+                  className="input-field cursor-pointer appearance-none pl-9 pr-9 font-medium"
                 >
-                  {d}
-                </button>
-              ))}
+                  <option value="Semua">Semua Hari ({classes.length})</option>
+                  {dayOptions.map((d) => {
+                    const count = dayCounts.get(d) || 0;
+                    return (
+                      <option key={d} value={d}>
+                        {count > 0 ? `${d} (${count})` : d}
+                      </option>
+                    );
+                  })}
+                </select>
+                <ChevronDown
+                  className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
+                  aria-hidden="true"
+                />
+              </div>
             </div>
 
             <div className="grid gap-5 xl:grid-cols-[1.55fr_0.85fr] xl:items-start">
@@ -265,7 +284,21 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                       <span className="text-right">Aksi</span>
                     </div>
                     <div className="divide-y divide-[var(--border-default)]">
-                      {visibleClasses.map((cls) => {
+                      {visibleClasses.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center gap-2 px-5 py-10 text-center">
+                          <p className="text-xs text-[var(--ink-secondary)]">
+                            Tidak ada kelas praktikum pada hari {activeDay}.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setDayFilter('Semua')}
+                            className="focus-ring rounded-lg px-2.5 py-1 text-xs font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-soft)]"
+                          >
+                            Tampilkan semua hari
+                          </button>
+                        </div>
+                      ) : (
+                        visibleClasses.map((cls) => {
                         const info = getClassConflict(cls);
                         const { status, detail, overridable } = info;
                         const isPicked = status === 'Sudah dipilih';
@@ -349,14 +382,29 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                             </div>
                           </div>
                         );
-                      })}
+                        })
+                      )}
                     </div>
                   </div>
                 </section>
 
                 {/* Mobile & Tablet Cards */}
                 <section className="space-y-3 lg:hidden">
-                  {visibleClasses.map((cls) => {
+                  {visibleClasses.length === 0 ? (
+                    <div className="card flex flex-col items-center justify-center gap-2 px-4 py-10 text-center">
+                      <p className="text-xs text-[var(--ink-secondary)]">
+                        Tidak ada kelas praktikum pada hari {activeDay}.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setDayFilter('Semua')}
+                        className="focus-ring rounded-lg px-2.5 py-1 text-xs font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-soft)]"
+                      >
+                        Tampilkan semua hari
+                      </button>
+                    </div>
+                  ) : (
+                    visibleClasses.map((cls) => {
                     const info = getClassConflict(cls);
                     const { status, detail, overridable } = info;
                     const isPicked = status === 'Sudah dipilih';
@@ -419,7 +467,8 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                         </button>
                       </div>
                     );
-                  })}
+                    })
+                  )}
                 </section>
               </div>
 

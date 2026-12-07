@@ -21,6 +21,7 @@ import {
   ConfirmModal,
   QuotaProgressBar,
   EmptyState,
+  RevisionCallout,
 } from '../../components/UI';
 import {
   useApp,
@@ -354,16 +355,10 @@ export default function DashboardMasterPage() {
         )}
 
         {pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi && (
-          <div
-            role="alert"
-            className="flex items-center gap-2.5 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-warn-fg)]"
-          >
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span className="min-w-0 break-words">
-              Revisi dari Kepala Lab ({selectedPeriod?.nama || 'periode ini'}):{' '}
-              {pengesahan.catatanRevisi}
-            </span>
-          </div>
+          <RevisionCallout
+            title="Catatan Revisi · Kepala Lab"
+            note={pengesahan.catatanRevisi}
+          />
         )}
 
         {/* KPI Row — uniform height & scale */}

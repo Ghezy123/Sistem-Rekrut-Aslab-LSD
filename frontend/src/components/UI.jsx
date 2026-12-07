@@ -337,6 +337,35 @@ export function AuditLogModal({ open, onClose, logs = [] }) {
   );
 }
 
+export function RevisionCallout({
+  title = 'Catatan Revisi · Kepala Lab',
+  note,
+  className = '',
+}) {
+  if (!note) return null;
+  return (
+    <div
+      role="alert"
+      className={`relative flex items-start gap-3 overflow-hidden rounded-xl border border-[var(--border-default)] bg-white py-3.5 pl-5 pr-4 ${className}`}
+      style={{ boxShadow: 'var(--shadow-surface)' }}
+    >
+      <span
+        aria-hidden="true"
+        className="absolute inset-y-0 left-0 w-[3px] bg-[var(--status-warn-fg)]"
+      />
+      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]">
+        <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-xs font-semibold leading-snug text-[var(--ink-primary)]">{title}</p>
+        <p className="mt-0.5 break-words text-[13px] font-normal leading-relaxed text-[var(--ink-secondary)]">
+          {note}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export function Toast({ toast }) {
   if (!toast) return null;
   const styles =
