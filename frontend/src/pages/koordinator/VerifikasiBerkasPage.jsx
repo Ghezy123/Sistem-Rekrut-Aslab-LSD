@@ -117,8 +117,8 @@ export default function VerifikasiBerkasPage() {
         )}
 
         {/* Search & Filter */}
-        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <div className="relative w-full md:max-w-sm">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative w-full sm:max-w-sm">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
             <input
               type="search"
@@ -129,46 +129,17 @@ export default function VerifikasiBerkasPage() {
               className="input-field pl-10"
             />
           </div>
-          <div className="flex flex-wrap gap-2">
-            {[
-              { key: 'Semua', label: 'Semua', count: applicants.length },
-              { key: 'Terverifikasi', label: 'Terverifikasi', count: verifiedCount },
-              {
-                key: 'Menunggu Verifikasi',
-                label: 'Menunggu',
-                count: pendingCount,
-                warn: pendingCount > 0,
-              },
-              { key: 'Tidak Lolos', label: 'Tidak Lolos', count: rejectedCount },
-            ].map((st) => {
-              const active = filter === st.key;
-              return (
-                <button
-                  key={st.key}
-                  type="button"
-                  onClick={() => setFilter(st.key)}
-                  className={`filter-pill gap-2 ${
-                    active
-                      ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
-                      : 'border-[var(--border-default)] bg-white text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-                  }`}
-                >
-                  <span>{st.label}</span>
-                  <span
-                    className={`tabular rounded-full px-1.5 py-0.5 text-[11px] font-medium ${
-                      active
-                        ? 'bg-white/20 text-white'
-                        : st.warn
-                        ? 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]'
-                        : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
-                    }`}
-                  >
-                    {st.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <select
+            aria-label="Filter status berkas"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            className="input-field min-w-0 sm:w-48"
+          >
+            <option value="Semua">Semua Status ({applicants.length})</option>
+            <option value="Terverifikasi">Terverifikasi ({verifiedCount})</option>
+            <option value="Menunggu Verifikasi">Menunggu ({pendingCount})</option>
+            <option value="Tidak Lolos">Tidak Lolos ({rejectedCount})</option>
+          </select>
         </div>
 
         {filtered.length === 0 ? (

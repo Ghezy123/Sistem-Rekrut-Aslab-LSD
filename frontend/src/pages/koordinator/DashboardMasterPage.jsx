@@ -86,6 +86,7 @@ export default function DashboardMasterPage() {
   }, [selectedPeriodId]);
 
   const isLocked = pengesahan.status === 'Disahkan';
+  const unfinishedPeriod = periods.find((p) => !p.isApproved) || null;
   const waitingCount = applicants.filter((a) => a.statusBerkas === 'Menunggu Verifikasi').length;
   const verifiedCount = applicants.filter((a) => a.statusBerkas === 'Terverifikasi').length;
   const magangCount =
@@ -104,7 +105,7 @@ export default function DashboardMasterPage() {
   );
 
   const openPeriodModal = (period = null) => {
-    if (period?.isApproved || loading) return;
+    if (period?.isApproved || (!period && unfinishedPeriod) || loading) return;
     setPeriodErr('');
     setPeriodForm(
       period
@@ -321,7 +322,7 @@ export default function DashboardMasterPage() {
                     >
                       {p.nama}
                     </button>
-                    <StatusBadge status={p.status} />
+                    <StatusBadge status={p.isApproved ? 'Disahkan' : p.status} />
                     <button
                       type="button"
                       disabled={Boolean(p.isApproved) || loading}
@@ -352,11 +353,15 @@ export default function DashboardMasterPage() {
             )}
             <button
               type="button"
-              disabled={loading}
+              disabled={loading || Boolean(unfinishedPeriod)}
               onClick={() => openPeriodModal(null)}
-              title="Tambah periode baru"
+              title={
+                unfinishedPeriod
+                  ? `Sahkan periode ${unfinishedPeriod.nama} terlebih dahulu sebelum membuat periode baru`
+                  : 'Tambah periode baru'
+              }
               aria-label="Tambah periode baru"
-              className={`focus-ring inline-flex h-[38px] shrink-0 items-center justify-center rounded-full border border-dashed border-[var(--border-strong)] bg-white text-xs font-medium text-[var(--ink-secondary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-45 ${
+              className={`focus-ring inline-flex h-[38px] shrink-0 items-center justify-center rounded-full border border-dashed border-[var(--border-strong)] bg-white text-xs font-medium text-[var(--ink-secondary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[var(--border-strong)] disabled:hover:bg-white disabled:hover:text-[var(--ink-secondary)] ${
                 periods.length > 0 ? 'w-[38px]' : 'gap-1.5 px-3.5'
               }`}
             >

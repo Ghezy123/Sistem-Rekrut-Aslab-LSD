@@ -29,7 +29,8 @@ backend/
 │   ├── 007_users_status_nonaktif.sql        # Tambah status akun Nonaktif pada users_status_check
 │   ├── 008_confirm_conflict_without_reason.sql # Konfirmasi bentrok 1 klik tanpa alasan wajib (audit log tetap tercatat)
 │   ├── 009_revision_notification_and_clear.sql # Notif revisi khusus Koordinator & RPC clear_period_revision
-│   └── 010_auto_close_expired_periods.sql   # Auto-close real-time periode lewat tanggal_tutup (WIB)
+│   ├── 010_auto_close_expired_periods.sql   # Auto-close real-time periode lewat tanggal_tutup (WIB)
+│   └── 011_lock_new_period_until_approved.sql # Kunci buat periode baru selama periode aktif belum Disahkan
 └── functions/
     └── api/
         ├── deno.json                        # Pinned @supabase/supabase-js@2.95.0
