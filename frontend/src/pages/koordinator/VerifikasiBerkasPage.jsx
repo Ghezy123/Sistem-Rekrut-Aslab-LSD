@@ -154,8 +154,8 @@ export default function VerifikasiBerkasPage() {
           <>
             {/* Desktop Table */}
             <section className="card hidden overflow-x-auto lg:block">
-              <div className="min-w-[760px]">
-                <div className="table-head grid grid-cols-[1.5fr_132px_256px_156px] items-center gap-3 px-6 py-3">
+              <div className="min-w-[812px]">
+                <div className="table-head grid grid-cols-[minmax(200px,1.4fr)_minmax(124px,0.75fr)_minmax(248px,1.15fr)_156px] items-center gap-3 px-6 py-3">
                   <span>Pendaftar</span>
                   <span>Status</span>
                   <span>Berkas &amp; Jadwal</span>
@@ -169,7 +169,7 @@ export default function VerifikasiBerkasPage() {
                     return (
                       <div
                         key={item.id}
-                        className="grid grid-cols-[1.5fr_132px_256px_156px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                        className="grid grid-cols-[minmax(200px,1.4fr)_minmax(124px,0.75fr)_minmax(248px,1.15fr)_156px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                       >
                         <div className="flex min-w-0 items-center gap-3">
                           <Avatar name={item.nama} tone="blue" />

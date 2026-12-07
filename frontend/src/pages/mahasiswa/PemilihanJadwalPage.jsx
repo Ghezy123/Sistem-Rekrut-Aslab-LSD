@@ -330,8 +330,8 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
               <div className="min-w-0 space-y-3">
                 {/* Desktop Table */}
                 <section className="card hidden overflow-x-auto lg:block">
-                  <div className="min-w-[650px]">
-                    <div className="table-head grid grid-cols-[1.35fr_54px_146px_124px_108px] items-center gap-3 px-5 py-3">
+                  <div className="min-w-[680px]">
+                    <div className="table-head grid grid-cols-[minmax(170px,1.4fr)_minmax(52px,0.45fr)_minmax(136px,1fr)_minmax(116px,0.9fr)_108px] items-center gap-3 px-6 py-3">
                       <span>Mata Kuliah</span>
                       <span className="text-center">Kelas</span>
                       <span>Waktu</span>
@@ -394,7 +394,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                         return (
                           <div
                             key={cls.id}
-                            className="grid grid-cols-[1.35fr_54px_146px_124px_108px] items-center gap-3 px-5 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                            className="grid grid-cols-[minmax(170px,1.4fr)_minmax(52px,0.45fr)_minmax(136px,1fr)_minmax(116px,0.9fr)_108px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                           >
                             <div className="min-w-0 leading-tight">
                               <div className="flex min-w-0 flex-nowrap items-center gap-1.5">

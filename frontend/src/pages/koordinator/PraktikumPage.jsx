@@ -589,8 +589,8 @@ export default function PraktikumPage() {
           <>
             {/* Desktop Table */}
             <section className="card hidden overflow-x-auto lg:block">
-              <div className="min-w-[920px]">
-                <div className="table-head grid grid-cols-[1.75fr_52px_148px_152px_132px_164px] items-center gap-3 px-6 py-3">
+              <div className="min-w-[954px]">
+                <div className="table-head grid grid-cols-[minmax(210px,1.8fr)_minmax(52px,0.4fr)_minmax(144px,0.95fr)_minmax(148px,0.95fr)_minmax(128px,0.85fr)_164px] items-center gap-3 px-6 py-3">
                   <span>Mata Kuliah</span>
                   <span className="text-center">Kelas</span>
                   <span>Waktu</span>
@@ -616,7 +616,7 @@ export default function PraktikumPage() {
                     return (
                       <div
                         key={cls.id}
-                        className="grid grid-cols-[1.75fr_52px_148px_152px_132px_164px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                        className="grid grid-cols-[minmax(210px,1.8fr)_minmax(52px,0.4fr)_minmax(144px,0.95fr)_minmax(148px,0.95fr)_minmax(128px,0.85fr)_164px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                       >
                         <div className="min-w-0 leading-tight">
                           <p
