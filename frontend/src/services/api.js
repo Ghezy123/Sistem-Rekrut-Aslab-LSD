@@ -868,6 +868,7 @@ export const api = {
         mySchedRes,
         upgradingRes,
         interviewersRes,
+        criteriaRes,
       ] = await Promise.all([
         http.get('/periods'),
         isAdmin ? Promise.resolve([]) : http.get(`/classes${qs}`),
@@ -893,6 +894,9 @@ export const api = {
           : Promise.resolve({ schedules: [], updatedAt: null, changeReason: '' }),
         isAdmin ? Promise.resolve([]) : http.get(`/upgrading-schedules${qs}`).catch(() => []),
         actor.role === 'koordinator' ? http.get('/interviewers').catch(() => []) : Promise.resolve([]),
+        ['koordinator', 'kepala'].includes(actor.role)
+          ? http.get(`/criteria${qs}`).catch(() => [])
+          : Promise.resolve([]),
       ]);
 
       const unwrap = (x) => (x && typeof x === 'object' && 'data' in x ? x.data : x);
@@ -922,6 +926,7 @@ export const api = {
       const rawMySched = unwrap(mySchedRes);
       const rawUpgrading = unwrap(upgradingRes);
       const rawInterviewers = unwrap(interviewersRes);
+      const rawCriteria = unwrap(criteriaRes);
 
       return {
         resolvedPeriodId,
@@ -940,6 +945,10 @@ export const api = {
             ? rawUpgrading.filter((u) => !u.periodeId || u.periodeId === resolvedPeriodId)
             : [],
         interviewers: Array.isArray(rawInterviewers) ? rawInterviewers : [],
+        criteria:
+          resolvedPeriodId && Array.isArray(rawCriteria)
+            ? rawCriteria.filter((c) => !c.periodeId || c.periodeId === resolvedPeriodId)
+            : [],
         pengesahan:
           rawApproval && typeof rawApproval === 'object'
             ? { ...DEFAULT_APPROVAL, ...rawApproval }
@@ -983,6 +992,34 @@ export const api = {
       ? db.classes.filter((c) => c.periodeId === targetPeriodId)
       : [];
 
+    if (!db.criteriaByPeriod || typeof db.criteriaByPeriod !== 'object') {
+      db.criteriaByPeriod = {};
+    }
+    let scopedCriteria = [];
+    if (targetPeriodId && ['koordinator', 'kepala'].includes(realActor.role)) {
+      if (!Array.isArray(db.criteriaByPeriod[targetPeriodId]) || db.criteriaByPeriod[targetPeriodId].length === 0) {
+        const seeded = [
+          { id: `${targetPeriodId}-c1`, periodeId: targetPeriodId, kode: 'C1', nama: 'Wawancara', tipe: 'benefit', bobot: 34, nilaiMaks: 100, urutan: 1, legacyField: 'nilaiWawancara' },
+          { id: `${targetPeriodId}-c2`, periodeId: targetPeriodId, kode: 'C2', nama: 'Latihan', tipe: 'benefit', bobot: 33, nilaiMaks: 100, urutan: 2, legacyField: 'nilaiLatihan' },
+          { id: `${targetPeriodId}-c3`, periodeId: targetPeriodId, kode: 'C3', nama: 'Tugas Besar', tipe: 'benefit', bobot: 33, nilaiMaks: 100, urutan: 3, legacyField: 'nilaiTB' },
+        ];
+        db.criteriaByPeriod[targetPeriodId] = seeded;
+      }
+      scopedCriteria = db.criteriaByPeriod[targetPeriodId];
+      scopedApps.forEach((a) => {
+        if (!a.scores || typeof a.scores !== 'object') {
+          const m = {};
+          scopedCriteria.forEach((c) => {
+            if (c.legacyField && a[c.legacyField] !== '' && a[c.legacyField] !== null && a[c.legacyField] !== undefined) {
+              const n = Number(a[c.legacyField]);
+              if (Number.isFinite(n)) m[c.id] = n;
+            }
+          });
+          a.scores = m;
+        }
+      });
+    }
+
     return {
       resolvedPeriodId: targetPeriodId,
       users: realActor.role === 'admin' ? db.users.map(stripCreds) : [],
@@ -994,6 +1031,7 @@ export const api = {
       mySchedulesMeta: { updatedAt: null, changeReason: '' },
       upgradingSchedules: [],
       interviewers: [],
+      criteria: scopedCriteria,
       pengesahan: getPeriodApproval(db, targetPeriodId),
       honorariumConfig:
         realActor.role === 'kepala' ? getPeriodHonor(db, targetPeriodId) : { ...DEFAULT_HONOR },
@@ -2088,6 +2126,112 @@ export const api = {
     return db.applications[idx];
   },
 
+  /* ---------------- KOORDINATOR: SPK SAW CRITERIA ---------------- */
+  async saveCriteria(items, actor, periodeId = '') {
+    if (!Array.isArray(items) || items.length < 1 || items.length > 10) {
+      throw new Error('Jumlah kriteria harus antara 1 hingga 10.');
+    }
+    let totalBobot = 0;
+    const seen = new Set();
+    const cleanItems = items.map((raw, idx) => {
+      const nama = sanitizeText(raw?.nama, 50);
+      if (!nama) throw new Error(`Nama kriteria baris ${idx + 1} wajib diisi.`);
+      const lower = nama.toLowerCase();
+      if (seen.has(lower)) throw new Error(`Nama kriteria "${nama}" tidak boleh duplikat.`);
+      seen.add(lower);
+      const tipe = raw?.tipe === 'cost' ? 'cost' : 'benefit';
+      const bobot = Number(raw?.bobot);
+      if (!Number.isInteger(bobot) || bobot < 1 || bobot > 100) {
+        throw new Error(`Bobot kriteria "${nama}" harus bilangan bulat 1–100.`);
+      }
+      totalBobot += bobot;
+      const rawMax = raw?.nilaiMaks === '' || raw?.nilaiMaks === undefined || raw?.nilaiMaks === null ? 100 : raw.nilaiMaks;
+      const maxNum = Number(String(rawMax).trim().replace(',', '.'));
+      if (!Number.isFinite(maxNum) || maxNum <= 0 || maxNum > 100000) {
+        throw new Error(`Nilai maks. kriteria "${nama}" harus lebih dari 0 (maks. 100000).`);
+      }
+      return {
+        ...(raw?.id ? { id: String(raw.id) } : {}),
+        nama,
+        tipe,
+        bobot,
+        nilaiMaks: Math.round(maxNum * 100) / 100,
+      };
+    });
+    if (totalBobot !== 100) {
+      throw new Error(`Total bobot seluruh kriteria harus tepat 100% (saat ini ${totalBobot}%).`);
+    }
+
+    if (IS_REMOTE_API) {
+      const res = await http.put('/criteria', {
+        periodeId: periodeId || undefined,
+        items: cleanItems,
+      });
+      const out = res?.data ?? res;
+      return Array.isArray(out) ? out : [];
+    }
+
+    const db = await getDb();
+    const realActor = resolveActor(db, actor);
+    assertPerm(realActor, 'nilai:manage');
+    const targetPeriodId = resolvePeriodId(db, periodeId);
+    if (!targetPeriodId) throw new Error('Buat periode rekrutmen terlebih dahulu.');
+    if (isPeriodApproved(db, targetPeriodId)) {
+      throw new Error('Kriteria penilaian terkunci setelah jadwal periode ini disahkan.');
+    }
+    if (!db.criteriaByPeriod || typeof db.criteriaByPeriod !== 'object') db.criteriaByPeriod = {};
+    const prevList = Array.isArray(db.criteriaByPeriod[targetPeriodId]) ? db.criteriaByPeriod[targetPeriodId] : [];
+    const prevById = new Map(prevList.map((c) => [c.id, c]));
+
+    for (const item of cleanItems) {
+      if (item.id) {
+        let highest = -1;
+        db.applications
+          .filter((a) => a.periodeId === targetPeriodId)
+          .forEach((a) => {
+            const v = a.scores?.[item.id];
+            if (v !== undefined && v !== null && v !== '' && Number(v) > highest) highest = Number(v);
+          });
+        if (highest > item.nilaiMaks) {
+          throw new Error(
+            `Nilai maks. "${item.nama}" (${item.nilaiMaks}) lebih kecil dari nilai tertinggi yang sudah diinput (${highest}).`
+          );
+        }
+      }
+    }
+
+    const nextList = cleanItems.map((item, idx) => ({
+      id: item.id && prevById.has(item.id) ? item.id : generateId('crit'),
+      periodeId: targetPeriodId,
+      kode: `C${idx + 1}`,
+      nama: item.nama,
+      tipe: item.tipe,
+      bobot: item.bobot,
+      nilaiMaks: item.nilaiMaks,
+      urutan: idx + 1,
+      legacyField: item.id ? prevById.get(item.id)?.legacyField : undefined,
+    }));
+    const keptIds = new Set(nextList.map((c) => c.id));
+    db.criteriaByPeriod[targetPeriodId] = nextList;
+    db.applications.forEach((a) => {
+      if (a.periodeId === targetPeriodId && a.scores && typeof a.scores === 'object') {
+        Object.keys(a.scores).forEach((cid) => {
+          if (!keptIds.has(cid)) delete a.scores[cid];
+        });
+      }
+    });
+    const periodName = db.periods.find((p) => p.id === targetPeriodId)?.nama || targetPeriodId;
+    pushAudit(
+      db,
+      realActor,
+      'Atur Kriteria SPK',
+      `${periodName} (${prevList.length} kriteria)`,
+      `${nextList.length} kriteria: ${nextList.map((c) => `${c.kode} ${c.nama} ${c.bobot}%`).join(', ')}`
+    );
+    writeLocalDb(db);
+    return nextList;
+  },
+
   /* ---------------- KOORDINATOR: GRADES (FR-07, FR-14, PER PERIOD) ---------------- */
   async updateGrade(appId, updates, actor) {
     if (!updates || typeof updates !== 'object') {
@@ -2095,6 +2239,26 @@ export const api = {
     }
     const cleanUpdates = {};
     for (const key of Object.keys(updates)) {
+      if (key === 'scores') {
+        const val = updates.scores;
+        if (!val || typeof val !== 'object' || Array.isArray(val)) {
+          throw new Error('Format skor kriteria tidak valid.');
+        }
+        const cleanScores = {};
+        for (const [cid, rawScore] of Object.entries(val)) {
+          if (rawScore === '' || rawScore === null || rawScore === undefined) {
+            cleanScores[cid] = '';
+          } else {
+            const num = Number(String(rawScore).trim().replace(',', '.'));
+            if (!Number.isFinite(num) || num < 0 || num > 100000) {
+              throw new Error('Nilai kriteria harus berupa angka valid.');
+            }
+            cleanScores[cid] = Math.round(num * 100) / 100;
+          }
+        }
+        if (Object.keys(cleanScores).length > 0) cleanUpdates.scores = cleanScores;
+        continue;
+      }
       if (!ALLOWED_GRADE_FIELDS.includes(key)) {
         throw new Error(`Field "${key}" tidak diizinkan diubah.`);
       }
@@ -2135,7 +2299,28 @@ export const api = {
       throw new Error('Hanya peserta terverifikasi yang dapat dinilai.');
     }
 
-    const next = { ...prev, ...cleanUpdates };
+    const nextScores = { ...(prev.scores && typeof prev.scores === 'object' ? prev.scores : {}) };
+    const restUpdates = { ...cleanUpdates };
+    if (cleanUpdates.scores) {
+      const periodCrits = db.criteriaByPeriod?.[prev.periodeId] || [];
+      const critById = new Map(periodCrits.map((c) => [c.id, c]));
+      for (const [cid, val] of Object.entries(cleanUpdates.scores)) {
+        const crit = critById.get(cid);
+        if (!crit) throw new Error('Kriteria penilaian tidak ditemukan.');
+        if (val === '') {
+          delete nextScores[cid];
+          if (crit.legacyField) restUpdates[crit.legacyField] = '';
+        } else {
+          const maxVal = Number(crit.nilaiMaks) || 100;
+          if (val > maxVal) throw new Error(`Nilai "${crit.nama}" maksimal ${maxVal}.`);
+          nextScores[cid] = val;
+          if (crit.legacyField) restUpdates[crit.legacyField] = Math.min(100, Math.round(val));
+        }
+      }
+      delete restUpdates.scores;
+    }
+
+    const next = { ...prev, ...restUpdates, scores: nextScores };
     if ('statusKelulusan' in cleanUpdates && cleanUpdates.statusKelulusan !== prev.statusKelulusan) {
       next.diumumkan = false;
       if (cleanUpdates.statusKelulusan === '') {

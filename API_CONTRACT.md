@@ -83,8 +83,10 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 | `POST` | `/upgrading-schedules` | `koordinator` | `{ periodeId?, judul?, tanggal, jamMulai, jamSelesai, ruang?, catatan?, confirmConflict? }` *(Senin–Minggu; terkunci jika `Disahkan`)* | Sesi upgrading baru |
 | `PATCH` | `/upgrading-schedules/:id` | `koordinator` | Sama seperti `POST` | Sesi upgrading diperbarui |
 | `DELETE` | `/upgrading-schedules/:id` | `koordinator` | — | `204 No Content` |
+| `GET` | `/criteria?periodeId=` | `koordinator`, `kepala` | Query opsional `periodeId` | Array kriteria SAW periode (`id`, `kode`, `nama`, `tipe`, `bobot`, `nilaiMaks`, `urutan`) |
+| `PUT` | `/criteria` | `koordinator` | `{ periodeId?, items: [{ id?, nama, tipe, bobot, nilaiMaks? }] }` *(1–10 kriteria, total `bobot` wajib `100%`, terkunci jika `Disahkan`)* | Array kriteria diperbarui |
 | `PATCH` | `/applications/:id/interview-confirm` | `mahasiswa` | `{ konfirmasi: "Hadir" \| "Reschedule" }` | Lamaran diperbarui |
-| `PATCH` | `/applications/:id/grades` | `koordinator` | `{ nilaiWawancara?, nilaiLatihan?, nilaiTB?, statusKelulusan? }` | Lamaran diperbarui |
+| `PATCH` | `/applications/:id/grades` | `koordinator` | `{ scores?: { [criterionId]: number \| "" }, statusKelulusan?, nilaiWawancara?, nilaiLatihan?, nilaiTB? }` *(mendukung skor dinamis desimal hingga 2 angka sesuai `nilaiMaks` kriteria)* | Lamaran diperbarui |
 | `POST` | `/applications/announce` | `koordinator` | `{ periodeId? }` | — |
 
 ### 5. Pemilihan Jadwal Mengajar (`FR-08`, `FR-09`, `NFR-09`)

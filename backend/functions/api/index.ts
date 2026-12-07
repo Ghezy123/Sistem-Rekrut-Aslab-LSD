@@ -23,6 +23,7 @@ import {
   mapApproval,
   mapAuditLog,
   mapClass,
+  mapCriterion,
   mapHonor,
   mapPeriod,
   mapUpgradingSchedule,
@@ -2043,6 +2044,89 @@ async function handleRequest(req: Request): Promise<Response> {
     return noContentResponse(origin);
   }
 
+  /* 3C. SPK (SAW) CRITERIA PER PERIOD */
+  if (method === 'GET' && path === '/criteria') {
+    await requireAuth(req, ['koordinator', 'kepala']);
+    const targetPid = await resolvePeriodId(db, url.searchParams.get('periodeId'));
+    if (!targetPid) return jsonResponse(origin, []);
+    const { data, error } = await db
+      .from('period_criteria')
+      .select('id, periode_id, kode, nama, tipe, bobot, nilai_maks, urutan')
+      .eq('periode_id', targetPid)
+      .order('urutan', { ascending: true })
+      .limit(20);
+    if (error) throwPgError(error);
+    return jsonResponse(origin, (data || []).map(mapCriterion));
+  }
+
+  if (method === 'PUT' && path === '/criteria') {
+    const { user: actor } = await requireAuth(req, ['koordinator']);
+    const body = await readJsonBody(req);
+    const targetPid = await resolvePeriodId(
+      db,
+      body.periodeId === undefined || body.periodeId === null ? null : String(body.periodeId)
+    );
+    if (!targetPid) {
+      throw new HttpError('Buat periode rekrutmen terlebih dahulu.', 422);
+    }
+    if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 10) {
+      throw new HttpError('Jumlah kriteria harus antara 1 hingga 10.', 400);
+    }
+    let totalBobot = 0;
+    const seenNames = new Set<string>();
+    const cleanItems = body.items.map((raw, idx) => {
+      const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+      const id = obj.id ? assertUuidParam(String(obj.id), `ID kriteria baris ${idx + 1}`) : '';
+      const nama = sanitizeText(obj.nama, 50);
+      if (!nama) throw new HttpError(`Nama kriteria baris ${idx + 1} wajib diisi.`, 400);
+      const lower = nama.toLowerCase();
+      if (seenNames.has(lower)) {
+        throw new HttpError(`Nama kriteria "${nama}" tidak boleh duplikat.`, 409);
+      }
+      seenNames.add(lower);
+      const tipe = String(obj.tipe || 'benefit').trim().toLowerCase();
+      if (tipe !== 'benefit' && tipe !== 'cost') {
+        throw new HttpError(`Tipe kriteria "${nama}" harus benefit atau cost.`, 400);
+      }
+      const bobot = parseStrictInt(
+        obj.bobot,
+        1,
+        100,
+        `Bobot kriteria "${nama}" harus bilangan bulat antara 1 hingga 100.`
+      );
+      totalBobot += bobot;
+      const rawMax =
+        obj.nilaiMaks === undefined || obj.nilaiMaks === null || obj.nilaiMaks === ''
+          ? 100
+          : obj.nilaiMaks;
+      const numMax =
+        typeof rawMax === 'number' ? rawMax : Number(String(rawMax).trim().replace(',', '.'));
+      if (!Number.isFinite(numMax) || numMax <= 0 || numMax > 100000) {
+        throw new HttpError(
+          `Nilai maksimum kriteria "${nama}" harus antara 0,01 hingga 100000.`,
+          400
+        );
+      }
+      const nilaiMaks = Math.round(numMax * 100) / 100;
+      return { ...(id ? { id } : {}), nama, tipe, bobot, nilaiMaks };
+    });
+    if (totalBobot !== 100) {
+      throw new HttpError(
+        `Total bobot seluruh kriteria harus tepat 100% (saat ini ${totalBobot}%).`,
+        422
+      );
+    }
+    const { data, error } = await db.rpc('save_period_criteria_atomic', {
+      p_periode_id: targetPid,
+      p_items: cleanItems,
+      p_actor_id: actor.id,
+      p_actor_name: actor.nama,
+      p_actor_role: actor.role,
+    });
+    if (error) throwPgError(error);
+    return jsonResponse(origin, Array.isArray(data) ? data : []);
+  }
+
   /* 4. APPLICATIONS & PDF STREAMING */
   if (method === 'GET' && path === '/applications/me') {
     const { user: actor } = await requireAuth(req, ['mahasiswa']);
@@ -2790,8 +2874,88 @@ async function handleRequest(req: Request): Promise<Response> {
 
     const dbUpdates: Record<string, unknown> = {};
     const auditPayload: Record<string, number | string> = {};
+    const deleteScoreIds: string[] = [];
+    const upsertScoreRows: Array<{
+      application_id: string;
+      criterion_id: string;
+      nilai: number;
+      updated_at: string;
+    }> = [];
 
     for (const key of keys) {
+      if (key === 'scores') {
+        const val = body.scores;
+        if (!val || typeof val !== 'object' || Array.isArray(val)) {
+          throw new HttpError('Format skor kriteria tidak valid.', 400);
+        }
+        const entries = Object.entries(val as Record<string, unknown>);
+        if (entries.length > 20) {
+          throw new HttpError('Jumlah skor melebihi batas maksimum.', 400);
+        }
+        if (entries.length === 0) continue;
+        const { data: critRows, error: critErr } = await db
+          .from('period_criteria')
+          .select('id, kode, nama, nilai_maks, legacy_field')
+          .eq('periode_id', prev.periode_id);
+        if (critErr) throwPgError(critErr);
+        const critById = new Map<
+          string,
+          { id: string; kode: string; nama: string; nilai_maks: number | string; legacy_field: string | null }
+        >();
+        // deno-lint-ignore no-explicit-any
+        for (const c of (critRows || []) as any[]) {
+          critById.set(String(c.id), c);
+        }
+        const nowIso = new Date().toISOString();
+        for (const [rawCid, rawScore] of entries) {
+          const cid = assertUuidParam(rawCid, 'ID kriteria');
+          const crit = critById.get(cid);
+          if (!crit) {
+            throw new HttpError('Kriteria penilaian tidak ditemukan pada periode ini.', 404);
+          }
+          const legacyCol =
+            crit.legacy_field === 'nilaiWawancara'
+              ? 'nilai_wawancara'
+              : crit.legacy_field === 'nilaiLatihan'
+              ? 'nilai_latihan'
+              : crit.legacy_field === 'nilaiTB'
+              ? 'nilai_tb'
+              : null;
+          if (
+            rawScore === '' ||
+            rawScore === null ||
+            rawScore === undefined ||
+            (typeof rawScore === 'string' && rawScore.trim() === '')
+          ) {
+            deleteScoreIds.push(cid);
+            auditPayload[String(crit.kode)] = '';
+            if (legacyCol) dbUpdates[legacyCol] = null;
+          } else {
+            const maxVal = Number(crit.nilai_maks) || 100;
+            const parsedNum =
+              typeof rawScore === 'number'
+                ? rawScore
+                : Number(String(rawScore).trim().replace(',', '.'));
+            if (!Number.isFinite(parsedNum) || parsedNum < 0 || parsedNum > maxVal) {
+              throw new HttpError(
+                `Nilai "${crit.nama}" harus antara 0 hingga ${maxVal}.`,
+                400
+              );
+            }
+            const rounded = Math.round(parsedNum * 100) / 100;
+            upsertScoreRows.push({
+              application_id: appId,
+              criterion_id: cid,
+              nilai: rounded,
+              updated_at: nowIso,
+            });
+            auditPayload[String(crit.kode)] = rounded;
+            if (legacyCol) dbUpdates[legacyCol] = Math.min(100, Math.max(0, Math.round(rounded)));
+          }
+        }
+        continue;
+      }
+
       if (!(ALLOWED_GRADE_FIELDS as readonly string[]).includes(key)) {
         const safeKey = sanitizeText(key, 40) || 'unknown';
         throw new HttpError(`Field "${safeKey}" tidak diizinkan diubah.`, 400);
@@ -2834,9 +2998,26 @@ async function handleRequest(req: Request): Promise<Response> {
       }
     }
 
+    if (deleteScoreIds.length > 0) {
+      const { error: delScErr } = await db
+        .from('application_scores')
+        .delete()
+        .eq('application_id', appId)
+        .in('criterion_id', deleteScoreIds);
+      if (delScErr) throwPgError(delScErr);
+    }
+    if (upsertScoreRows.length > 0) {
+      const { error: upsScErr } = await db
+        .from('application_scores')
+        .upsert(upsertScoreRows, { onConflict: 'application_id,criterion_id' });
+      if (upsScErr) throwPgError(upsScErr);
+    }
+
     // Update application FIRST (C-03), THEN remove teaching schedules if demoted from Lulus
-    const { error: updErr } = await db.from('applications').update(dbUpdates).eq('id', appId);
-    if (updErr) throwPgError(updErr);
+    if (Object.keys(dbUpdates).length > 0) {
+      const { error: updErr } = await db.from('applications').update(dbUpdates).eq('id', appId);
+      if (updErr) throwPgError(updErr);
+    }
 
     if (
       prev.status_kelulusan === 'Lulus' &&

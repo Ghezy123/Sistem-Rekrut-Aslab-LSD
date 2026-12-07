@@ -1,47 +1,44 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Save, Download, Lock } from 'lucide-react';
+import {
+  Search,
+  Save,
+  Download,
+  Lock,
+  SlidersHorizontal,
+  Calculator,
+} from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import { StatusBadge, Avatar, EmptyState, ConfirmModal } from '../../components/UI';
+import CriteriaModal from '../../components/CriteriaModal';
+import SawDetailModal from '../../components/SawDetailModal';
 import { useApp } from '../../context/AppContext';
 import { escapeCsvCell, downloadCsvFile } from '../../utils/security';
+import {
+  computeSaw,
+  formatRawScore,
+  formatSawScore,
+  parseCriterionScore,
+} from '../../utils/saw';
 
-function parseScore(raw) {
-  if (raw === '' || raw === null || raw === undefined) return '';
-  const num = Number(raw);
-  if (!Number.isFinite(num)) return null;
-  return Math.max(0, Math.min(100, Math.round(num)));
-}
+const DECIMAL_INPUT_RE = /^\d{0,6}([.,]\d{0,2})?$/;
 
-function calcFinalScore(w, l, tb) {
-  if (
-    w === '' ||
-    w === null ||
-    w === undefined ||
-    l === '' ||
-    l === null ||
-    l === undefined ||
-    tb === '' ||
-    tb === null ||
-    tb === undefined
-  ) {
-    return null;
-  }
-  const n1 = Number(w);
-  const n2 = Number(l);
-  const n3 = Number(tb);
-  if (![n1, n2, n3].every(Number.isFinite)) return null;
-  if (n1 < 0 || n1 > 100 || n2 < 0 || n2 > 100 || n3 < 0 || n3 > 100) return null;
-  return Math.round((n1 + n2 + n3) / 3);
+function readCommittedScore(app, criterion) {
+  const v = app?.scores?.[criterion.id];
+  if (v === '' || v === null || v === undefined) return '';
+  const num = Number(v);
+  return Number.isFinite(num) ? num : '';
 }
 
 export default function InputNilaiPage() {
   const {
     applicants,
+    criteria,
     selectedPeriod,
     selectedPeriodId,
     loading,
     pengesahan,
     hasilDiumumkan,
+    saveCriteria,
     updateApplicantGrade,
     announceResults,
     showToast,
@@ -50,40 +47,69 @@ export default function InputNilaiPage() {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('Semua');
   const [sortBy, setSortBy] = useState('nama');
+  const [criteriaModalOpen, setCriteriaModalOpen] = useState(false);
+  const [sawDetailOpen, setSawDetailOpen] = useState(false);
   const [confirmAnnounce, setConfirmAnnounce] = useState(false);
   const [demoteTarget, setDemoteTarget] = useState(null); // { app, nextStatus }
   const [busyToolbar, setBusyToolbar] = useState(false);
 
-  // Local draft map `${appId}:${field}` -> string so typing stays responsive & audit log isn't spammed
+  // Local draft map `${appId}:${criterionId}` -> string for lag-free decimal editing
   const [drafts, setDrafts] = useState({});
   const draftSeqRef = useRef(new Map());
   const inFlightRef = useRef(new Set());
+
+  const criteriaKey = useMemo(
+    () => (criteria || []).map((c) => `${c.id}:${c.nilaiMaks}`).join('|'),
+    [criteria]
+  );
 
   useEffect(() => {
     setDrafts({});
     setQuery('');
     setStatusFilter('Semua');
+    setCriteriaModalOpen(false);
+    setSawDetailOpen(false);
     setConfirmAnnounce(false);
     setDemoteTarget(null);
     draftSeqRef.current.clear();
   }, [selectedPeriodId]);
 
-  const isLocked = pengesahan.status === 'Disahkan';
+  useEffect(() => {
+    // Drop drafts pointing to deleted criteria without discarding unrelated typing
+    const validIds = new Set((criteria || []).map((c) => c.id));
+    setDrafts((prev) => {
+      let changed = false;
+      const next = {};
+      for (const [k, v] of Object.entries(prev)) {
+        const cid = k.slice(k.indexOf(':') + 1);
+        if (validIds.has(cid)) next[k] = v;
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [criteriaKey, criteria]);
 
-  const getScoreValue = (a, field) => {
-    const key = `${a.id}:${field}`;
-    return key in drafts ? drafts[key] : a[field] ?? '';
+  const isLocked = pengesahan.status === 'Disahkan';
+  const criterionById = useMemo(
+    () => new Map((criteria || []).map((c) => [c.id, c])),
+    [criteria]
+  );
+
+  const getScoreDisplay = (app, criterion) => {
+    const key = `${app.id}:${criterion.id}`;
+    if (key in drafts) return drafts[key];
+    const committed = readCommittedScore(app, criterion);
+    return committed === '' ? '' : formatRawScore(committed);
   };
 
-  const handleDraftChange = (appId, field, raw) => {
-    const key = `${appId}:${field}`;
+  const handleDraftChange = (appId, criterionId, raw) => {
+    const key = `${appId}:${criterionId}`;
     draftSeqRef.current.set(key, (draftSeqRef.current.get(key) || 0) + 1);
     if (raw === '') {
       setDrafts((prev) => ({ ...prev, [key]: '' }));
       return;
     }
-    if (!/^\d{0,3}$/.test(raw)) return;
-    // Allow natural multi-digit editing without mid-keystroke jump to 100; clamp safely on blur/flush
+    if (!DECIMAL_INPUT_RE.test(raw)) return;
     setDrafts((prev) => ({ ...prev, [key]: raw }));
   };
 
@@ -95,14 +121,15 @@ export default function InputNilaiPage() {
     return promise;
   };
 
-  const commitDraft = async (app, field) => {
-    const key = `${app.id}:${field}`;
+  const commitDraft = async (app, criterion) => {
+    const key = `${app.id}:${criterion.id}`;
     if (!(key in drafts)) return;
     const rawVal = drafts[key];
     const seq = draftSeqRef.current.get(key) || 0;
-    const parsed = parseScore(rawVal);
+    const parsed = parseCriterionScore(rawVal, criterion.nilaiMaks);
+    const committed = readCommittedScore(app, criterion);
 
-    if (parsed === null || parsed === (app[field] ?? '')) {
+    if (parsed === null || parsed === committed) {
       setDrafts((prev) => {
         if ((draftSeqRef.current.get(key) || 0) !== seq) return prev;
         const next = { ...prev };
@@ -112,12 +139,12 @@ export default function InputNilaiPage() {
       return;
     }
 
-    // Keep clamped value visible while PATCH is in flight so UI never flashes stale score
     setDrafts((prev) =>
-      (draftSeqRef.current.get(key) || 0) === seq ? { ...prev, [key]: String(parsed) } : prev
+      (draftSeqRef.current.get(key) || 0) === seq
+        ? { ...prev, [key]: parsed === '' ? '' : formatRawScore(parsed) }
+        : prev
     );
-    const req = trackInFlight(updateApplicantGrade(app.id, field, parsed));
-    await req;
+    await trackInFlight(updateApplicantGrade(app.id, { scores: { [criterion.id]: parsed } }));
     setDrafts((prev) => {
       if ((draftSeqRef.current.get(key) || 0) !== seq) return prev;
       const next = { ...prev };
@@ -132,19 +159,24 @@ export default function InputNilaiPage() {
     const seqSnapshot = new Map();
 
     entries.forEach(([key, raw]) => {
-      const [appId, field] = key.split(':');
-      const parsed = parseScore(raw);
+      const sep = key.indexOf(':');
+      if (sep <= 0) return;
+      const appId = key.slice(0, sep);
+      const cid = key.slice(sep + 1);
+      const criterion = criterionById.get(cid);
       seqSnapshot.set(key, draftSeqRef.current.get(key) || 0);
+      if (!criterion) return;
+      const parsed = parseCriterionScore(raw, criterion.nilaiMaks);
       if (parsed === null) return;
       const app = applicants.find((a) => a.id === appId);
-      if (!app || parsed === (app[field] ?? '')) return;
+      if (!app || parsed === readCommittedScore(app, criterion)) return;
       if (!grouped.has(appId)) grouped.set(appId, {});
-      grouped.get(appId)[field] = parsed;
+      grouped.get(appId)[cid] = parsed;
     });
 
     const tasks = [];
-    for (const [appId, patch] of grouped.entries()) {
-      tasks.push(trackInFlight(updateApplicantGrade(appId, patch)));
+    for (const [appId, scoresPatch] of grouped.entries()) {
+      tasks.push(trackInFlight(updateApplicantGrade(appId, { scores: scoresPatch })));
     }
     if (tasks.length > 0) await Promise.allSettled(tasks);
     if (inFlightRef.current.size > 0) {
@@ -171,6 +203,37 @@ export default function InputNilaiPage() {
     trackInFlight(updateApplicantGrade(app.id, 'statusKelulusan', nextStatus));
   };
 
+  // Live SAW reflects in-progress typing immediately; committed SAW stabilizes sort order mid-typing
+  const sawLive = useMemo(
+    () =>
+      computeSaw(applicants, criteria, (app, c) => {
+        const key = `${app.id}:${c.id}`;
+        if (key in drafts) {
+          const parsed = parseCriterionScore(drafts[key], c.nilaiMaks);
+          return parsed === null ? '' : parsed;
+        }
+        return readCommittedScore(app, c);
+      }),
+    [applicants, criteria, drafts]
+  );
+
+  const sawCommitted = useMemo(
+    () => computeSaw(applicants, criteria, readCommittedScore),
+    [applicants, criteria]
+  );
+
+  const statusCounts = useMemo(() => {
+    let verified = 0;
+    let waiting = 0;
+    let rejected = 0;
+    for (const a of applicants) {
+      if (a.statusBerkas === 'Terverifikasi') verified += 1;
+      else if (a.statusBerkas === 'Menunggu Verifikasi') waiting += 1;
+      else if (a.statusBerkas === 'Tidak Lolos') rejected += 1;
+    }
+    return { all: applicants.length, verified, waiting, rejected };
+  }, [applicants]);
+
   const q = query.trim().toLowerCase();
   const filtered = useMemo(() => {
     const base = applicants.filter((a) => {
@@ -180,15 +243,42 @@ export default function InputNilaiPage() {
     });
 
     return [...base].sort((a, b) => {
-      if (sortBy === 'nilai') {
-        const fa = calcFinalScore(a.nilaiWawancara, a.nilaiLatihan, a.nilaiTB) ?? -1;
-        const fb = calcFinalScore(b.nilaiWawancara, b.nilaiLatihan, b.nilaiTB) ?? -1;
-        return fb - fa;
+      if (sortBy === 'peringkat') {
+        const sa = sawCommitted.byAppId.get(a.id)?.score ?? -1;
+        const sb = sawCommitted.byAppId.get(b.id)?.score ?? -1;
+        if (Math.round(sb * 1_000_000) !== Math.round(sa * 1_000_000)) return sb - sa;
+        return a.nama.localeCompare(b.nama, 'id');
       }
       if (sortBy === 'nim') return a.nim.localeCompare(b.nim);
-      return a.nama.localeCompare(b.nama);
+      return a.nama.localeCompare(b.nama, 'id');
     });
-  }, [applicants, q, statusFilter, sortBy]);
+  }, [applicants, q, statusFilter, sortBy, sawCommitted]);
+
+  const handleOpenCriteria = async () => {
+    if (busyToolbar || loading) return;
+    if (Object.keys(drafts).length > 0) {
+      setBusyToolbar(true);
+      try {
+        await flushAllDrafts();
+      } finally {
+        setBusyToolbar(false);
+      }
+    }
+    setCriteriaModalOpen(true);
+  };
+
+  const handleOpenSawDetail = async () => {
+    if (busyToolbar || loading) return;
+    if (Object.keys(drafts).length > 0) {
+      setBusyToolbar(true);
+      try {
+        await flushAllDrafts();
+      } finally {
+        setBusyToolbar(false);
+      }
+    }
+    setSawDetailOpen(true);
+  };
 
   const handleExportCsv = async () => {
     if (filtered.length === 0 || busyToolbar || loading) return;
@@ -196,48 +286,54 @@ export default function InputNilaiPage() {
     try {
       const snapshotDrafts = { ...drafts };
       await flushAllDrafts();
+
+      const readSnapshot = (app, c) => {
+        const key = `${app.id}:${c.id}`;
+        if (key in snapshotDrafts) {
+          const parsed = parseCriterionScore(snapshotDrafts[key], c.nilaiMaks);
+          return parsed === null ? '' : parsed;
+        }
+        return readCommittedScore(app, c);
+      };
+      const sawExport = computeSaw(applicants, criteria, readSnapshot);
+
       const headers = [
+        'Peringkat',
         'NIM',
         'Nama',
         'Status Berkas',
-        'Wawancara',
-        'Latihan',
-        'Tugas Besar',
-        'Nilai Akhir',
+        ...criteria.map(
+          (c) => `${c.kode} ${c.nama} (${c.bobot}% ${c.tipe === 'cost' ? 'Cost' : 'Benefit'})`
+        ),
+        'Skor SAW',
         'Kelulusan',
       ];
-      const readScore = (a, field) => {
-        const key = `${a.id}:${field}`;
-        if (key in snapshotDrafts) {
-          const parsed = parseScore(snapshotDrafts[key]);
-          return parsed === null ? '' : parsed;
-        }
-        return a[field] ?? '';
-      };
+
       const lines = [
         headers.map(escapeCsvCell).join(','),
         ...filtered.map((a) => {
-          const vw = readScore(a, 'nilaiWawancara');
-          const vl = readScore(a, 'nilaiLatihan');
-          const vtb = readScore(a, 'nilaiTB');
+          const res = sawExport.byAppId.get(a.id);
           return [
+            res?.rank ?? '',
             a.nim,
             a.nama,
             a.statusBerkas,
-            vw,
-            vl,
-            vtb,
-            calcFinalScore(vw, vl, vtb) ?? '',
+            ...criteria.map((c) => {
+              const v = readSnapshot(a, c);
+              return v === '' ? '' : v;
+            }),
+            res?.score !== null && res?.score !== undefined ? Number(res.score.toFixed(4)) : '',
             a.statusKelulusan || 'Belum ditetapkan',
           ]
             .map(escapeCsvCell)
             .join(',');
         }),
       ];
+
       const periodSlug = (selectedPeriod?.nama || 'rekrutaslab')
         .replace(/[^\w-]/g, '_')
         .slice(0, 48);
-      downloadCsvFile(`rekap-nilai-${periodSlug}.csv`, lines);
+      downloadCsvFile(`rekap-nilai-saw-${periodSlug}.csv`, lines);
       showToast('CSV rekap nilai diunduh.');
     } finally {
       setBusyToolbar(false);
@@ -254,28 +350,23 @@ export default function InputNilaiPage() {
   );
   const pendingAnnounceCount = pendingAnnounceList.length;
   const incompleteCount = readyList.filter(
-    (a) => calcFinalScore(a.nilaiWawancara, a.nilaiLatihan, a.nilaiTB) === null
+    (a) => !sawLive.byAppId.get(a.id)?.complete
   ).length;
+
+  const isExceedingMax = (valStr, maxScore) => {
+    if (valStr === '' || valStr === null || valStr === undefined) return false;
+    const n = Number(String(valStr).replace(',', '.'));
+    return Number.isFinite(n) && n > (Number(maxScore) || 100);
+  };
 
   return (
     <DashboardLayout
       role="koordinator"
       title="Rekap Nilai"
-      subtitle={selectedPeriod?.nama ? `Periode ${selectedPeriod.nama}` : undefined}
+      subtitle={selectedPeriod?.nama ? `Periode ${selectedPeriod.nama} · SPK SAW` : undefined}
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge status={hasilDiumumkan ? 'Diumumkan' : 'Draf'} showDot />
-          {filtered.length > 0 && (
-            <button
-              type="button"
-              disabled={busyToolbar || loading}
-              onClick={handleExportCsv}
-              className="btn-outline"
-            >
-              <Download className="h-4 w-4" />
-              CSV
-            </button>
-          )}
           <button
             type="button"
             disabled={pendingAnnounceCount === 0 || isLocked || loading || busyToolbar}
@@ -314,9 +405,9 @@ export default function InputNilaiPage() {
           </div>
         )}
 
-        {/* Toolbar — strictly fits 360px mobile without horizontal overflow */}
-        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <div className="relative w-full md:max-w-sm">
+        {/* Toolbar — compact & calm */}
+        <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
+          <div className="relative w-full xl:max-w-xs">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
             <input
               type="search"
@@ -327,28 +418,65 @@ export default function InputNilaiPage() {
               className="input-field pl-10"
             />
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0">
+
+          <div className="flex flex-wrap items-center gap-2">
             <select
               aria-label="Filter status berkas"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="input-field min-w-0 sm:w-40"
+              className="input-field min-w-0 flex-1 sm:w-44 sm:flex-none"
             >
-              <option value="Semua">Semua Status</option>
-              <option value="Terverifikasi">Terverifikasi</option>
-              <option value="Menunggu Verifikasi">Menunggu</option>
-              <option value="Tidak Lolos">Tidak Lolos</option>
+              <option value="Semua">Semua Status ({statusCounts.all})</option>
+              <option value="Terverifikasi">Terverifikasi ({statusCounts.verified})</option>
+              <option value="Menunggu Verifikasi">Menunggu ({statusCounts.waiting})</option>
+              <option value="Tidak Lolos">Tidak Lolos ({statusCounts.rejected})</option>
             </select>
+
             <select
               aria-label="Urutkan"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
-              className="input-field min-w-0 sm:w-36"
+              className="input-field min-w-0 flex-1 sm:w-40 sm:flex-none"
             >
               <option value="nama">Urut: Nama</option>
+              <option value="peringkat">Urut: Peringkat</option>
               <option value="nim">Urut: NIM</option>
-              <option value="nilai">Urut: Nilai</option>
             </select>
+
+            <button
+              type="button"
+              disabled={!selectedPeriod || loading || busyToolbar}
+              onClick={handleOpenCriteria}
+              className="btn-outline"
+              title={isLocked ? 'Lihat kriteria penilaian' : 'Atur kriteria & bobot SAW'}
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              Kriteria
+            </button>
+
+            <button
+              type="button"
+              disabled={!selectedPeriod || criteria.length === 0 || loading || busyToolbar}
+              onClick={handleOpenSawDetail}
+              className="btn-outline"
+              title="Lihat detail matriks & normalisasi SAW"
+            >
+              <Calculator className="h-4 w-4" />
+              SAW
+            </button>
+
+            {filtered.length > 0 && (
+              <button
+                type="button"
+                disabled={busyToolbar || loading}
+                onClick={handleExportCsv}
+                className="btn-outline w-10 px-0"
+                title="Unduh CSV rekap nilai"
+                aria-label="Unduh CSV rekap nilai"
+              >
+                <Download className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -365,25 +493,33 @@ export default function InputNilaiPage() {
           <>
             {/* Desktop Table */}
             <section className="card hidden overflow-x-auto lg:block">
-              <table className="w-full min-w-[820px] text-left">
+              <table className="w-full min-w-[780px] text-left">
                 <thead className="table-head">
                   <tr>
                     <th className="px-6 py-3 font-semibold">Mahasiswa</th>
                     <th className="px-3 py-3 font-semibold">Berkas</th>
-                    <th className="px-2.5 py-3 text-center font-semibold">Wawancara</th>
-                    <th className="px-2.5 py-3 text-center font-semibold">Latihan</th>
-                    <th className="px-2.5 py-3 text-center font-semibold">Tugas Besar</th>
-                    <th className="px-3 py-3 text-center font-semibold">Akhir</th>
+                    {criteria.map((c) => (
+                      <th
+                        key={c.id}
+                        className="px-2.5 py-2.5 text-center font-semibold"
+                        title={`${c.kode} · ${c.nama} (${c.tipe === 'cost' ? 'Cost' : 'Benefit'}, bobot ${c.bobot}%, maks. ${formatRawScore(c.nilaiMaks)})`}
+                      >
+                        <div className="mx-auto max-w-[108px] truncate">{c.nama}</div>
+                        <div className="tabular mt-0.5 text-[10px] font-medium normal-case text-[var(--ink-muted)]">
+                          {c.bobot}%{c.tipe === 'cost' ? ' · Cost' : ''}
+                        </div>
+                      </th>
+                    ))}
+                    <th className="px-3 py-3 text-center font-semibold">Skor</th>
+                    <th className="w-16 px-2.5 py-3 text-center font-semibold">Rank</th>
                     <th className="px-6 py-3 text-right font-semibold">Kelulusan</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-default)]">
                   {filtered.map((a) => {
-                    const vw = getScoreValue(a, 'nilaiWawancara');
-                    const vl = getScoreValue(a, 'nilaiLatihan');
-                    const vtb = getScoreValue(a, 'nilaiTB');
-                    const finalScore = calcFinalScore(vw, vl, vtb);
+                    const sawRow = sawLive.byAppId.get(a.id);
                     const disabled = isLocked || a.statusBerkas !== 'Terverifikasi';
+                    const hasScore = sawRow?.score !== null && sawRow?.score !== undefined;
                     return (
                       <tr key={a.id} className="transition hover:bg-[var(--bg-canvas)]">
                         <td className="px-6 py-3.5">
@@ -406,37 +542,63 @@ export default function InputNilaiPage() {
                             }
                           />
                         </td>
-                        {[
-                          { field: 'nilaiWawancara', label: 'Wawancara', val: vw },
-                          { field: 'nilaiLatihan', label: 'Latihan', val: vl },
-                          { field: 'nilaiTB', label: 'Tugas Besar', val: vtb },
-                        ].map(({ field, label, val }) => (
-                          <td key={field} className="px-2.5 py-3.5 text-center">
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              maxLength={3}
-                              disabled={disabled}
-                              aria-label={`${label} ${a.nama}`}
-                              value={val}
-                              placeholder="—"
-                              onChange={(e) => handleDraftChange(a.id, field, e.target.value)}
-                              onBlur={() => commitDraft(a, field)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') e.currentTarget.blur();
-                              }}
-                              className={`input-field tabular mx-auto min-h-[36px] w-16 rounded-lg px-2 py-1 text-center text-xs font-semibold ${
-                                val !== '' && Number(val) > 100
-                                  ? 'border-[var(--status-warn-border)] bg-[var(--status-warn-bg)]'
-                                  : ''
-                              }`}
-                            />
-                          </td>
-                        ))}
+                        {criteria.map((c) => {
+                          const val = getScoreDisplay(a, c);
+                          const over = isExceedingMax(val, c.nilaiMaks);
+                          return (
+                            <td key={c.id} className="px-2 py-3.5 text-center">
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                maxLength={8}
+                                disabled={disabled}
+                                aria-label={`${c.nama} ${a.nama}`}
+                                value={val}
+                                placeholder="—"
+                                onChange={(e) => handleDraftChange(a.id, c.id, e.target.value)}
+                                onBlur={() => commitDraft(a, c)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') e.currentTarget.blur();
+                                }}
+                                className={`input-field tabular mx-auto min-h-[36px] w-16 rounded-lg px-2 py-1 text-center text-xs font-semibold ${
+                                  over
+                                    ? 'border-[var(--status-warn-border)] bg-[var(--status-warn-bg)]'
+                                    : ''
+                                }`}
+                              />
+                            </td>
+                          );
+                        })}
                         <td className="px-3 py-3.5 text-center">
-                          <span className="tabular inline-flex min-h-[36px] min-w-[44px] items-center justify-center rounded-lg bg-[var(--accent-soft)] px-2.5 text-[13px] font-bold text-[var(--accent-primary)]">
-                            {finalScore ?? '—'}
+                          <span
+                            title={
+                              hasScore
+                                ? `Skor SAW: ${formatSawScore(sawRow.score, 4)}`
+                                : 'Lengkapi semua nilai kriteria'
+                            }
+                            className={`tabular inline-flex min-h-[36px] min-w-[56px] items-center justify-center rounded-lg px-2.5 text-xs font-bold ${
+                              hasScore
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                                : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)]'
+                            }`}
+                          >
+                            {hasScore ? formatSawScore(sawRow.score, 3) : '—'}
                           </span>
+                        </td>
+                        <td className="px-2.5 py-3.5 text-center">
+                          {sawRow?.rank ? (
+                            <span
+                              className={`tabular text-xs ${
+                                sawRow.rank === 1
+                                  ? 'font-bold text-[var(--accent-primary)]'
+                                  : 'font-semibold text-[var(--ink-secondary)]'
+                              }`}
+                            >
+                              #{sawRow.rank}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-[var(--ink-muted)]">—</span>
+                          )}
                         </td>
                         <td className="px-6 py-3.5 text-right">
                           <select
@@ -467,11 +629,9 @@ export default function InputNilaiPage() {
             {/* Mobile & Tablet Cards */}
             <section className="space-y-3 lg:hidden">
               {filtered.map((a) => {
-                const vw = getScoreValue(a, 'nilaiWawancara');
-                const vl = getScoreValue(a, 'nilaiLatihan');
-                const vtb = getScoreValue(a, 'nilaiTB');
-                const finalScore = calcFinalScore(vw, vl, vtb);
+                const sawRow = sawLive.byAppId.get(a.id);
                 const disabled = isLocked || a.statusBerkas !== 'Terverifikasi';
+                const hasScore = sawRow?.score !== null && sawRow?.score !== undefined;
                 return (
                   <div key={a.id} className="card space-y-3 p-4">
                     <div className="flex items-start justify-between gap-2">
@@ -486,9 +646,22 @@ export default function InputNilaiPage() {
                           </p>
                         </div>
                       </div>
-                      <span className="tabular inline-flex min-w-[40px] shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-bold text-[var(--accent-primary)]">
-                        {finalScore ?? '—'}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {sawRow?.rank && (
+                          <span className="tabular text-xs font-bold text-[var(--ink-secondary)]">
+                            #{sawRow.rank}
+                          </span>
+                        )}
+                        <span
+                          className={`tabular inline-flex min-w-[48px] items-center justify-center rounded-lg px-2 py-1 text-xs font-bold ${
+                            hasScore
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                              : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)]'
+                          }`}
+                        >
+                          {hasScore ? formatSawScore(sawRow.score, 3) : '—'}
+                        </span>
+                      </div>
                     </div>
 
                     <StatusBadge
@@ -497,42 +670,47 @@ export default function InputNilaiPage() {
                       }
                     />
 
-                    <div className="grid grid-cols-3 gap-2">
-                      {[
-                        { key: 'nilaiWawancara', label: 'Wawancara', val: vw },
-                        { key: 'nilaiLatihan', label: 'Latihan', val: vl },
-                        { key: 'nilaiTB', label: 'Tugas Besar', val: vtb },
-                      ].map((f) => (
-                        <div key={f.key} className="min-w-0">
-                          <label
-                            htmlFor={`m-${a.id}-${f.key}`}
-                            className="mb-1 block truncate text-[11px] font-semibold text-[var(--ink-secondary)]"
-                          >
-                            {f.label}
-                          </label>
-                          <input
-                            id={`m-${a.id}-${f.key}`}
-                            type="text"
-                            inputMode="numeric"
-                            maxLength={3}
-                            disabled={disabled}
-                            aria-label={`${f.label} ${a.nama}`}
-                            value={f.val}
-                            placeholder="—"
-                            onChange={(e) => handleDraftChange(a.id, f.key, e.target.value)}
-                            onBlur={() => commitDraft(a, f.key)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') e.currentTarget.blur();
-                            }}
-                            className={`input-field tabular min-h-[38px] rounded-lg px-2 py-1 text-center text-xs font-semibold ${
-                              f.val !== '' && Number(f.val) > 100
-                                ? 'border-[var(--status-warn-border)] bg-[var(--status-warn-bg)]'
-                                : ''
-                            }`}
-                          />
-                        </div>
-                      ))}
-                    </div>
+                    {criteria.length > 0 && (
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                        {criteria.map((c) => {
+                          const val = getScoreDisplay(a, c);
+                          const over = isExceedingMax(val, c.nilaiMaks);
+                          return (
+                            <div key={c.id} className="min-w-0">
+                              <label
+                                htmlFor={`m-${a.id}-${c.id}`}
+                                className="mb-1 flex items-center justify-between gap-1 text-[11px] font-semibold text-[var(--ink-secondary)]"
+                              >
+                                <span className="truncate">{c.nama}</span>
+                                <span className="tabular shrink-0 text-[10px] font-medium text-[var(--ink-muted)]">
+                                  {c.bobot}%{c.tipe === 'cost' ? ' C' : ''}
+                                </span>
+                              </label>
+                              <input
+                                id={`m-${a.id}-${c.id}`}
+                                type="text"
+                                inputMode="decimal"
+                                maxLength={8}
+                                disabled={disabled}
+                                aria-label={`${c.nama} ${a.nama}`}
+                                value={val}
+                                placeholder="—"
+                                onChange={(e) => handleDraftChange(a.id, c.id, e.target.value)}
+                                onBlur={() => commitDraft(a, c)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') e.currentTarget.blur();
+                                }}
+                                className={`input-field tabular min-h-[38px] rounded-lg px-2 py-1 text-center text-xs font-semibold ${
+                                  over
+                                    ? 'border-[var(--status-warn-border)] bg-[var(--status-warn-bg)]'
+                                    : ''
+                                }`}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
 
                     <select
                       disabled={disabled || loading || busyToolbar}
@@ -559,6 +737,22 @@ export default function InputNilaiPage() {
         )}
       </div>
 
+      <CriteriaModal
+        open={criteriaModalOpen}
+        onClose={() => setCriteriaModalOpen(false)}
+        criteria={criteria}
+        applicants={applicants}
+        isLocked={isLocked}
+        onSave={saveCriteria}
+      />
+
+      <SawDetailModal
+        open={sawDetailOpen}
+        onClose={() => setSawDetailOpen(false)}
+        saw={sawLive}
+        periodName={selectedPeriod?.nama || ''}
+      />
+
       <ConfirmModal
         open={confirmAnnounce}
         onClose={() => setConfirmAnnounce(false)}
@@ -569,7 +763,7 @@ export default function InputNilaiPage() {
         title="Umumkan Hasil Seleksi"
         message={
           incompleteCount > 0
-            ? `Umumkan hasil untuk ${pendingAnnounceCount} peserta? (${incompleteCount} nilai belum lengkap.)`
+            ? `Umumkan hasil untuk ${pendingAnnounceCount} peserta? (${incompleteCount} nilai kriteria belum lengkap.)`
             : `Umumkan hasil untuk ${pendingAnnounceCount} peserta?`
         }
         confirmLabel="Umumkan"

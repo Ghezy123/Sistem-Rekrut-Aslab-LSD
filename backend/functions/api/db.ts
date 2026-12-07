@@ -303,6 +303,17 @@ export function mapApplication(row: any, opts: MapApplicationOptions = {}): Reco
       }));
 
   const rawInitial = Array.isArray(row.initial_schedules) ? row.initial_schedules : [];
+  const rawScores = Array.isArray(row.application_scores) ? row.application_scores : [];
+  const scores: Record<string, number> = {};
+  if (!hideDraft) {
+    // deno-lint-ignore no-explicit-any
+    for (const sc of rawScores as any[]) {
+      if (sc?.criterion_id && sc.nilai !== null && sc.nilai !== undefined) {
+        const n = Number(sc.nilai);
+        if (Number.isFinite(n)) scores[String(sc.criterion_id)] = n;
+      }
+    }
+  }
 
   return {
     id: row.id,
@@ -338,6 +349,7 @@ export function mapApplication(row: any, opts: MapApplicationOptions = {}): Reco
     nilaiWawancara: nilaiOrEmpty(row.nilai_wawancara),
     nilaiLatihan: nilaiOrEmpty(row.nilai_latihan),
     nilaiTB: nilaiOrEmpty(row.nilai_tb),
+    scores,
     statusKelulusan: visibleStatusKelulusan,
     ...(opts.maskUnannounced ? {} : { lastAnnouncedStatus: row.last_announced_status || '' }),
     diumumkan: announced,
@@ -418,8 +430,23 @@ export const APPLICATION_SELECT = `
   status_kelulusan, last_announced_status, diumumkan, tanggal_daftar, created_at,
   users!inner ( id, nim_nip, nama, email, role, status, schedules_updated_at, schedules_change_reason ),
   periods ( id, nama ),
-  student_schedules ( id, mata_kuliah, hari, jam_mulai, jam_selesai )
+  student_schedules ( id, mata_kuliah, hari, jam_mulai, jam_selesai ),
+  application_scores ( criterion_id, nilai )
 `;
+
+// deno-lint-ignore no-explicit-any
+export function mapCriterion(row: any): Record<string, unknown> {
+  return {
+    id: row.id,
+    periodeId: row.periode_id,
+    kode: row.kode,
+    nama: row.nama,
+    tipe: row.tipe === 'cost' ? 'cost' : 'benefit',
+    bobot: Number(row.bobot) || 0,
+    nilaiMaks: Number(row.nilai_maks) || 100,
+    urutan: Number(row.urutan) || 1,
+  };
+}
 
 export async function isSingleUserAslab(db: SupabaseClient, userId: string): Promise<boolean> {
   const { data, error } = await db.rpc('is_user_aslab', { p_user_id: userId });

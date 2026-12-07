@@ -123,6 +123,7 @@ export function AppProvider({ children }) {
   const [mySchedulesMeta, setMySchedulesMeta] = useState({ updatedAt: null, changeReason: '' });
   const [upgradingSchedules, setUpgradingSchedules] = useState([]);
   const [interviewers, setInterviewers] = useState([]);
+  const [criteria, setCriteria] = useState([]);
   const [pengesahan, setPengesahan] = useState(EMPTY_APPROVAL);
   const [honorariumConfig, setHonorariumConfig] = useState({
     tarifPerJam: 50000,
@@ -174,6 +175,7 @@ export function AppProvider({ children }) {
     setMySchedulesMeta({ updatedAt: null, changeReason: '' });
     setUpgradingSchedules([]);
     setInterviewers([]);
+    setCriteria([]);
     setPengesahan(EMPTY_APPROVAL);
     setHonorariumConfig({ tarifPerJam: 50000, pertemuanPerSemester: 16 });
     setHasilDiumumkan(false);
@@ -205,6 +207,7 @@ export function AppProvider({ children }) {
       setMySchedulesMeta(state.mySchedulesMeta || { updatedAt: null, changeReason: '' });
       setUpgradingSchedules(state.upgradingSchedules || []);
       setInterviewers(state.interviewers || []);
+      setCriteria(state.criteria || []);
       setPengesahan(state.pengesahan);
       setHonorariumConfig(state.honorariumConfig);
       setHasilDiumumkan(state.hasilDiumumkan);
@@ -678,16 +681,38 @@ export function AppProvider({ children }) {
     }
   };
 
+  const saveCriteria = async (items) => {
+    try {
+      const saved = await api.saveCriteria(items, currentUserRef.current, selectedPeriodIdRef.current);
+      if (Array.isArray(saved)) setCriteria(saved);
+      await refreshWorkspace();
+      showToast('Kriteria & bobot SAW disimpan.');
+      return { ok: true, data: saved };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Gagal menyimpan kriteria.' };
+    }
+  };
+
   const updateApplicantGrade = async (appId, updatesOrField, value) => {
     const updates =
       typeof updatesOrField === 'string' ? { [updatesOrField]: value } : updatesOrField;
     const fields = Object.keys(updates || {});
     const seqByField = {};
+    const seqByScoreId = {};
     fields.forEach((f) => {
-      const mapKey = `${appId}:${f}`;
-      const nextSeq = (gradeSeqRef.current.get(mapKey) || 0) + 1;
-      gradeSeqRef.current.set(mapKey, nextSeq);
-      seqByField[f] = nextSeq;
+      if (f === 'scores' && updates.scores && typeof updates.scores === 'object') {
+        Object.keys(updates.scores).forEach((cid) => {
+          const mapKey = `${appId}:score:${cid}`;
+          const nextSeq = (gradeSeqRef.current.get(mapKey) || 0) + 1;
+          gradeSeqRef.current.set(mapKey, nextSeq);
+          seqByScoreId[cid] = nextSeq;
+        });
+      } else {
+        const mapKey = `${appId}:${f}`;
+        const nextSeq = (gradeSeqRef.current.get(mapKey) || 0) + 1;
+        gradeSeqRef.current.set(mapKey, nextSeq);
+        seqByField[f] = nextSeq;
+      }
     });
 
     try {
@@ -698,10 +723,32 @@ export function AppProvider({ children }) {
             if (a.id !== appId) return a;
             const patch = {};
             fields.forEach((f) => {
+              if (f === 'scores') return;
               if (gradeSeqRef.current.get(`${appId}:${f}`) === seqByField[f] && f in saved) {
                 patch[f] = saved[f];
               }
             });
+            const scoreIds = Object.keys(seqByScoreId);
+            if (scoreIds.length > 0 && saved.scores && typeof saved.scores === 'object') {
+              const mergedScores = { ...(a.scores && typeof a.scores === 'object' ? a.scores : {}) };
+              let touched = false;
+              scoreIds.forEach((cid) => {
+                if (gradeSeqRef.current.get(`${appId}:score:${cid}`) === seqByScoreId[cid]) {
+                  touched = true;
+                  if (cid in saved.scores && saved.scores[cid] !== '' && saved.scores[cid] !== null) {
+                    mergedScores[cid] = saved.scores[cid];
+                  } else {
+                    delete mergedScores[cid];
+                  }
+                }
+              });
+              if (touched) {
+                patch.scores = mergedScores;
+                if ('nilaiWawancara' in saved) patch.nilaiWawancara = saved.nilaiWawancara;
+                if ('nilaiLatihan' in saved) patch.nilaiLatihan = saved.nilaiLatihan;
+                if ('nilaiTB' in saved) patch.nilaiTB = saved.nilaiTB;
+              }
+            }
             if (
               'statusKelulusan' in patch &&
               gradeSeqRef.current.get(`${appId}:statusKelulusan`) === seqByField.statusKelulusan
@@ -906,6 +953,7 @@ export function AppProvider({ children }) {
         mySchedulesMeta,
         upgradingSchedules,
         interviewers,
+        criteria,
         isCurrentUserAslab,
         hasilDiumumkan,
         pengesahan,
@@ -945,6 +993,7 @@ export function AppProvider({ children }) {
         saveUpgradingSchedule,
         deleteUpgradingSchedule,
         updateWawancaraKonfirmasi,
+        saveCriteria,
         updateApplicantGrade,
         announceResults,
         selectTeachingClass,
