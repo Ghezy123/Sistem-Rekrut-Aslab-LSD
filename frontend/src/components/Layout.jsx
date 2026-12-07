@@ -828,7 +828,7 @@ export function DashboardLayout({
                         {s.isApproved
                           ? ' — Disahkan'
                           : s.approvalStatus === 'Perlu Revisi'
-                          ? ' — Perlu Revisi'
+                          ? ' — Revisi'
                           : ' — Aktif'}
                       </option>
                     ))}

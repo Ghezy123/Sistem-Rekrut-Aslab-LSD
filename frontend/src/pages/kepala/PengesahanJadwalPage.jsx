@@ -12,7 +12,6 @@ import {
   Modal,
   ConfirmModal,
   EmptyState,
-  RevisionBadge,
   StatTile,
 } from '../../components/UI';
 import { useApp, formatTimeDisplay } from '../../context/AppContext';
@@ -21,6 +20,7 @@ import { formatIsoDateId } from '../../utils/security';
 export default function PengesahanJadwalPage() {
   const {
     classes,
+    semesters,
     selectedSemester,
     selectedSemesterId,
     loading,
@@ -48,6 +48,8 @@ export default function PengesahanJadwalPage() {
   }, [selectedSemesterId]);
 
   const isApproved = pengesahan.status === 'Disahkan';
+  const hasRevision =
+    !isApproved && pengesahan.status === 'Perlu Revisi' && Boolean(pengesahan.catatanRevisi);
   const underMinClasses = classes.filter((c) => (c.asisten || []).length < c.minAsisten);
   const uncompletedClasses = classes.filter((c) => !c.isCompleted);
   const readyClasses = classes.filter(
@@ -117,16 +119,17 @@ export default function PengesahanJadwalPage() {
   };
 
   const handleClearRevision = async () => {
-    if (clearingRevRef.current || clearingRev) return false;
+    if (clearingRevRef.current || clearingRev || savingRev) return;
     clearingRevRef.current = true;
     setClearingRev(true);
+    setRevErr('');
     try {
       const res = await clearScheduleRevision();
       if (!res.ok) {
-        showToast(res.error, 'error');
-        return false;
+        setRevErr(res.error);
+        return;
       }
-      return true;
+      closeRevModal();
     } finally {
       clearingRevRef.current = false;
       setClearingRev(false);
@@ -137,30 +140,37 @@ export default function PengesahanJadwalPage() {
     <DashboardLayout
       role="kepala"
       title="Pengesahan Jadwal"
-      subtitle={selectedSemester?.nama ? `Semester ${selectedSemester.nama}` : undefined}
+      subtitle={
+        semesters.length <= 1 && selectedSemester?.nama
+          ? `Semester ${selectedSemester.nama}`
+          : undefined
+      }
       switcherMode="semester"
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
-          {pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi && (
-            <RevisionBadge
-              title="Catatan Revisi Terkirim"
-              subtitle="Dikirim ke Koordinator Lab"
-              note={pengesahan.catatanRevisi}
-              periodName={selectedSemester?.nama}
-              onClear={handleClearRevision}
-              clearing={clearingRev}
-            />
-          )}
           <button
             type="button"
-            disabled={classes.length === 0 || isApproved || loading}
+            disabled={(classes.length === 0 && !hasRevision) || isApproved || loading}
             onClick={() => {
               setRevErr('');
+              setRevNote(hasRevision ? pengesahan.catatanRevisi : '');
               setRevModalOpen(true);
             }}
-            className="btn-danger-outline-lg"
+            title={
+              hasRevision
+                ? 'Lihat, ubah, atau batalkan catatan revisi terkirim'
+                : 'Kembalikan daftar jadwal ke Koordinator untuk direvisi'
+            }
+            className={hasRevision ? 'btn-warn' : 'btn-danger-outline-lg'}
           >
-            <RotateCcw className="h-4 w-4" />
+            {hasRevision ? (
+              <span
+                className="h-2 w-2 shrink-0 rounded-full bg-[var(--status-warn-fg)]"
+                aria-hidden="true"
+              />
+            ) : (
+              <RotateCcw className="h-4 w-4" />
+            )}
             Revisi
           </button>
           <button
@@ -171,7 +181,7 @@ export default function PengesahanJadwalPage() {
             className="btn-primary"
           >
             <ShieldCheck className="h-4 w-4" />
-            {isApproved ? 'Disahkan' : 'Sahkan Daftar'}
+            {isApproved ? 'Disahkan' : 'Sahkan'}
           </button>
         </div>
       }
@@ -192,7 +202,7 @@ export default function PengesahanJadwalPage() {
             tone="green"
           />
           <StatTile
-            label={notReadyCount > 0 ? 'Belum\nSiap' : 'Semua\nSiap'}
+            label={'Belum\nSiap'}
             value={notReadyCount}
             icon={notReadyCount > 0 ? 'alert' : 'check'}
             tone={notReadyCount > 0 ? 'amber' : 'green'}
@@ -245,10 +255,16 @@ export default function PengesahanJadwalPage() {
                         className="grid grid-cols-[1.15fr_56px_162px_1.45fr_144px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                       >
                         <div className="min-w-0 leading-tight">
-                          <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
+                          <p
+                            title={cls.mataKuliah}
+                            className="truncate text-[13px] font-semibold text-[var(--ink-primary)]"
+                          >
                             {cls.mataKuliah}
                           </p>
-                          <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                          <p
+                            title={metaText}
+                            className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]"
+                          >
                             {metaText}
                           </p>
                         </div>
@@ -371,8 +387,8 @@ export default function PengesahanJadwalPage() {
 
       <Modal
         open={revModalOpen}
-        onClose={savingRev ? () => {} : closeRevModal}
-        title="Catatan Revisi"
+        onClose={savingRev || clearingRev ? () => {} : closeRevModal}
+        title={hasRevision ? 'Catatan Revisi Terkirim' : 'Catatan Revisi'}
       >
         <form onSubmit={handleSubmitRevision} className="space-y-4" noValidate>
           {revErr && (
@@ -392,7 +408,7 @@ export default function PengesahanJadwalPage() {
               id="rev-note"
               rows={3}
               maxLength={240}
-              disabled={savingRev}
+              disabled={savingRev || clearingRev}
               value={revNote}
               onChange={(e) => {
                 setRevNote(e.target.value);
@@ -403,18 +419,46 @@ export default function PengesahanJadwalPage() {
               required
             />
           </div>
-          <div className="modal-footer">
-            <button
-              type="button"
-              disabled={savingRev}
-              onClick={closeRevModal}
-              className="btn-outline w-full sm:w-auto"
-            >
-              Batal
-            </button>
-            <button type="submit" disabled={savingRev} className="btn-primary w-full sm:w-auto">
-              {savingRev ? 'Mengirim…' : 'Kirim Revisi'}
-            </button>
+          <div
+            className={`modal-footer ${hasRevision ? 'sm:items-center sm:justify-between' : ''}`}
+          >
+            {hasRevision && (
+              <button
+                type="button"
+                disabled={savingRev || clearingRev}
+                onClick={handleClearRevision}
+                className="btn-danger-outline-lg w-full sm:w-auto"
+              >
+                {clearingRev ? 'Membatalkan…' : 'Batalkan Revisi'}
+              </button>
+            )}
+            <div className="flex flex-col-reverse gap-2 sm:flex-row">
+              <button
+                type="button"
+                disabled={savingRev || clearingRev}
+                onClick={closeRevModal}
+                className="btn-outline w-full sm:w-auto"
+              >
+                {hasRevision ? 'Tutup' : 'Batal'}
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  savingRev ||
+                  clearingRev ||
+                  classes.length === 0 ||
+                  (hasRevision && revNote.trim() === pengesahan.catatanRevisi.trim())
+                }
+                title={
+                  hasRevision && revNote.trim() === pengesahan.catatanRevisi.trim()
+                    ? 'Ubah catatan terlebih dahulu untuk memperbarui'
+                    : undefined
+                }
+                className="btn-primary w-full sm:w-auto"
+              >
+                {savingRev ? 'Mengirim…' : hasRevision ? 'Perbarui' : 'Kirim Revisi'}
+              </button>
+            </div>
           </div>
         </form>
       </Modal>

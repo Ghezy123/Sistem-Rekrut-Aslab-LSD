@@ -75,6 +75,14 @@ const EMPTY_SESSION = {
   semesterMatkul: '',
 };
 
+const SESSION_STATUS_HINT = {
+  Terjadwal: 'Belum mulai (WIB) — asisten masih dapat memilih atau membatalkan jadwal.',
+  Berlangsung: 'Sedang berlangsung (WIB) — pilihan mandiri asisten terkunci otomatis.',
+  'Menunggu Konfirmasi':
+    'Jam selesai sudah lewat — cek kehadiran/backup & SKS lalu klik tombol centang Selesai.',
+  Selesai: 'Sudah dikonfirmasi selesai oleh Koordinator Lab dan siap disahkan Kepala Lab.',
+};
+
 function resolveSessionStatus(cls, nowMs) {
   if (cls.isCompleted) return 'Selesai';
   const local = getSessionTimeState(
@@ -408,7 +416,7 @@ export default function PraktikumPage() {
             tone="green"
           />
           <StatTile
-            label={pendingCompleteCount > 0 ? 'Menunggu\nSelesai' : 'Semua\nSelesai'}
+            label={'Menunggu\nSelesai'}
             value={pendingCompleteCount}
             icon={pendingCompleteCount > 0 ? 'alert' : 'check'}
             tone={pendingCompleteCount > 0 ? 'amber' : 'green'}
@@ -445,7 +453,7 @@ export default function PraktikumPage() {
                       const semBadge = s.isApproved
                         ? 'Disahkan'
                         : s.approvalStatus === 'Perlu Revisi'
-                        ? 'Perlu Revisi'
+                        ? 'Revisi'
                         : 'Aktif';
                       return (
                         <option key={s.id} value={s.id}>
@@ -582,7 +590,7 @@ export default function PraktikumPage() {
             {/* Desktop Table */}
             <section className="card hidden overflow-x-auto lg:block">
               <div className="min-w-[920px]">
-                <div className="table-head grid grid-cols-[1.45fr_52px_150px_152px_132px_164px] items-center gap-3 px-6 py-3">
+                <div className="table-head grid grid-cols-[1.75fr_52px_148px_152px_132px_164px] items-center gap-3 px-6 py-3">
                   <span>Mata Kuliah</span>
                   <span className="text-center">Kelas</span>
                   <span>Waktu</span>
@@ -603,18 +611,24 @@ export default function PraktikumPage() {
                     ]
                       .filter(Boolean)
                       .join(' · ');
+                    const courseTitle = `${cls.kodeMk ? `${cls.kodeMk} · ` : ''}${cls.mataKuliah}`;
                     const rowBusy = togglingId === cls.id;
                     return (
                       <div
                         key={cls.id}
-                        className="grid grid-cols-[1.45fr_52px_150px_152px_132px_164px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                        className="grid grid-cols-[1.75fr_52px_148px_152px_132px_164px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                       >
                         <div className="min-w-0 leading-tight">
-                          <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
-                            {cls.kodeMk ? `${cls.kodeMk} · ` : ''}
-                            {cls.mataKuliah}
+                          <p
+                            title={courseTitle}
+                            className="truncate text-[13px] font-semibold text-[var(--ink-primary)]"
+                          >
+                            {courseTitle}
                           </p>
-                          <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                          <p
+                            title={metaText}
+                            className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]"
+                          >
                             {metaText}
                           </p>
                         </div>
@@ -632,7 +646,10 @@ export default function PraktikumPage() {
                           </p>
                         </div>
                         <div className="flex items-center">
-                          <StatusBadge status={sessionStatus} />
+                          <StatusBadge
+                            status={sessionStatus}
+                            title={SESSION_STATUS_HINT[sessionStatus]}
+                          />
                         </div>
                         <QuotaProgressBar
                           count={assignedCount}
@@ -751,7 +768,10 @@ export default function PraktikumPage() {
                   <div key={cls.id} className="card space-y-3 p-4">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
+                        <p
+                          title={`${cls.kodeMk ? `${cls.kodeMk} · ` : ''}${cls.mataKuliah}`}
+                          className="truncate text-sm font-bold text-[var(--ink-primary)]"
+                        >
                           {cls.kodeMk ? `${cls.kodeMk} · ` : ''}
                           {cls.mataKuliah}
                         </p>
@@ -762,7 +782,10 @@ export default function PraktikumPage() {
                         <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
                           {dateLabel} · {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
                         </p>
-                        <p className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
+                        <p
+                          title={cls.lokasi || undefined}
+                          className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]"
+                        >
                           {cls.lokasi}
                         </p>
                       </div>
@@ -866,7 +889,10 @@ export default function PraktikumPage() {
                         min={cls.minAsisten}
                         max={cls.maxAsisten}
                       />
-                      <StatusBadge status={sessionStatus} />
+                      <StatusBadge
+                        status={sessionStatus}
+                        title={SESSION_STATUS_HINT[sessionStatus]}
+                      />
                     </div>
                   </div>
                 );
