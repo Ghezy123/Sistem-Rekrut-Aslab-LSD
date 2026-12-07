@@ -231,6 +231,11 @@ function scheduleCleanup(db: ReturnType<typeof getAdminClient>) {
   }
 }
 
+async function syncExpiredPeriods(db: ReturnType<typeof getAdminClient>): Promise<void> {
+  const { error } = await db.rpc('close_expired_periods');
+  if (error) console.error('[AUTO_CLOSE_PERIOD_ERR]', error.message);
+}
+
 async function handleRequest(req: Request): Promise<Response> {
   const origin = req.headers.get('origin');
   const method = req.method.toUpperCase();
@@ -270,6 +275,7 @@ async function handleRequest(req: Request): Promise<Response> {
   }
 
   if (method === 'GET' && path === '/periods/public') {
+    await syncExpiredPeriods(db);
     const { data: openPeriod, error: openErr } = await db
       .from('periods')
       .select('id, nama, label, tanggal_mulai, tanggal_tutup, status')
@@ -290,13 +296,16 @@ async function handleRequest(req: Request): Promise<Response> {
     }
 
     if (!chosen) return jsonResponse(origin, null);
+    const tanggalTutup = String(chosen.tanggal_tutup).slice(0, 10);
+    const effectiveStatus =
+      chosen.status === 'Dibuka' && tanggalTutup < getTodayIsoWib() ? 'Ditutup' : chosen.status;
     return jsonResponse(origin, {
       id: chosen.id,
       nama: chosen.nama,
       label: chosen.label,
       tanggalMulai: String(chosen.tanggal_mulai).slice(0, 10),
-      tanggalTutup: String(chosen.tanggal_tutup).slice(0, 10),
-      status: chosen.status,
+      tanggalTutup,
+      status: effectiveStatus,
     });
   }
 
@@ -322,13 +331,19 @@ async function handleRequest(req: Request): Promise<Response> {
     const cleanSchedules = parseAndValidateSchedules(fd.get('jadwal_kuliah'));
 
     // Fast DB pre-checks BEFORE reading up to 10 MB of PDF bytes into arrays (L-06)
+    await syncExpiredPeriods(db);
     const { data: periodRow, error: perErr } = await db
       .from('periods')
-      .select('id, status')
+      .select('id, status, tanggal_tutup')
       .eq('id', periodeIdRaw)
       .maybeSingle();
     if (perErr) throwPgError(perErr);
-    if (!periodRow || periodRow.status !== 'Dibuka' || (await isPeriodApproved(db, periodeIdRaw))) {
+    if (
+      !periodRow ||
+      periodRow.status !== 'Dibuka' ||
+      String(periodRow.tanggal_tutup).slice(0, 10) < getTodayIsoWib() ||
+      (await isPeriodApproved(db, periodeIdRaw))
+    ) {
       throw new HttpError('Periode pendaftaran sedang ditutup.', 422);
     }
 
@@ -1185,6 +1200,7 @@ async function handleRequest(req: Request): Promise<Response> {
   /* 3. PERIODS & CLASSES */
   if (method === 'GET' && path === '/periods') {
     await requireAuth(req);
+    await syncExpiredPeriods(db);
     const { data, error } = await db
       .from('periods')
       .select('*, period_approvals ( status )')
@@ -1866,13 +1882,19 @@ async function handleRequest(req: Request): Promise<Response> {
       );
     }
 
+    await syncExpiredPeriods(db);
     const { data: periodRow, error: perErr } = await db
       .from('periods')
-      .select('id, status')
+      .select('id, status, tanggal_tutup')
       .eq('id', periodeIdRaw)
       .maybeSingle();
     if (perErr) throwPgError(perErr);
-    if (!periodRow || periodRow.status !== 'Dibuka' || (await isPeriodApproved(db, periodeIdRaw))) {
+    if (
+      !periodRow ||
+      periodRow.status !== 'Dibuka' ||
+      String(periodRow.tanggal_tutup).slice(0, 10) < getTodayIsoWib() ||
+      (await isPeriodApproved(db, periodeIdRaw))
+    ) {
       throw new HttpError('Periode pendaftaran sedang ditutup.', 422);
     }
 

@@ -11,6 +11,7 @@ import {
   formatJamRangeWib,
   formatTimeWib,
   getIndonesianDayFromIso,
+  getTodayIsoWib,
   HttpError,
   isValidUuid,
   sanitizeText,
@@ -203,18 +204,24 @@ export function mapPeriod(row: any, approvedSet?: Set<string>): Record<string, u
     ? approvedSet.has(row.id)
     : approvalRel?.status === 'Disahkan';
 
+  const tanggalTutup = String(row.tanggal_tutup || '').slice(0, 10);
+  const effectiveStatus =
+    row.status === 'Dibuka' && tanggalTutup && tanggalTutup < getTodayIsoWib()
+      ? 'Ditutup'
+      : row.status;
+
   return {
     id: row.id,
     nama: row.nama,
     label: row.label,
     tanggalMulai: String(row.tanggal_mulai || '').slice(0, 10),
-    tanggalTutup: String(row.tanggal_tutup || '').slice(0, 10),
+    tanggalTutup,
     tanggalTutupAwal: row.tanggal_tutup_awal
       ? String(row.tanggal_tutup_awal).slice(0, 10)
       : undefined,
     extendedCount: Number(row.extended_count) || 0,
     catatanPerpanjangan: row.catatan_perpanjangan || '',
-    status: row.status,
+    status: effectiveStatus,
     isApproved: Boolean(isApproved),
   };
 }
@@ -524,6 +531,7 @@ export async function resolvePeriodId(
     .from('periods')
     .select('id')
     .eq('status', 'Dibuka')
+    .gte('tanggal_tutup', getTodayIsoWib())
     .maybeSingle();
   if (openErr) throwPgError(openErr);
   if (openPeriod?.id) return openPeriod.id;

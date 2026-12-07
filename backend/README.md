@@ -28,13 +28,14 @@ backend/
 │   ├── 006_schedule_upgrading_and_aslab.sql # user_schedules, period_upgrading_schedules, override, Option A aslab
 │   ├── 007_users_status_nonaktif.sql        # Tambah status akun Nonaktif pada users_status_check
 │   ├── 008_confirm_conflict_without_reason.sql # Konfirmasi bentrok 1 klik tanpa alasan wajib (audit log tetap tercatat)
-│   └── 009_revision_notification_and_clear.sql # Notif revisi khusus Koordinator & RPC clear_period_revision
+│   ├── 009_revision_notification_and_clear.sql # Notif revisi khusus Koordinator & RPC clear_period_revision
+│   └── 010_auto_close_expired_periods.sql   # Auto-close real-time periode lewat tanggal_tutup (WIB)
 └── functions/
     └── api/
         ├── deno.json                        # Pinned @supabase/supabase-js@2.95.0
         ├── security.ts                      # PBKDF2-SHA256, CSPRNG session token, PDF magic bytes, CORS strict
         ├── db.ts                            # Admin client (SUPABASE_SECRET_KEYS), error mapper, camelCase DTO
-        └── index.ts                         # Router REST API (43 endpoint, Edge Function v7)
+        └── index.ts                         # Router REST API (43 endpoint, Edge Function v8)
 ```
 
 ---

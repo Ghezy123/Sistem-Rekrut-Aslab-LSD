@@ -1,7 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Calendar,
-  CalendarPlus,
   Plus,
   Search,
   Pencil,
@@ -25,7 +23,7 @@ import {
   formatTimeDisplay,
   timeToMinutes,
 } from '../../context/AppContext';
-import { formatShortDateId } from '../../utils/security';
+import { getTodayIsoWib } from '../../utils/security';
 
 const EMPTY_CLASS = {
   id: '',
@@ -39,40 +37,13 @@ const EMPTY_CLASS = {
   minAsisten: 6,
 };
 
-function addDaysIso(isoDate, days) {
-  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return '';
-  const [y, m, d] = isoDate.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d + days));
-  return dt.toISOString().slice(0, 10);
-}
-
-function getTodayIso() {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Jakarta',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
-  } catch {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  }
-}
-
-function getExtendBaseDate(currentClose) {
-  const today = getTodayIso();
-  return currentClose && currentClose > today ? currentClose : today;
-}
-
 const EMPTY_PERIOD = {
   id: '',
   nama: '',
   tanggalMulai: '',
   tanggalTutup: '',
+  origTanggalTutup: '',
+  origStatus: 'Dibuka',
   status: 'Dibuka',
   isApproved: false,
 };
@@ -90,7 +61,6 @@ export default function DashboardMasterPage() {
     pengesahan,
     savePeriod,
     deletePeriod,
-    extendPeriod,
     saveClass,
     deleteClass,
   } = useApp();
@@ -99,12 +69,6 @@ export default function DashboardMasterPage() {
   const [periodModal, setPeriodModal] = useState(false);
   const [periodForm, setPeriodForm] = useState(EMPTY_PERIOD);
   const [periodErr, setPeriodErr] = useState('');
-
-  const [extendTarget, setExtendTarget] = useState(null);
-  const [extendDate, setExtendDate] = useState('');
-  const [extendReopen, setExtendReopen] = useState(true);
-  const [extendReason, setExtendReason] = useState('');
-  const [extendErr, setExtendErr] = useState('');
 
   const [classModal, setClassModal] = useState(false);
   const [classForm, setClassForm] = useState(EMPTY_CLASS);
@@ -149,6 +113,8 @@ export default function DashboardMasterPage() {
             nama: period.nama,
             tanggalMulai: period.tanggalMulai,
             tanggalTutup: period.tanggalTutup,
+            origTanggalTutup: period.tanggalTutup,
+            origStatus: period.status,
             status: period.status,
             isApproved: Boolean(period.isApproved),
           }
@@ -178,6 +144,18 @@ export default function DashboardMasterPage() {
     setClassModal(true);
   };
 
+  const todayWib = getTodayIsoWib();
+  const isCloseDatePast = Boolean(periodForm.tanggalTutup && periodForm.tanggalTutup < todayWib);
+  const isAutoReopened = Boolean(
+    periodForm.id &&
+      !periodForm.isApproved &&
+      periodForm.origStatus === 'Ditutup' &&
+      periodForm.tanggalTutup &&
+      periodForm.tanggalTutup >= todayWib &&
+      periodForm.tanggalTutup > (periodForm.origTanggalTutup || '') &&
+      periodForm.status === 'Dibuka'
+  );
+
   const handleSavePeriod = async (e) => {
     e.preventDefault();
     if (savingRef.current || saving) return;
@@ -187,54 +165,22 @@ export default function DashboardMasterPage() {
     if (periodForm.tanggalMulai > periodForm.tanggalTutup) {
       return setPeriodErr('Tanggal tutup harus sama atau setelah tanggal mulai.');
     }
+    if (periodForm.status === 'Dibuka' && periodForm.tanggalTutup < todayWib) {
+      return setPeriodErr('Tanggal tutup sudah lewat. Perpanjang tanggal tutup untuk membuka periode.');
+    }
     savingRef.current = true;
     setSaving(true);
     setPeriodErr('');
     try {
       const res = await savePeriod({
-        ...periodForm,
         id: periodForm.id || undefined,
+        nama: periodForm.nama,
+        tanggalMulai: periodForm.tanggalMulai,
+        tanggalTutup: periodForm.tanggalTutup,
+        status: periodForm.status,
       });
       if (!res.ok) return setPeriodErr(res.error);
       setPeriodModal(false);
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
-  };
-
-  const openExtendModal = (period) => {
-    if (period.isApproved || loading) return;
-    setExtendErr('');
-    setExtendTarget(period);
-    setExtendDate(addDaysIso(getExtendBaseDate(period.tanggalTutup), 7));
-    setExtendReopen(true);
-    setExtendReason('');
-  };
-
-  const handleExtendPeriod = async (e) => {
-    e.preventDefault();
-    if (!extendTarget || savingRef.current || saving) return;
-    if (!extendDate) return setExtendErr('Pilih tanggal tutup baru.');
-    if (extendTarget.tanggalTutup && extendDate <= extendTarget.tanggalTutup) {
-      return setExtendErr(`Tanggal baru harus setelah ${extendTarget.tanggalTutup}.`);
-    }
-    const todayWib = getTodayIso();
-    const willBeOpen = extendTarget.status === 'Dibuka' || extendReopen;
-    if (willBeOpen && extendDate < todayWib) {
-      return setExtendErr(`Tanggal tutup baru minimal hari ini (${todayWib} WIB) saat dibuka.`);
-    }
-    savingRef.current = true;
-    setSaving(true);
-    setExtendErr('');
-    try {
-      const res = await extendPeriod(extendTarget.id, {
-        tanggalTutup: extendDate,
-        bukaKembali: extendReopen,
-        alasan: extendReason,
-      });
-      if (!res.ok) return setExtendErr(res.error);
-      setExtendTarget(null);
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -379,20 +325,6 @@ export default function DashboardMasterPage() {
                     <button
                       type="button"
                       disabled={Boolean(p.isApproved) || loading}
-                      onClick={() => openExtendModal(p)}
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-white hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-35"
-                      aria-label={`Perpanjang periode ${p.nama}`}
-                      title={
-                        p.isApproved
-                          ? 'Terkunci (jadwal periode sudah disahkan)'
-                          : 'Perpanjang periode'
-                      }
-                    >
-                      <CalendarPlus className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={Boolean(p.isApproved) || loading}
                       onClick={() => openPeriodModal(p)}
                       className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-white hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-35"
                       aria-label={`Edit periode ${p.nama}`}
@@ -422,10 +354,14 @@ export default function DashboardMasterPage() {
               type="button"
               disabled={loading}
               onClick={() => openPeriodModal(null)}
-              className="focus-ring inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-dashed border-[var(--border-strong)] bg-white px-3.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+              title="Tambah periode baru"
+              aria-label="Tambah periode baru"
+              className={`focus-ring inline-flex h-[38px] shrink-0 items-center justify-center rounded-full border border-dashed border-[var(--border-strong)] bg-white text-xs font-medium text-[var(--ink-secondary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-45 ${
+                periods.length > 0 ? 'w-[38px]' : 'gap-1.5 px-3.5'
+              }`}
             >
-              <Plus className="h-3.5 w-3.5" />
-              Periode Baru
+              <Plus className="h-4 w-4" />
+              {periods.length === 0 && <span>Periode Baru</span>}
             </button>
           </div>
         </section>
@@ -668,7 +604,23 @@ export default function DashboardMasterPage() {
                 disabled={saving}
                 value={periodForm.tanggalTutup}
                 onChange={(e) => {
-                  setPeriodForm({ ...periodForm, tanggalTutup: e.target.value });
+                  const nextClose = e.target.value;
+                  setPeriodForm((prev) => {
+                    let nextStatus = prev.status;
+                    if (nextClose && nextClose < todayWib) {
+                      nextStatus = 'Ditutup';
+                    } else if (
+                      prev.id &&
+                      !prev.isApproved &&
+                      prev.origStatus === 'Ditutup' &&
+                      nextClose &&
+                      nextClose >= todayWib &&
+                      nextClose > (prev.origTanggalTutup || '')
+                    ) {
+                      nextStatus = 'Dibuka';
+                    }
+                    return { ...prev, tanggalTutup: nextClose, status: nextStatus };
+                  });
                   if (periodErr) setPeriodErr('');
                 }}
                 className="input-field tabular"
@@ -690,16 +642,33 @@ export default function DashboardMasterPage() {
               }}
               className="input-field"
             >
-              <option value="Dibuka" disabled={Boolean(periodForm.isApproved)}>
-                Dibuka{periodForm.isApproved ? ' (Terkunci)' : ''}
+              <option value="Dibuka" disabled={Boolean(periodForm.isApproved) || isCloseDatePast}>
+                Dibuka
+                {periodForm.isApproved
+                  ? ' (Terkunci)'
+                  : isCloseDatePast
+                  ? ' (Tanggal lewat)'
+                  : ''}
               </option>
               <option value="Ditutup">Ditutup</option>
             </select>
-            {periodForm.isApproved && (
-              <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
-                Periode sudah disahkan Kepala Lab dan tidak dapat dibuka ulang.
-              </p>
-            )}
+            <p
+              className={`mt-1 text-[11px] ${
+                isAutoReopened
+                  ? 'font-medium text-[var(--status-success-fg)]'
+                  : isCloseDatePast
+                  ? 'text-[var(--status-warn-fg)]'
+                  : 'text-[var(--ink-muted)]'
+              }`}
+            >
+              {periodForm.isApproved
+                ? 'Periode sudah disahkan Kepala Lab dan tidak dapat dibuka ulang.'
+                : isCloseDatePast
+                ? 'Otomatis ditutup karena tanggal tutup sudah lewat.'
+                : isAutoReopened
+                ? 'Otomatis dibuka kembali sampai tanggal tutup baru.'
+                : 'Otomatis ditutup setelah tanggal tutup berakhir (WIB).'}
+            </p>
           </div>
           <div className="modal-footer">
             <button
@@ -873,120 +842,6 @@ export default function DashboardMasterPage() {
             </button>
           </div>
         </form>
-      </Modal>
-
-      {/* Modal Perpanjang Periode */}
-      <Modal
-        open={Boolean(extendTarget)}
-        onClose={saving ? () => {} : () => setExtendTarget(null)}
-        title={`Perpanjang Periode · ${extendTarget?.nama || ''}`}
-      >
-        {extendTarget && (
-          <form onSubmit={handleExtendPeriod} className="space-y-4" noValidate>
-            {extendErr && (
-              <div
-                role="alert"
-                className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{extendErr}</span>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between rounded-xl bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs">
-              <span className="text-[var(--ink-secondary)]">Tutup saat ini</span>
-              <span className="tabular font-bold text-[var(--ink-primary)]">
-                {formatShortDateId(extendTarget.tanggalTutup)}
-              </span>
-            </div>
-
-            <div>
-              <p className="mb-1.5 text-xs font-semibold">Tambah Cepat</p>
-              <div className="grid grid-cols-3 gap-2">
-                {[3, 7, 14].map((days) => {
-                  const targetIso = addDaysIso(getExtendBaseDate(extendTarget.tanggalTutup), days);
-                  const active = extendDate === targetIso;
-                  return (
-                    <button
-                      key={days}
-                      type="button"
-                      onClick={() => {
-                        setExtendDate(targetIso);
-                        if (extendErr) setExtendErr('');
-                      }}
-                      className={`filter-pill w-full justify-center ${
-                        active
-                          ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
-                          : 'border-[var(--border-default)] bg-white text-[var(--ink-primary)] hover:border-[var(--accent-primary)]'
-                      }`}
-                    >
-                      +{days} Hari
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="ext-date" className="mb-1.5 block text-xs font-semibold">
-                Tanggal Tutup Baru
-              </label>
-              <input
-                id="ext-date"
-                type="date"
-                min={addDaysIso(extendTarget.tanggalTutup, 1)}
-                value={extendDate}
-                onChange={(e) => {
-                  setExtendDate(e.target.value);
-                  if (extendErr) setExtendErr('');
-                }}
-                className="input-field tabular"
-                required
-              />
-            </div>
-
-            {extendTarget.status === 'Ditutup' && (
-              <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-[var(--ink-primary)]">
-                <input
-                  type="checkbox"
-                  checked={extendReopen}
-                  onChange={(e) => setExtendReopen(e.target.checked)}
-                  className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--accent-primary)]"
-                />
-                <span>Buka kembali pendaftaran otomatis</span>
-              </label>
-            )}
-
-            <div>
-              <label htmlFor="ext-reason" className="mb-1.5 block text-xs font-semibold">
-                Catatan (Opsional)
-              </label>
-              <input
-                id="ext-reason"
-                type="text"
-                maxLength={160}
-                value={extendReason}
-                onChange={(e) => setExtendReason(e.target.value)}
-                placeholder="Contoh: Kuota pendaftar belum memenuhi"
-                className="input-field"
-              />
-            </div>
-
-            <div className="modal-footer">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => setExtendTarget(null)}
-                className="btn-outline w-full sm:w-auto"
-              >
-                Batal
-              </button>
-              <button type="submit" disabled={saving} className="btn-primary w-full sm:w-auto">
-                {saving ? 'Menyimpan…' : 'Perpanjang'}
-              </button>
-            </div>
-          </form>
-        )}
       </Modal>
 
       <ConfirmModal
