@@ -128,6 +128,7 @@ export function AppProvider({ children }) {
   const [criteria, setCriteria] = useState([]);
   const [pengesahan, setPengesahan] = useState(EMPTY_APPROVAL);
   const [honorariumConfig, setHonorariumConfig] = useState({
+    tarifPerSks: 50000,
     tarifPerPertemuan: 50000,
     tarifPerJam: 50000,
     pertemuanPerSemester: 1,
@@ -185,7 +186,12 @@ export function AppProvider({ children }) {
     setInterviewers([]);
     setCriteria([]);
     setPengesahan(EMPTY_APPROVAL);
-    setHonorariumConfig({ tarifPerPertemuan: 50000, tarifPerJam: 50000, pertemuanPerSemester: 1 });
+    setHonorariumConfig({
+      tarifPerSks: 50000,
+      tarifPerPertemuan: 50000,
+      tarifPerJam: 50000,
+      pertemuanPerSemester: 1,
+    });
     setHasilDiumumkan(false);
     setNotifications([]);
     setAuditLogs([]);
@@ -639,6 +645,43 @@ export function AppProvider({ children }) {
     }
   };
 
+  const setClassCompleted = async (classId, completed) => {
+    try {
+      const updated = await api.setClassCompleted(classId, completed, currentUserRef.current);
+      if (updated?.id) {
+        setClasses((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      }
+      await refreshWorkspace();
+      showToast(completed ? 'Pertemuan ditandai selesai.' : 'Status selesai dibuka kembali.');
+      return { ok: true, data: updated };
+    } catch (err) {
+      const msg = err?.message || 'Gagal memperbarui status pertemuan.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
+    }
+  };
+
+  const updateClassAssistantSks = async (classId, userId, sksAktual) => {
+    try {
+      const updated = await api.updateClassAssistantSks(
+        classId,
+        userId,
+        sksAktual,
+        currentUserRef.current
+      );
+      if (updated?.id) {
+        setClasses((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      }
+      await refreshWorkspace();
+      showToast('SKS asisten diperbarui.');
+      return { ok: true, data: updated };
+    } catch (err) {
+      const msg = err?.message || 'Gagal memperbarui SKS asisten.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
+    }
+  };
+
   /* ---------------- APPLICATIONS & REAL PDF FILES ---------------- */
   const submitPendaftaran = async (payload) => {
     try {
@@ -964,10 +1007,10 @@ export function AppProvider({ children }) {
     }
   };
 
-  const updateTarifHonorarium = async (tarifPerPertemuan) => {
+  const updateTarifHonorarium = async (tarifPerSks) => {
     try {
       await api.updateHonorariumConfig(
-        { tarifPerPertemuan },
+        { tarifPerSks },
         currentUser,
         selectedSemesterIdRef.current
       );
@@ -1030,8 +1073,18 @@ export function AppProvider({ children }) {
         isCurrentUserAslab,
         hasilDiumumkan,
         pengesahan,
-        tarifPerPertemuan: honorariumConfig.tarifPerPertemuan ?? honorariumConfig.tarifPerJam,
-        tarifPerJam: honorariumConfig.tarifPerPertemuan ?? honorariumConfig.tarifPerJam,
+        tarifPerSks:
+          honorariumConfig.tarifPerSks ??
+          honorariumConfig.tarifPerPertemuan ??
+          honorariumConfig.tarifPerJam,
+        tarifPerPertemuan:
+          honorariumConfig.tarifPerSks ??
+          honorariumConfig.tarifPerPertemuan ??
+          honorariumConfig.tarifPerJam,
+        tarifPerJam:
+          honorariumConfig.tarifPerSks ??
+          honorariumConfig.tarifPerPertemuan ??
+          honorariumConfig.tarifPerJam,
         pertemuanPerSemester: honorariumConfig.pertemuanPerSemester ?? 1,
         notifications,
         unreadNotifCount,
@@ -1060,6 +1113,8 @@ export function AppProvider({ children }) {
         deleteSemester,
         saveClass,
         deleteClass,
+        setClassCompleted,
+        updateClassAssistantSks,
         submitPendaftaran,
         loadPdfBlob,
         verifyBerkas,

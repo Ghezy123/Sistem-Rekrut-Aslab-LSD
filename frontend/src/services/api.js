@@ -15,6 +15,9 @@ import {
   generateId,
   generateSalt,
   getIndonesianDayFromIso,
+  getSessionTimeState,
+  getCohortYearFromNim,
+  computeStudentSemester,
   hashPassword,
   verifyPassword,
   validatePasswordStrength,
@@ -44,6 +47,7 @@ const DEFAULT_APPROVAL = {
 };
 
 const DEFAULT_HONOR = {
+  tarifPerSks: 50000,
   tarifPerPertemuan: 50000,
   tarifPerJam: 50000,
   pertemuanPerSemester: 1,
@@ -106,10 +110,14 @@ function sanitizeHonor(raw) {
     1,
     Math.min(
       10_000_000,
-      Math.round(Number(raw.tarifPerPertemuan ?? raw.tarifPerJam) || DEFAULT_HONOR.tarifPerPertemuan)
+      Math.round(
+        Number(raw.tarifPerSks ?? raw.tarifPerPertemuan ?? raw.tarifPerJam) ||
+          DEFAULT_HONOR.tarifPerSks
+      )
     )
   );
   return {
+    tarifPerSks: tarif,
     tarifPerPertemuan: tarif,
     tarifPerJam: tarif,
     pertemuanPerSemester: 1,
@@ -196,14 +204,35 @@ function normalizeDb(raw) {
 
   // Backfill legacy global classes into default semester
   const classes = Array.isArray(raw.classes)
-    ? raw.classes.map((c) => ({
-        ...c,
-        semesterId: c?.semesterId || c?.periodeId || defaultSemesterId,
-        periodeId: c?.semesterId || c?.periodeId || defaultSemesterId,
-        tanggal: c?.tanggal ? String(c.tanggal).slice(0, 10) : null,
-        minAsisten: Math.max(6, Math.min(50, Math.round(Number(c?.minAsisten) || 6))),
-        asisten: Array.isArray(c?.asisten) ? c.asisten : [],
-      }))
+    ? raw.classes.map((c) => {
+        const minA = Math.max(1, Math.min(50, Math.round(Number(c?.minAsisten) || 1)));
+        const rawMax =
+          c?.maxAsisten === null || c?.maxAsisten === undefined || c?.maxAsisten === ''
+            ? null
+            : Math.round(Number(c.maxAsisten));
+        const maxA =
+          rawMax !== null && Number.isFinite(rawMax) ? Math.max(minA, Math.min(50, rawMax)) : null;
+        const sks = Math.max(1, Math.min(6, Math.round(Number(c?.sks) || 2)));
+        const rawSmt =
+          c?.semesterMatkul === null || c?.semesterMatkul === undefined || c?.semesterMatkul === ''
+            ? null
+            : Math.round(Number(c.semesterMatkul));
+        const semesterMatkul =
+          rawSmt !== null && Number.isFinite(rawSmt) && rawSmt >= 1 && rawSmt <= 8 ? rawSmt : null;
+        return {
+          ...c,
+          semesterId: c?.semesterId || c?.periodeId || defaultSemesterId,
+          periodeId: c?.semesterId || c?.periodeId || defaultSemesterId,
+          tanggal: c?.tanggal ? String(c.tanggal).slice(0, 10) : null,
+          minAsisten: minA,
+          maxAsisten: maxA,
+          sks,
+          semesterMatkul,
+          isCompleted: Boolean(c?.isCompleted),
+          completedAt: c?.completedAt || null,
+          asisten: Array.isArray(c?.asisten) ? c.asisten : [],
+        };
+      })
     : [];
 
   // Backfill per-period approval map from legacy global raw.pengesahan (guard prototype keys)
@@ -1728,8 +1757,49 @@ export const api = {
 
   /* ---------------- KOORDINATOR: CLASSES / ONE-OFF PRACTICUM SESSIONS (PER SEMESTER) ---------------- */
   async saveClass(data, actor, semesterId = '') {
-    const rawMin = Number(data?.minAsisten);
-    const minAsisten = Number.isFinite(rawMin) ? Math.round(rawMin) : 6;
+    const hasMin =
+      data?.minAsisten !== undefined &&
+      data?.minAsisten !== null &&
+      String(data.minAsisten).trim() !== '';
+    const rawMin = hasMin ? Number(data.minAsisten) : 1;
+    if (!Number.isFinite(rawMin) || !Number.isInteger(rawMin) || rawMin < 1 || rawMin > 50) {
+      throw new Error('Minimal asisten harus bilangan bulat antara 1 hingga 50 orang.');
+    }
+    const minAsisten = rawMin;
+
+    const hasMax =
+      data?.maxAsisten !== undefined &&
+      data?.maxAsisten !== null &&
+      String(data.maxAsisten).trim() !== '';
+    let maxAsisten = null;
+    if (hasMax) {
+      const rawMax = Number(data.maxAsisten);
+      if (!Number.isFinite(rawMax) || !Number.isInteger(rawMax) || rawMax < minAsisten || rawMax > 50) {
+        throw new Error(`Maksimal asisten harus bilangan bulat antara ${minAsisten} hingga 50 orang.`);
+      }
+      maxAsisten = rawMax;
+    }
+
+    const hasSks = data?.sks !== undefined && data?.sks !== null && String(data.sks).trim() !== '';
+    const rawSks = hasSks ? Number(data.sks) : 2;
+    if (!Number.isFinite(rawSks) || !Number.isInteger(rawSks) || rawSks < 1 || rawSks > 6) {
+      throw new Error('Bobot SKS harus bilangan bulat antara 1 hingga 6.');
+    }
+    const sks = rawSks;
+
+    const hasSmt =
+      data?.semesterMatkul !== undefined &&
+      data?.semesterMatkul !== null &&
+      String(data.semesterMatkul).trim() !== '';
+    let semesterMatkul = null;
+    if (hasSmt) {
+      const rawSmt = Number(data.semesterMatkul);
+      if (!Number.isFinite(rawSmt) || !Number.isInteger(rawSmt) || rawSmt < 1 || rawSmt > 8) {
+        throw new Error('Semester mata kuliah harus bilangan bulat antara 1 hingga 8.');
+      }
+      semesterMatkul = rawSmt;
+    }
+
     const rawTanggal =
       data?.tanggal === undefined || data?.tanggal === null || String(data.tanggal).trim() === ''
         ? null
@@ -1760,7 +1830,10 @@ export const api = {
       jamMulai: data?.jamMulai,
       jamSelesai: data?.jamSelesai,
       lokasi: sanitizeText(data?.lokasi || 'Lab System Development', 50) || 'Lab System Development',
-      minAsisten: Math.max(6, Math.min(50, minAsisten)),
+      minAsisten,
+      maxAsisten,
+      sks,
+      semesterMatkul,
     };
     if (!clean.mataKuliah || !clean.kelas) {
       throw new Error('Mata kuliah dan kelas wajib diisi.');
@@ -1770,9 +1843,6 @@ export const api = {
     }
     if (timeToMinutes(clean.jamMulai) >= timeToMinutes(clean.jamSelesai)) {
       throw new Error('Jam selesai harus lebih besar dari jam mulai.');
-    }
-    if (data?.minAsisten !== undefined && (!Number.isFinite(rawMin) || rawMin < 6 || rawMin > 50)) {
-      throw new Error('Minimal asisten harus antara 6 hingga 50 orang.');
     }
 
     if (IS_REMOTE_API) {
@@ -1815,6 +1885,27 @@ export const api = {
       if (isPeriodApproved(db, targetPeriodId)) {
         throw new Error('Jadwal semester ini sudah disahkan Kepala Lab dan terkunci.');
       }
+      if (existing.isCompleted) {
+        throw new Error('Pertemuan sudah dikonfirmasi selesai. Buka kembali status selesai sebelum mengubah jadwal.');
+      }
+      if (clean.maxAsisten !== null && (existing.asisten || []).length > clean.maxAsisten) {
+        throw new Error(
+          `Maksimal asisten (${clean.maxAsisten}) lebih kecil dari jumlah asisten saat ini (${existing.asisten.length}).`
+        );
+      }
+
+      const semNama = (db.semesters || []).find((s) => s.id === targetPeriodId)?.nama || '';
+      if (clean.semesterMatkul !== null && semNama) {
+        for (const as of existing.asisten || []) {
+          const u = db.users.find((x) => x.id === as.id);
+          const stuSmt = computeStudentSemester(u?.nimNip || as.nim, semNama);
+          if (stuSmt !== null && stuSmt <= clean.semesterMatkul) {
+            throw new Error(
+              `${as.nama} berada di semester ${stuSmt} sehingga tidak memenuhi syarat mengajar matkul semester ${clean.semesterMatkul}.`
+            );
+          }
+        }
+      }
 
       if (db.classes.some((c) => isDupSession(c, targetPeriodId, data.id))) {
         throw new Error('Jadwal praktikum pada tanggal dan jam tersebut sudah terdaftar.');
@@ -1855,7 +1946,19 @@ export const api = {
         }
       }
 
-      db.classes[idx] = { ...existing, ...clean, semesterId: targetPeriodId, periodeId: targetPeriodId };
+      const nextAsisten = (existing.asisten || []).map((a) => {
+        if (a.sksAktual != null && a.sksAktual >= clean.sks) {
+          return { ...a, sksAktual: null, isCustomSks: false };
+        }
+        return a;
+      });
+      db.classes[idx] = {
+        ...existing,
+        ...clean,
+        asisten: nextAsisten,
+        semesterId: targetPeriodId,
+        periodeId: targetPeriodId,
+      };
       pushAudit(
         db,
         realActor,
@@ -1883,6 +1986,8 @@ export const api = {
       semesterId: targetPeriodId,
       periodeId: targetPeriodId,
       ...clean,
+      isCompleted: false,
+      completedAt: null,
       asisten: [],
     };
     db.classes.push(created);
@@ -1907,12 +2012,105 @@ export const api = {
     assertPerm(realActor, 'master:manage');
     const target = db.classes.find((c) => c.id === id);
     if (!target) throw new Error('Kelas tidak ditemukan.');
-    if (isPeriodApproved(db, target.periodeId)) {
+    if (isPeriodApproved(db, target.semesterId || target.periodeId)) {
       throw new Error('Kelas tidak dapat dihapus setelah jadwal periode ini disahkan.');
+    }
+    if (target.isCompleted) {
+      throw new Error('Pertemuan sudah dikonfirmasi selesai. Buka kembali status selesai sebelum menghapus.');
     }
     db.classes = db.classes.filter((c) => c.id !== id);
     pushAudit(db, realActor, 'Hapus Kelas', `${target.mataKuliah} ${target.kelas}`, 'Dihapus');
     writeLocalDb(db);
+  },
+
+  async setClassCompleted(classId, completed, actor) {
+    const flag = Boolean(completed);
+    if (IS_REMOTE_API) {
+      const res = await http.patch(`/classes/${enc(classId)}/complete`, { completed: flag });
+      return res?.data ?? res;
+    }
+    const db = await getDb();
+    const realActor = resolveActor(db, actor);
+    assertPerm(realActor, 'master:manage');
+    const target = db.classes.find((c) => c.id === classId);
+    if (!target) throw new Error('Jadwal praktikum tidak ditemukan.');
+    if (isPeriodApproved(db, target.semesterId || target.periodeId)) {
+      throw new Error('Jadwal semester ini sudah disahkan Kepala Lab dan terkunci.');
+    }
+    const assignedCount = (target.asisten || []).length;
+    if (flag) {
+      if (assignedCount < (target.minAsisten || 1)) {
+        throw new Error(
+          `Minimal ${target.minAsisten || 1} asisten harus tercatat sebelum menandai selesai (saat ini ${assignedCount}).`
+        );
+      }
+      if (target.maxAsisten != null && assignedCount > target.maxAsisten) {
+        throw new Error(
+          `Jumlah asisten (${assignedCount}) melebihi batas maksimal (${target.maxAsisten}).`
+        );
+      }
+    }
+    target.isCompleted = flag;
+    target.completedAt = flag ? new Date().toISOString() : null;
+    pushAudit(
+      db,
+      realActor,
+      flag ? 'Konfirmasi Selesai' : 'Buka Status Selesai',
+      `${target.mataKuliah} ${target.kelas}`,
+      flag ? 'Selesai' : 'Dibuka kembali'
+    );
+    writeLocalDb(db);
+    return target;
+  },
+
+  async updateClassAssistantSks(classId, userId, sksAktual, actor) {
+    const isClear = sksAktual === null || sksAktual === undefined || String(sksAktual).trim() === '';
+    let cleanSks = null;
+    if (!isClear) {
+      const num = Number(sksAktual);
+      if (!Number.isFinite(num) || !Number.isInteger(num) || num < 1 || num > 6) {
+        throw new Error('SKS aktual harus bilangan bulat antara 1 hingga 6.');
+      }
+      cleanSks = num;
+    }
+    if (IS_REMOTE_API) {
+      const res = await http.patch(
+        `/classes/${enc(classId)}/assistants/${enc(userId)}/sks`,
+        { sksAktual: cleanSks }
+      );
+      return res?.data ?? res;
+    }
+    const db = await getDb();
+    const realActor = resolveActor(db, actor);
+    assertPerm(realActor, 'master:manage');
+    const target = db.classes.find((c) => c.id === classId);
+    if (!target) throw new Error('Jadwal praktikum tidak ditemukan.');
+    if (isPeriodApproved(db, target.semesterId || target.periodeId)) {
+      throw new Error('Jadwal semester ini sudah disahkan Kepala Lab dan terkunci.');
+    }
+    if (target.isCompleted) {
+      throw new Error('Pertemuan sudah dikonfirmasi selesai. Buka kembali status selesai sebelum mengubah SKS.');
+    }
+    const clsSks = target.sks || 2;
+    if (cleanSks !== null && cleanSks > clsSks) {
+      throw new Error(`SKS aktual tidak boleh melebihi bobot pertemuan (${clsSks} SKS).`);
+    }
+    const existing = (target.asisten || []).find((a) => a.id === userId);
+    if (!existing) throw new Error('Asisten tidak terdaftar di pertemuan tersebut.');
+    const stored = cleanSks === null || cleanSks === clsSks ? null : cleanSks;
+    const prevEff = existing.sksAktual ?? clsSks;
+    const nextEff = stored ?? clsSks;
+    existing.sksAktual = nextEff;
+    existing.isCustomSks = stored !== null;
+    pushAudit(
+      db,
+      realActor,
+      'Ubah SKS Asisten',
+      `${existing.nama} · ${prevEff} SKS`,
+      `${target.mataKuliah} ${target.kelas} · ${nextEff} SKS`
+    );
+    writeLocalDb(db);
+    return target;
   },
 
   /* ---------------- MAHASISWA: APPLICATION + REAL PDF UPLOAD (FR-02,03,04,12) ---------------- */
@@ -2674,9 +2872,27 @@ export const api = {
     const target = db.classes.find((c) => c.id === classId);
     if (!target) throw new Error('Kelas tidak ditemukan.');
 
-    const targetPeriodId = target.periodeId;
+    const targetPeriodId = target.semesterId || target.periodeId;
     if (isPeriodApproved(db, targetPeriodId)) {
-      throw new Error('Jadwal periode ini sudah disahkan Kepala Lab dan terkunci.');
+      throw new Error('Jadwal semester ini sudah disahkan Kepala Lab dan terkunci.');
+    }
+    if (target.isCompleted) {
+      throw new Error('Pertemuan ini sudah dikonfirmasi selesai.');
+    }
+    if (getSessionTimeState(target.tanggal, target.jamMulai, target.jamSelesai, false).hasStarted) {
+      throw new Error('Pendaftaran mandiri ditutup karena praktikum sudah dimulai. Hubungi Koordinator Lab.');
+    }
+    if (target.maxAsisten != null && target.asisten.length >= target.maxAsisten) {
+      throw new Error(`Kuota maksimal asisten (${target.maxAsisten} orang) sudah penuh.`);
+    }
+    const semNama = (db.semesters || []).find((s) => s.id === targetPeriodId)?.nama || '';
+    if (target.semesterMatkul != null && semNama) {
+      const stuSmt = computeStudentSemester(realActor.nimNip, semNama);
+      if (stuSmt !== null && stuSmt <= target.semesterMatkul) {
+        throw new Error(
+          `Tidak dapat memilih matkul semester ${target.semesterMatkul} (Anda berada di semester ${stuSmt}).`
+        );
+      }
     }
 
     const myApp = db.applications.find(
@@ -2736,8 +2952,14 @@ export const api = {
     assertPerm(realActor, 'jadwal:select');
     const target = db.classes.find((c) => c.id === classId);
     if (!target) throw new Error('Kelas tidak ditemukan.');
-    if (isPeriodApproved(db, target.periodeId)) {
-      throw new Error('Jadwal periode ini sudah disahkan dan tidak dapat diubah.');
+    if (isPeriodApproved(db, target.semesterId || target.periodeId)) {
+      throw new Error('Jadwal semester ini sudah disahkan dan tidak dapat diubah.');
+    }
+    if (target.isCompleted) {
+      throw new Error('Pertemuan ini sudah dikonfirmasi selesai.');
+    }
+    if (getSessionTimeState(target.tanggal, target.jamMulai, target.jamSelesai, false).hasStarted) {
+      throw new Error('Pembatalan mandiri ditutup karena praktikum sudah dimulai. Hubungi Koordinator Lab.');
     }
     if (!target.asisten.some((a) => a.id === realActor.id)) {
       throw new Error('Anda tidak terdaftar di kelas tersebut.');
@@ -2759,22 +2981,32 @@ export const api = {
     const target = db.classes.find((c) => c.id === classId);
     if (!target) throw new Error('Kelas tidak ditemukan.');
 
-    const approved = isPeriodApproved(db, target.periodeId);
-    const periodClasses = db.classes.filter((c) => c.periodeId === target.periodeId);
+    const targetSid = target.semesterId || target.periodeId;
+    const approved = isPeriodApproved(db, targetSid);
+    const semesterNama = (db.semesters || []).find((s) => s.id === targetSid)?.nama || '';
+    const clsSks = target.sks || 2;
+    const periodClasses = db.classes.filter((c) => (c.semesterId || c.periodeId) === targetSid);
     const loadMap = new Map();
     periodClasses.forEach((pc) => {
       const dur = Math.max(0, timeToMinutes(pc.jamSelesai) - timeToMinutes(pc.jamMulai));
+      const pcSks = pc.sks || 2;
       (pc.asisten || []).forEach((a) => {
-        const entry = loadMap.get(a.id) || { classCount: 0, totalMinutes: 0, otherClasses: [] };
+        const entry = loadMap.get(a.id) || {
+          classCount: 0,
+          totalMinutes: 0,
+          totalSks: 0,
+          otherClasses: [],
+        };
         entry.classCount += 1;
         entry.totalMinutes += dur;
+        entry.totalSks += a.sksAktual != null ? Number(a.sksAktual) : pcSks;
         if (pc.id !== target.id) entry.otherClasses.push(pc);
         loadMap.set(a.id, entry);
       });
     });
 
     const getKrs = (uid) => {
-      const app = db.applications.find((a) => a.userId === uid && a.periodeId === target.periodeId);
+      const app = db.applications.find((a) => a.userId === uid);
       const list = Array.isArray(app?.jadwalKuliah) ? app.jadwalKuliah : [];
       const hits = list.filter(
         (s) =>
@@ -2796,18 +3028,25 @@ export const api = {
     const assignedSet = new Set((target.asisten || []).map((a) => a.id));
     const assigned = (target.asisten || []).map((a) => {
       const u = db.users.find((x) => x.id === a.id);
-      const load = loadMap.get(a.id) || { classCount: 1, totalMinutes: 0, otherClasses: [] };
+      const load = loadMap.get(a.id) || { classCount: 1, totalMinutes: 0, totalSks: clsSks, otherClasses: [] };
       const krs = getKrs(a.id);
       const role = u?.role || a.role || 'mahasiswa';
+      const nimVal = a.nim || u?.nimNip || '';
+      const effSks = a.sksAktual != null ? Number(a.sksAktual) : clsSks;
       return {
         id: a.id,
-        nim: a.nim || u?.nimNip || '',
+        nim: nimVal,
         nama: a.nama || u?.nama || '',
         role,
         roleLabel: role === 'koordinator' ? 'Koordinator Lab' : 'Asisten Lab',
         status: u?.status || a.status || 'Aktif',
+        angkatan: getCohortYearFromNim(nimVal),
+        studentSemester: computeStudentSemester(nimVal, semesterNama),
+        sksAktual: effSks,
+        isCustomSks: effSks !== clsSks,
         classCount: load.classCount,
         totalMinutes: load.totalMinutes,
+        totalSks: load.totalSks,
         scheduleCount: krs.scheduleCount,
         hasKuliahConflict: krs.hasKuliahConflict,
         conflictDetail: krs.detail,
@@ -2824,7 +3063,8 @@ export const api = {
         )
         .map((a) => a.userId)
     );
-    const rankOf = (st) => (st === 'available' ? 0 : st === 'kuliah_conflict' ? 1 : 2);
+    const rankOf = (st) =>
+      st === 'available' ? 0 : st === 'kuliah_conflict' ? 1 : st === 'praktikum_conflict' ? 2 : 3;
     const candidates = db.users
       .filter(
         (u) =>
@@ -2834,7 +3074,13 @@ export const api = {
             (u.role === 'mahasiswa' && (u.isAslab || passedUserIds.has(u.id))))
       )
       .map((u) => {
-        const load = loadMap.get(u.id) || { classCount: 0, totalMinutes: 0, otherClasses: [] };
+        const load = loadMap.get(u.id) || { classCount: 0, totalMinutes: 0, totalSks: 0, otherClasses: [] };
+        const angkatan = getCohortYearFromNim(u.nimNip);
+        const studentSemester = computeStudentSemester(u.nimNip, semesterNama);
+        const cohortBlocked =
+          target.semesterMatkul != null &&
+          studentSemester !== null &&
+          studentSemester <= target.semesterMatkul;
         const teachHit = load.otherClasses.find(
           (oc) =>
             sameSessionDay(oc, target) &&
@@ -2844,7 +3090,10 @@ export const api = {
         let status = 'available';
         let conflictDetail = '';
         let overridable = false;
-        if (teachHit) {
+        if (cohortBlocked) {
+          status = 'cohort_blocked';
+          conflictDetail = `Semester ${studentSemester} tidak boleh mengajar matkul semester ${target.semesterMatkul}.`;
+        } else if (teachHit) {
           status = 'praktikum_conflict';
           conflictDetail = `Bentrok mengajar ${teachHit.mataKuliah} Kelas ${teachHit.kelas} (${teachHit.jamMulai.replace(':', '.')}–${teachHit.jamSelesai.replace(':', '.')} WIB)`;
         } else if (krs.hasKuliahConflict) {
@@ -2858,8 +3107,11 @@ export const api = {
           nama: u.nama,
           role: u.role,
           roleLabel: u.role === 'koordinator' ? 'Koordinator Lab' : 'Asisten Lab',
+          angkatan,
+          studentSemester,
           classCount: load.classCount,
           totalMinutes: load.totalMinutes,
+          totalSks: load.totalSks,
           scheduleCount: krs.scheduleCount,
           status,
           conflictDetail,
@@ -2869,12 +3121,27 @@ export const api = {
       .sort((a, b) => {
         const rd = rankOf(a.status) - rankOf(b.status);
         if (rd !== 0) return rd;
+        if (a.totalSks !== b.totalSks) return a.totalSks - b.totalSks;
         if (a.classCount !== b.classCount) return a.classCount - b.classCount;
         if (a.totalMinutes !== b.totalMinutes) return a.totalMinutes - b.totalMinutes;
         return a.nama.localeCompare(b.nama, 'id');
       });
 
-    return { classId: target.id, periodeId: target.periodeId, isApproved: approved, assigned, candidates };
+    return {
+      classId: target.id,
+      semesterId: targetSid,
+      periodeId: targetSid,
+      semesterNama,
+      sks: clsSks,
+      minAsisten: target.minAsisten || 1,
+      maxAsisten: target.maxAsisten ?? null,
+      semesterMatkul: target.semesterMatkul ?? null,
+      isCompleted: Boolean(target.isCompleted),
+      isFull: target.maxAsisten != null && assigned.length >= target.maxAsisten,
+      isApproved: approved,
+      assigned,
+      candidates,
+    };
   },
 
   async assignClassAssistant(classId, userId, actor, confirmConflict = false) {
@@ -2890,12 +3157,28 @@ export const api = {
     assertPerm(realActor, 'master:manage');
     const target = db.classes.find((c) => c.id === classId);
     if (!target) throw new Error('Kelas tidak ditemukan.');
-    if (isPeriodApproved(db, target.periodeId)) {
-      throw new Error('Jadwal periode ini sudah disahkan Kepala Lab dan terkunci.');
+    const targetSid = target.semesterId || target.periodeId;
+    if (isPeriodApproved(db, targetSid)) {
+      throw new Error('Jadwal semester ini sudah disahkan Kepala Lab dan terkunci.');
+    }
+    if (target.isCompleted) {
+      throw new Error('Pertemuan sudah dikonfirmasi selesai. Buka kembali status selesai sebelum mengubah asisten.');
+    }
+    if (target.maxAsisten != null && target.asisten.length >= target.maxAsisten) {
+      throw new Error(`Kuota maksimal asisten (${target.maxAsisten} orang) sudah penuh.`);
     }
     const targetUser = db.users.find((u) => u.id === userId && u.status === 'Aktif');
     if (!targetUser || !['mahasiswa', 'koordinator'].includes(targetUser.role)) {
       throw new Error('Akun yang dipilih bukan asisten lab aktif.');
+    }
+    const semNama = (db.semesters || []).find((s) => s.id === targetSid)?.nama || '';
+    if (target.semesterMatkul != null && semNama) {
+      const stuSmt = computeStudentSemester(targetUser.nimNip, semNama);
+      if (stuSmt !== null && stuSmt <= target.semesterMatkul) {
+        throw new Error(
+          `${targetUser.nama} berada di semester ${stuSmt} sehingga tidak boleh mengajar matkul semester ${target.semesterMatkul}.`
+        );
+      }
     }
     const isPassed =
       targetUser.role === 'koordinator' ||
@@ -2973,8 +3256,11 @@ export const api = {
     assertPerm(realActor, 'master:manage');
     const target = db.classes.find((c) => c.id === classId);
     if (!target) throw new Error('Kelas tidak ditemukan.');
-    if (isPeriodApproved(db, target.periodeId)) {
-      throw new Error('Jadwal periode ini sudah disahkan Kepala Lab dan terkunci.');
+    if (isPeriodApproved(db, target.semesterId || target.periodeId)) {
+      throw new Error('Jadwal semester ini sudah disahkan Kepala Lab dan terkunci.');
+    }
+    if (target.isCompleted) {
+      throw new Error('Pertemuan sudah dikonfirmasi selesai. Buka kembali status selesai sebelum mengeluarkan asisten.');
     }
     const existing = target.asisten.find((a) => a.id === userId);
     if (!existing) throw new Error('Asisten tidak terdaftar di kelas tersebut.');
@@ -3023,7 +3309,11 @@ export const api = {
     if (periodClasses.length === 0) throw new Error('Belum ada jadwal praktikum pada semester ini.');
     const underMin = periodClasses.filter((c) => c.asisten.length < c.minAsisten);
     if (underMin.length > 0) {
-      throw new Error(`${underMin.length} kelas belum memenuhi kuota minimal asisten.`);
+      throw new Error(`${underMin.length} pertemuan belum memenuhi kuota minimal asisten.`);
+    }
+    const uncompleted = periodClasses.filter((c) => !c.isCompleted);
+    if (uncompleted.length > 0) {
+      throw new Error(`${uncompleted.length} pertemuan belum dikonfirmasi selesai oleh Koordinator Lab.`);
     }
 
     const periodName = (db.semesters || []).find((s) => s.id === targetPeriodId)?.nama || targetPeriodId;
@@ -3145,15 +3435,17 @@ export const api = {
   },
 
   async updateHonorariumConfig(payload, actor, semesterId = '') {
-    const numTarif = Number(payload?.tarifPerPertemuan ?? payload?.tarifPerJam);
+    const numTarif = Number(
+      payload?.tarifPerSks ?? payload?.tarifPerPertemuan ?? payload?.tarifPerJam
+    );
     if (!Number.isFinite(numTarif) || numTarif < 1 || numTarif > 10_000_000) {
-      throw new Error('Tarif per pertemuan harus antara Rp 1 hingga Rp 10.000.000.');
+      throw new Error('Tarif per SKS harus antara Rp 1 hingga Rp 10.000.000.');
     }
     const cleanTarif = Math.round(numTarif);
 
     if (IS_REMOTE_API) {
       const res = await http.put('/honorarium/tariff', {
-        tarifPerPertemuan: cleanTarif,
+        tarifPerSks: cleanTarif,
         semesterId: semesterId || undefined,
       });
       return res?.data ?? res;
@@ -3170,14 +3462,19 @@ export const api = {
     }
 
     const prev = getPeriodHonor(db, targetPeriodId);
-    const next = { tarifPerPertemuan: cleanTarif, tarifPerJam: cleanTarif, pertemuanPerSemester: 1 };
+    const next = {
+      tarifPerSks: cleanTarif,
+      tarifPerPertemuan: cleanTarif,
+      tarifPerJam: cleanTarif,
+      pertemuanPerSemester: 1,
+    };
     db.honorariumByPeriod[targetPeriodId] = next;
     pushAudit(
       db,
       realActor,
       'Ubah Tarif Honor',
-      `Rp ${prev.tarifPerPertemuan}/pertemuan`,
-      `Rp ${cleanTarif}/pertemuan`
+      `Rp ${prev.tarifPerSks ?? prev.tarifPerPertemuan}/SKS`,
+      `Rp ${cleanTarif}/SKS`
     );
     writeLocalDb(db);
     return next;

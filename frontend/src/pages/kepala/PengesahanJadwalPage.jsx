@@ -48,13 +48,40 @@ export default function PengesahanJadwalPage() {
   }, [selectedSemesterId]);
 
   const isApproved = pengesahan.status === 'Disahkan';
-  const readyClasses = classes.filter((c) => (c.asisten || []).length >= c.minAsisten);
-  const pendingClasses = classes.filter((c) => (c.asisten || []).length < c.minAsisten);
-  const allReady = classes.length > 0 && pendingClasses.length === 0;
+  const underMinClasses = classes.filter((c) => (c.asisten || []).length < c.minAsisten);
+  const uncompletedClasses = classes.filter((c) => !c.isCompleted);
+  const readyClasses = classes.filter(
+    (c) => (c.asisten || []).length >= c.minAsisten && Boolean(c.isCompleted)
+  );
+  const notReadyCount = classes.length - readyClasses.length;
+  const allReady =
+    classes.length > 0 && underMinClasses.length === 0 && uncompletedClasses.length === 0;
 
-  const getRowStatus = (ok) => {
+  const approveTitle = isApproved
+    ? 'Sudah disahkan'
+    : classes.length === 0
+    ? 'Belum ada jadwal praktikum'
+    : underMinClasses.length > 0 && uncompletedClasses.length > 0
+    ? `${underMinClasses.length} pertemuan kurang asisten & ${uncompletedClasses.length} belum dikonfirmasi selesai`
+    : underMinClasses.length > 0
+    ? `${underMinClasses.length} pertemuan belum memenuhi kuota minimal asisten`
+    : uncompletedClasses.length > 0
+    ? `${uncompletedClasses.length} pertemuan belum dikonfirmasi selesai oleh Koordinator Lab`
+    : 'Sahkan daftar asisten semester ini';
+
+  const getRowStatus = (cls, ok) => {
+    if (isApproved) return 'Disahkan';
     if (!ok) return 'Perlu perhatian';
-    return isApproved ? 'Disahkan' : 'Memenuhi';
+    if (!cls.isCompleted) return 'Belum Selesai';
+    return 'Siap Disahkan';
+  };
+
+  const formatQuotaText = (count, cls) => {
+    const min = cls.minAsisten ?? 1;
+    const max = cls.maxAsisten;
+    if (max == null) return `${count} / min. ${min}`;
+    if (max === min) return `${count} / ${min}`;
+    return `${count} / ${min}–${max}`;
   };
 
   const handleApprove = async () => {
@@ -140,6 +167,7 @@ export default function PengesahanJadwalPage() {
             type="button"
             onClick={() => setConfirmApproveOpen(true)}
             disabled={!allReady || isApproved || loading}
+            title={approveTitle}
             className="btn-primary"
           >
             <ShieldCheck className="h-4 w-4" />
@@ -158,16 +186,16 @@ export default function PengesahanJadwalPage() {
             tone="blue"
           />
           <StatTile
-            label={'Memenuhi\nKuota'}
+            label={'Siap\nDisahkan'}
             value={readyClasses.length}
             icon="check"
             tone="green"
           />
           <StatTile
-            label={'Belum\nMemenuhi'}
-            value={pendingClasses.length}
-            icon="alert"
-            tone="amber"
+            label={notReadyCount > 0 ? 'Belum\nSiap' : 'Semua\nSiap'}
+            value={notReadyCount}
+            icon={notReadyCount > 0 ? 'alert' : 'check'}
+            tone={notReadyCount > 0 ? 'amber' : 'green'}
           />
         </section>
 
@@ -204,6 +232,13 @@ export default function PengesahanJadwalPage() {
                     const asisten = cls.asisten || [];
                     const ok = asisten.length >= cls.minAsisten;
                     const lack = cls.minAsisten - asisten.length;
+                    const metaText = [
+                      `${cls.sks || 2} SKS`,
+                      cls.semesterMatkul ? `Smt ${cls.semesterMatkul}` : '',
+                      cls.lokasi || '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
                     return (
                       <div
                         key={cls.id}
@@ -213,8 +248,8 @@ export default function PengesahanJadwalPage() {
                           <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
                             {cls.mataKuliah}
                           </p>
-                          <p className="mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
-                            {cls.lokasi}
+                          <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                            {metaText}
                           </p>
                         </div>
                         <div className="flex justify-center">
@@ -233,8 +268,21 @@ export default function PengesahanJadwalPage() {
                         <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-[var(--ink-primary)]">
                           {asisten.length > 0 ? (
                             asisten.map((a) => (
-                              <span key={a.id} className="truncate">
+                              <span
+                                key={a.id}
+                                className="truncate"
+                                title={
+                                  a.isCustomSks
+                                    ? `${a.nama} — ${a.sksAktual}/${cls.sks || 2} SKS`
+                                    : a.nama
+                                }
+                              >
                                 {a.nama}
+                                {a.isCustomSks && (
+                                  <span className="tabular ml-1 text-[10px] font-semibold text-[var(--status-warn-fg)]">
+                                    ({a.sksAktual}/{cls.sks || 2} SKS)
+                                  </span>
+                                )}
                               </span>
                             ))
                           ) : (
@@ -243,12 +291,13 @@ export default function PengesahanJadwalPage() {
                         </div>
                         <div className="flex flex-col items-end gap-1">
                           <span className="tabular text-xs font-bold text-[var(--ink-primary)]">
-                            {asisten.length} / {cls.minAsisten}
+                            {formatQuotaText(asisten.length, cls)}
                           </span>
-                          <StatusBadge status={getRowStatus(ok)} />
+                          <StatusBadge status={getRowStatus(cls, ok)} />
                           {!ok && (
                             <span className="text-[11px] font-semibold text-[var(--status-danger-fg)]">
                               Kurang {lack}
+                              {!cls.isCompleted ? ' · Belum selesai' : ''}
                             </span>
                           )}
                         </div>
@@ -272,12 +321,14 @@ export default function PengesahanJadwalPage() {
                         <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
                           {cls.mataKuliah}
                         </p>
-                        <p className="truncate text-xs text-[var(--ink-secondary)]">
-                          Kelas {cls.kelas} · {cls.lokasi}
+                        <p className="tabular truncate text-xs text-[var(--ink-secondary)]">
+                          Kelas {cls.kelas} · {cls.sks || 2} SKS
+                          {cls.semesterMatkul ? ` · Smt ${cls.semesterMatkul}` : ''}
+                          {cls.lokasi ? ` · ${cls.lokasi}` : ''}
                         </p>
                       </div>
                       <span className="tabular shrink-0 rounded-lg bg-[var(--bg-subtle)] px-2 py-1 text-xs font-bold text-[var(--ink-primary)]">
-                        {asisten.length} / {cls.minAsisten}
+                        {formatQuotaText(asisten.length, cls)}
                       </span>
                     </div>
                     <p className="tabular flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)]">
@@ -290,6 +341,11 @@ export default function PengesahanJadwalPage() {
                         asisten.map((a) => (
                           <p key={a.id} className="font-medium">
                             {a.nama}
+                            {a.isCustomSks && (
+                              <span className="tabular ml-1.5 text-[11px] font-semibold text-[var(--status-warn-fg)]">
+                                ({a.sksAktual}/{cls.sks || 2} SKS)
+                              </span>
+                            )}
                           </p>
                         ))
                       ) : (
@@ -297,10 +353,11 @@ export default function PengesahanJadwalPage() {
                       )}
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <StatusBadge status={getRowStatus(ok)} />
+                      <StatusBadge status={getRowStatus(cls, ok)} />
                       {!ok && (
                         <span className="text-xs font-semibold text-[var(--status-danger-fg)]">
                           Kurang {lack} asisten
+                          {!cls.isCompleted ? ' · Belum selesai' : ''}
                         </span>
                       )}
                     </div>

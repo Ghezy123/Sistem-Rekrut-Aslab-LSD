@@ -243,6 +243,76 @@ export function getTodayIsoWib(now = new Date()) {
   return now.toISOString().slice(0, 10);
 }
 
+export function getNowWibParts(now = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(now);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    const rawH = parts.find((p) => p.type === 'hour')?.value || '00';
+    const h = rawH === '24' ? '00' : rawH.padStart(2, '0');
+    const min = (parts.find((p) => p.type === 'minute')?.value || '00').padStart(2, '0');
+    if (y && m && d) return { date: `${y}-${m}-${d}`, time: `${h}:${min}` };
+  } catch {
+    // Fallback below (UTC+7 approximation)
+  }
+  const wib = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+  return {
+    date: wib.toISOString().slice(0, 10),
+    time: wib.toISOString().slice(11, 16),
+  };
+}
+
+export function getSessionTimeState(tanggal, jamMulai, jamSelesai, isCompleted, now = new Date()) {
+  if (isCompleted) {
+    return { hasStarted: true, hasEnded: true, sessionStatus: 'Selesai' };
+  }
+  if (!tanggal || !isValidIsoDate(tanggal) || !isValidTime24(jamMulai) || !isValidTime24(jamSelesai)) {
+    return { hasStarted: false, hasEnded: false, sessionStatus: 'Terjadwal' };
+  }
+  const { date, time } = getNowWibParts(now);
+  const nowKey = `${date} ${time}`;
+  const startKey = `${tanggal} ${jamMulai}`;
+  const endKey = `${tanggal} ${jamSelesai}`;
+  if (nowKey >= endKey) {
+    return { hasStarted: true, hasEnded: true, sessionStatus: 'Menunggu Konfirmasi' };
+  }
+  if (nowKey >= startKey) {
+    return { hasStarted: true, hasEnded: false, sessionStatus: 'Berlangsung' };
+  }
+  return { hasStarted: false, hasEnded: false, sessionStatus: 'Terjadwal' };
+}
+
+export function getCohortYearFromNim(nim) {
+  if (typeof nim !== 'string') return null;
+  const clean = nim.trim();
+  if (!UNAND_NIM_RE.test(clean)) return null;
+  const yy = Number(clean.slice(0, 2));
+  if (!Number.isInteger(yy)) return null;
+  return yy >= 90 ? 1900 + yy : 2000 + yy;
+}
+
+export function computeStudentSemester(nim, semesterNama) {
+  const tahunMasuk = getCohortYearFromNim(nim);
+  if (tahunMasuk === null || typeof semesterNama !== 'string') return null;
+  const m = semesterNama
+    .trim()
+    .toLowerCase()
+    .match(/^(ganjil|genap)\s+(\d{4})(?:\s*\/\s*\d{4})?$/);
+  if (!m) return null;
+  const tahunAwal = Number(m[2]);
+  const offset = m[1] === 'ganjil' ? 1 : 2;
+  return (tahunAwal - tahunMasuk) * 2 + offset;
+}
+
 export function getIndonesianDayFromIso(isoDate) {
   if (!isValidIsoDate(isoDate)) return '';
   const [y, m, d] = isoDate.split('-').map(Number);

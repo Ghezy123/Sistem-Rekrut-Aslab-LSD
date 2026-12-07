@@ -7,15 +7,23 @@ import {
   Lock,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   UserMinus,
 } from 'lucide-react';
-import { Avatar, ConfirmModal, Modal, QuotaProgressBar } from './UI';
+import { Avatar, ConfirmModal, Modal, QuotaProgressBar, StatusBadge } from './UI';
 import { formatHours, formatTimeDisplay, useApp } from '../context/AppContext';
 import { formatIsoDateId } from '../utils/security';
 
 export default function ClassAssistantsModal({ open, onClose, cls, isLocked = false }) {
-  const { currentUser, getClassCandidates, assignClassAssistant, removeClassAssistant } = useApp();
+  const {
+    currentUser,
+    getClassCandidates,
+    assignClassAssistant,
+    removeClassAssistant,
+    updateClassAssistantSks,
+    setClassCompleted,
+  } = useApp();
 
   const [loadingList, setLoadingList] = useState(false);
   const [loadErr, setLoadErr] = useState('');
@@ -24,6 +32,7 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [busyUserId, setBusyUserId] = useState('');
+  const [togglingComplete, setTogglingComplete] = useState(false);
   const [confirmConflict, setConfirmConflict] = useState(null); // { user, detail }
   const [confirmRemove, setConfirmRemove] = useState(null); // { user }
 
@@ -46,10 +55,17 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
           res && typeof res === 'object'
             ? {
                 isApproved: Boolean(res.isApproved),
+                isCompleted: Boolean(res.isCompleted),
+                isFull: Boolean(res.isFull),
+                sks: res.sks != null ? Number(res.sks) : undefined,
+                minAsisten: res.minAsisten != null ? Number(res.minAsisten) : undefined,
+                maxAsisten: res.maxAsisten !== undefined ? res.maxAsisten : null,
+                semesterMatkul: res.semesterMatkul !== undefined ? res.semesterMatkul : null,
+                semesterNama: res.semesterNama || '',
                 assigned: Array.isArray(res.assigned) ? res.assigned : [],
                 candidates: Array.isArray(res.candidates) ? res.candidates : [],
               }
-            : { isApproved: false, assigned: [], candidates: [] }
+            : { isApproved: false, isCompleted: false, isFull: false, assigned: [], candidates: [] }
         );
       } catch (err) {
         if (reqSeqRef.current !== seq) return;
@@ -66,6 +82,7 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
       reqSeqRef.current += 1;
       busyRef.current = false;
       setBusyUserId('');
+      setTogglingComplete(false);
       setLoadErr('');
       setActionErr('');
       setQuery('');
@@ -83,7 +100,14 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
     loadCandidates(classId);
   }, [open, classId, loadCandidates]);
 
-  const effectiveLocked = Boolean(isLocked || data?.isApproved);
+  const isApprovedLocked = Boolean(isLocked || data?.isApproved);
+  const isSessionCompleted = data ? Boolean(data.isCompleted) : Boolean(cls?.isCompleted);
+  const effectiveLocked = isApprovedLocked || isSessionCompleted;
+  const clsSks = Math.max(1, Number(data?.sks ?? cls?.sks) || 2);
+  const clsMin = Math.max(1, Number(data?.minAsisten ?? cls?.minAsisten) || 1);
+  const clsMax = data && data.maxAsisten !== undefined ? data.maxAsisten : cls?.maxAsisten ?? null;
+  const clsSmt =
+    data && data.semesterMatkul !== undefined ? data.semesterMatkul : cls?.semesterMatkul ?? null;
   const assigned = useMemo(() => (Array.isArray(data?.assigned) ? data.assigned : []), [data]);
   const candidates = useMemo(() => (Array.isArray(data?.candidates) ? data.candidates : []), [data]);
 
@@ -91,12 +115,14 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
     let available = 0;
     let kuliah = 0;
     let praktikum = 0;
+    let cohort = 0;
     for (const c of candidates) {
       if (c.status === 'available') available += 1;
       else if (c.status === 'kuliah_conflict') kuliah += 1;
       else if (c.status === 'praktikum_conflict') praktikum += 1;
+      else if (c.status === 'cohort_blocked') cohort += 1;
     }
-    return { all: candidates.length, available, kuliah, praktikum };
+    return { all: candidates.length, available, kuliah, praktikum, cohort };
   }, [candidates]);
 
   const filteredCandidates = useMemo(() => {
@@ -111,10 +137,21 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
     });
   }, [candidates, query, statusFilter]);
 
+  const formatCohort = (row) => {
+    if (!row?.angkatan) return '';
+    const shortYr = String(row.angkatan).slice(-2);
+    return row.studentSemester != null
+      ? `Akt. ${shortYr} (Smt ${row.studentSemester})`
+      : `Akt. ${shortYr}`;
+  };
+
   const formatLoad = (row) => {
     const cnt = Number(row.classCount) || 0;
-    const mins = Number(row.totalMinutes) || 0;
     if (cnt === 0) return '0 pertemuan';
+    if (row.totalSks !== undefined && row.totalSks !== null) {
+      return `${cnt} pertemuan · ${row.totalSks} SKS`;
+    }
+    const mins = Number(row.totalMinutes) || 0;
     return `${cnt} pertemuan · ${formatHours(mins / 60)} jam`;
   };
 
@@ -145,7 +182,16 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
   };
 
   const handleAddClick = (candidate) => {
-    if (effectiveLocked || busyRef.current || candidate.status === 'praktikum_conflict') return;
+    if (
+      effectiveLocked ||
+      busyRef.current ||
+      togglingComplete ||
+      isFull ||
+      candidate.status === 'praktikum_conflict' ||
+      candidate.status === 'cohort_blocked'
+    ) {
+      return;
+    }
     setActionErr('');
     if (candidate.status === 'kuliah_conflict') {
       setConfirmConflict({
@@ -155,6 +201,42 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
       return;
     }
     executeAssign(candidate, false);
+  };
+
+  const handleChangeSks = async (assistant, nextSks) => {
+    if (!classId || !assistant?.id || busyRef.current || effectiveLocked || togglingComplete) return;
+    const currentEff = assistant.sksAktual ?? clsSks;
+    if (nextSks === currentEff) return;
+    busyRef.current = true;
+    setBusyUserId(assistant.id);
+    setActionErr('');
+    try {
+      const res = await updateClassAssistantSks(classId, assistant.id, nextSks);
+      if (!res?.ok && res?.error) {
+        setActionErr(res.error);
+      }
+      await loadCandidates(classId, { silent: true });
+    } finally {
+      busyRef.current = false;
+      setBusyUserId('');
+    }
+  };
+
+  const handleToggleComplete = async (completed) => {
+    if (!classId || busyRef.current || isApprovedLocked || togglingComplete) return;
+    busyRef.current = true;
+    setTogglingComplete(true);
+    setActionErr('');
+    try {
+      const res = await setClassCompleted(classId, completed);
+      if (!res?.ok && res?.error) {
+        setActionErr(res.error);
+      }
+      await loadCandidates(classId, { silent: true });
+    } finally {
+      busyRef.current = false;
+      setTogglingComplete(false);
+    }
   };
 
   const handleConfirmRemove = async () => {
@@ -181,12 +263,14 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
     : 'Kelola Asisten';
 
   const displayCount = data ? assigned.length : (cls?.asisten || []).length;
+  const isFull = clsMax !== null && displayCount >= clsMax;
+  const anyBusy = Boolean(busyUserId) || togglingComplete;
 
   return (
     <>
       <Modal
         open={open && Boolean(cls)}
-        onClose={busyUserId ? () => {} : onClose}
+        onClose={anyBusy ? () => {} : onClose}
         title={effectiveLocked ? 'Daftar Asisten' : 'Kelola Asisten'}
         size="lg"
       >
@@ -200,21 +284,46 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                 </p>
                 <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
                   {cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari},{' '}
-                  {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)} · {cls.lokasi}
+                  {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)} · {clsSks} SKS
+                  {clsSmt ? ` · Smt ${clsSmt}` : ''}
+                  {cls.lokasi ? ` · ${cls.lokasi}` : ''}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-3">
                 <div className="w-32">
-                  <QuotaProgressBar count={displayCount} min={cls.minAsisten} />
+                  <QuotaProgressBar count={displayCount} min={clsMin} max={clsMax} />
                 </div>
-                {effectiveLocked && (
+                {isApprovedLocked ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-success-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--status-success-fg)]">
                     <Lock className="h-3 w-3" />
                     Terkunci
                   </span>
-                )}
+                ) : isSessionCompleted ? (
+                  <StatusBadge status="Selesai" />
+                ) : null}
               </div>
             </div>
+
+            {!isApprovedLocked && isSessionCompleted && (
+              <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-[var(--ink-secondary)]">
+                  Pertemuan sudah ditandai selesai. Buka kembali jika perlu koreksi backup atau SKS.
+                </p>
+                <button
+                  type="button"
+                  disabled={anyBusy}
+                  onClick={() => handleToggleComplete(false)}
+                  className="btn-warn-sm shrink-0 self-end sm:self-center"
+                >
+                  {togglingComplete ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  )}
+                  <span>Buka Kembali</span>
+                </button>
+              </div>
+            )}
 
             {actionErr && (
               <div
@@ -253,7 +362,7 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                     </h4>
                     {!effectiveLocked && (
                       <span className="text-[11px] text-[var(--ink-muted)]">
-                        Ada backup hari H? Tukar asisten di sini sebelum disahkan.
+                        Atur backup hari H atau SKS aktual sebelum menandai selesai.
                       </span>
                     )}
                   </div>
@@ -296,7 +405,8 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                                   )}
                                 </div>
                                 <p className="tabular mt-0.5 text-[11px] text-[var(--ink-secondary)]">
-                                  {a.nim} · {formatLoad(a)}
+                                  {a.nim}
+                                  {formatCohort(a) ? ` · ${formatCohort(a)}` : ''} · {formatLoad(a)}
                                 </p>
                                 {a.hasKuliahConflict && (
                                   <p className="mt-1 flex items-start gap-1 text-[11px] font-medium text-[var(--status-warn-fg)]">
@@ -306,22 +416,56 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                                 )}
                               </div>
                             </div>
-                            {!effectiveLocked && (
-                              <button
-                                type="button"
-                                disabled={Boolean(busyUserId)}
-                                onClick={() => setConfirmRemove({ user: a })}
-                                className="btn-danger-outline shrink-0 self-end sm:self-center"
-                                aria-label={`Keluarkan ${a.nama}`}
-                              >
-                                {isRowBusy ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <UserMinus className="h-3.5 w-3.5" />
-                                )}
-                                <span>{isSelf ? 'Batal' : 'Keluarkan'}</span>
-                              </button>
-                            )}
+                            <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
+                              {!effectiveLocked && clsSks > 1 ? (
+                                <select
+                                  aria-label={`SKS aktual ${a.nama}`}
+                                  title="Sesuaikan SKS aktual jika hadir sebagian (mis. datang terlambat)"
+                                  disabled={anyBusy}
+                                  value={a.sksAktual ?? clsSks}
+                                  onChange={(e) => handleChangeSks(a, Number(e.target.value))}
+                                  className={`input-field tabular h-9 w-[86px] py-0 pl-2.5 pr-6 text-xs font-semibold ${
+                                    a.isCustomSks
+                                      ? 'border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]'
+                                      : ''
+                                  }`}
+                                >
+                                  {Array.from({ length: clsSks }, (_, i) => i + 1).map((n) => (
+                                    <option key={n} value={n}>
+                                      {n} SKS
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span
+                                  className={`tabular inline-flex h-7 items-center rounded-full px-2.5 text-[11px] font-semibold ${
+                                    a.isCustomSks
+                                      ? 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]'
+                                      : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
+                                  }`}
+                                >
+                                  {a.isCustomSks
+                                    ? `${a.sksAktual ?? clsSks}/${clsSks} SKS`
+                                    : `${a.sksAktual ?? clsSks} SKS`}
+                                </span>
+                              )}
+                              {!effectiveLocked && (
+                                <button
+                                  type="button"
+                                  disabled={anyBusy}
+                                  onClick={() => setConfirmRemove({ user: a })}
+                                  className="btn-danger-outline shrink-0"
+                                  aria-label={`Keluarkan ${a.nama}`}
+                                >
+                                  {isRowBusy ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <UserMinus className="h-3.5 w-3.5" />
+                                  )}
+                                  <span>{isSelf ? 'Batal' : 'Keluarkan'}</span>
+                                </button>
+                              )}
+                            </div>
                           </div>
                         );
                       })}
@@ -337,9 +481,18 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                         Tambah Asisten ({candidates.length})
                       </h4>
                       <p className="text-[11px] text-[var(--ink-muted)]">
-                        Diurutkan dari yang bebas bentrok dengan beban kelas paling sedikit.
+                        Diurutkan dari bebas bentrok &amp; total SKS paling sedikit.
                       </p>
                     </div>
+
+                    {isFull && (
+                      <div className="flex items-start gap-2 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--status-warn-fg)]">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          Kuota maksimal ({clsMax} orang) sudah penuh. Keluarkan asisten yang diganti atau naikkan Max di Edit Jadwal.
+                        </span>
+                      </div>
+                    )}
 
                     {candidates.length > 0 && (
                       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -368,6 +521,11 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                           <option value="praktikum_conflict">
                             Bentrok Praktikum ({statusCounts.praktikum})
                           </option>
+                          {statusCounts.cohort > 0 && (
+                            <option value="cohort_blocked">
+                              Smt Belum Memenuhi ({statusCounts.cohort})
+                            </option>
+                          )}
                         </select>
                       </div>
                     )}
@@ -385,8 +543,11 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                         {filteredCandidates.map((c) => {
                           const isSelf = c.id === currentUser?.id;
                           const isRowBusy = busyUserId === c.id;
-                          const isHardBlocked = c.status === 'praktikum_conflict';
+                          const isCohortBlocked = c.status === 'cohort_blocked';
+                          const isHardBlocked =
+                            c.status === 'praktikum_conflict' || isCohortBlocked;
                           const isKuliahConflict = c.status === 'kuliah_conflict';
+                          const cohortText = formatCohort(c);
 
                           return (
                             <div
@@ -412,7 +573,8 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                                     )}
                                   </div>
                                   <p className="tabular mt-0.5 text-[11px] text-[var(--ink-secondary)]">
-                                    {c.nim} · {formatLoad(c)}
+                                    {c.nim}
+                                    {cohortText ? ` · ${cohortText}` : ''} · {formatLoad(c)}
                                     {c.scheduleCount === 0 && (
                                       <span className="text-[var(--ink-muted)]"> · KRS belum diisi</span>
                                     )}
@@ -444,10 +606,17 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
 
                               <button
                                 type="button"
-                                disabled={isHardBlocked || Boolean(busyUserId)}
+                                disabled={isHardBlocked || isFull || anyBusy}
                                 onClick={() => handleAddClick(c)}
-                                className={`${
+                                title={
                                   isHardBlocked
+                                    ? c.conflictDetail
+                                    : isFull
+                                    ? `Kuota maksimal (${clsMax} orang) penuh`
+                                    : undefined
+                                }
+                                className={`${
+                                  isHardBlocked || isFull
                                     ? 'btn-action'
                                     : isKuliahConflict
                                     ? 'btn-warn-sm'
@@ -457,8 +626,12 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                               >
                                 {isRowBusy ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : isCohortBlocked ? (
+                                  'Smt <'
                                 ) : isHardBlocked ? (
                                   'Bentrok'
+                                ) : isFull ? (
+                                  'Penuh'
                                 ) : (
                                   <>
                                     <Plus className="h-3.5 w-3.5" />
@@ -479,12 +652,32 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
             <div className="modal-footer">
               <button
                 type="button"
-                disabled={Boolean(busyUserId)}
+                disabled={anyBusy}
                 onClick={onClose}
                 className="btn-outline w-full sm:w-auto"
               >
                 Tutup
               </button>
+              {!isApprovedLocked && !isSessionCompleted && (
+                <button
+                  type="button"
+                  disabled={anyBusy || displayCount < clsMin}
+                  onClick={() => handleToggleComplete(true)}
+                  title={
+                    displayCount < clsMin
+                      ? `Minimal ${clsMin} asisten harus tercatat sebelum menandai selesai`
+                      : 'Konfirmasi kehadiran & SKS pertemuan selesai'
+                  }
+                  className="btn-primary w-full sm:w-auto"
+                >
+                  {togglingComplete ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4" />
+                  )}
+                  <span>Tandai Selesai</span>
+                </button>
+              )}
             </div>
           </div>
         )}

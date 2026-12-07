@@ -15,10 +15,12 @@ import {
   isTimeOverlap,
   sameSessionDay,
   formatTimeDisplay,
-  durationHours,
-  formatHours,
 } from '../../context/AppContext';
-import { formatIsoDateId } from '../../utils/security';
+import {
+  computeStudentSemester,
+  formatIsoDateId,
+  getSessionTimeState,
+} from '../../utils/security';
 
 export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
   const {
@@ -43,12 +45,15 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
   const [dayFilter, setDayFilter] = useState('Semua');
   const [busyId, setBusyId] = useState('');
   const [confirmConflict, setConfirmConflict] = useState(null); // { cls, detail }
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const busyRef = useRef(false);
   const scrollTimerRef = useRef(null);
   const alertRef = useRef(null);
 
   useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), 30_000);
     return () => {
+      window.clearInterval(timer);
       if (scrollTimerRef.current) window.clearTimeout(scrollTimerRef.current);
     };
   }, []);
@@ -73,10 +78,32 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
   const myTeachingClasses = classes.filter((c) =>
     (c.asisten || []).some((a) => a.id === currentUser?.id)
   );
-  const totalHoursPerWeek = myTeachingClasses.reduce(
-    (sum, c) => sum + durationHours(c.jamMulai, c.jamSelesai),
-    0
-  );
+  const totalSks = myTeachingClasses.reduce((sum, c) => {
+    const mine = (c.asisten || []).find((a) => a.id === currentUser?.id);
+    const eff = mine?.sksAktual != null ? Number(mine.sksAktual) : Number(c.sks) || 2;
+    return sum + eff;
+  }, 0);
+  const myStudentSemester = computeStudentSemester(currentUser?.nimNip, semesterView?.nama);
+
+  const getRowTiming = (cls) => {
+    if (cls.isCompleted) {
+      return { hasStarted: true, sessionStatus: 'Selesai' };
+    }
+    const local = getSessionTimeState(
+      cls.tanggal,
+      cls.jamMulai,
+      cls.jamSelesai,
+      false,
+      new Date(nowTick)
+    );
+    if (cls.hasEnded || local.hasEnded) {
+      return { hasStarted: true, sessionStatus: 'Menunggu Konfirmasi' };
+    }
+    if (cls.hasStarted || local.hasStarted) {
+      return { hasStarted: true, sessionStatus: 'Berlangsung' };
+    }
+    return { hasStarted: false, sessionStatus: 'Terjadwal' };
+  };
 
   const dayCounts = classes.reduce((map, cls) => {
     map.set(cls.hari, (map.get(cls.hari) || 0) + 1);
@@ -95,6 +122,18 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
   const getClassConflict = (cls) => {
     if ((cls.asisten || []).some((a) => a.id === currentUser?.id)) {
       return { status: 'Sudah dipilih', detail: '', overridable: false };
+    }
+    // Cohort rule: student semester (derived from 2-digit NIM prefix) must be strictly above course semester
+    if (
+      cls.semesterMatkul != null &&
+      myStudentSemester !== null &&
+      myStudentSemester <= cls.semesterMatkul
+    ) {
+      return {
+        status: 'Smt tidak sesuai',
+        detail: `Matkul Smt ${cls.semesterMatkul} (Anda di Smt ${myStudentSemester})`,
+        overridable: false,
+      };
     }
     // Check teaching-vs-teaching FIRST (always hard-blocked to prevent double honorarium)
     const teachHit = myTeachingClasses.find(
@@ -318,28 +357,58 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                         const info = getClassConflict(cls);
                         const { status, detail, overridable } = info;
                         const isPicked = status === 'Sudah dipilih';
-                        const isHardBlock = status === 'Bentrok jadwal';
+                        const isCohortBlock = status === 'Smt tidak sesuai';
+                        const isHardBlock = status === 'Bentrok jadwal' || isCohortBlock;
                         const assistantList = cls.asisten || [];
+                        const { hasStarted, sessionStatus } = getRowTiming(cls);
+                        const isFull =
+                          cls.maxAsisten != null && assistantList.length >= cls.maxAsisten;
+                        const isSelfLocked = hasStarted;
+                        const metaText = [
+                          `${cls.sks || 2} SKS`,
+                          cls.semesterMatkul ? `Smt ${cls.semesterMatkul}` : '',
+                          cls.lokasi || '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ');
                         const disabled =
                           pengesahan.status === 'Disahkan' ||
                           Boolean(busyId) ||
                           isPicked ||
-                          isHardBlock;
+                          isHardBlock ||
+                          isSelfLocked ||
+                          isFull;
+                        const btnTitle = isPicked
+                          ? undefined
+                          : cls.isCompleted
+                          ? 'Pertemuan sudah dikonfirmasi selesai'
+                          : isSelfLocked
+                          ? isKoordinator
+                            ? 'Sudah dimulai — ubah lewat Jadwal Praktikum → Kelola Asisten'
+                            : 'Pendaftaran mandiri ditutup karena praktikum sudah dimulai'
+                          : isFull
+                          ? `Kuota maksimal (${cls.maxAsisten} orang) sudah penuh`
+                          : overridable
+                          ? 'Tetap ambil meski bentrok kuliah'
+                          : detail || undefined;
                         return (
                           <div
                             key={cls.id}
                             className="grid grid-cols-[1.35fr_54px_146px_124px_108px] items-center gap-3 px-5 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                           >
                             <div className="min-w-0">
-                              <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
-                                {cls.mataKuliah}
-                              </p>
-                              {cls.lokasi && (
-                                <p className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
-                                  {cls.lokasi}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
+                                  {cls.mataKuliah}
                                 </p>
-                              )}
-                              {detail && (
+                                {sessionStatus !== 'Terjadwal' && (
+                                  <StatusBadge status={sessionStatus} />
+                                )}
+                              </div>
+                              <p className="tabular mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
+                                {metaText}
+                              </p>
+                              {detail && !isSelfLocked && (
                                 <p
                                   className={`mt-1.5 flex items-center gap-1.5 text-[11px] font-medium ${
                                     overridable
@@ -366,19 +435,19 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                                 {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
                               </p>
                             </div>
-                            <QuotaProgressBar count={assistantList.length} min={cls.minAsisten} />
+                            <QuotaProgressBar
+                              count={assistantList.length}
+                              min={cls.minAsisten}
+                              max={cls.maxAsisten}
+                            />
                             <div className="flex justify-end">
                               <button
                                 type="button"
                                 onClick={() => handleSelect(cls, info)}
                                 disabled={disabled}
-                                title={
-                                  overridable
-                                    ? 'Tetap ambil meski bentrok kuliah'
-                                    : detail || undefined
-                                }
+                                title={btnTitle}
                                 className={
-                                  isPicked || isHardBlock
+                                  isPicked || isHardBlock || isSelfLocked || isFull
                                     ? 'btn-action w-full'
                                     : overridable
                                     ? 'btn-warn-sm w-full'
@@ -389,8 +458,16 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                                   ? '…'
                                   : isPicked
                                   ? 'Terpilih'
+                                  : cls.isCompleted
+                                  ? 'Selesai'
+                                  : isSelfLocked
+                                  ? 'Ditutup'
+                                  : isCohortBlock
+                                  ? 'Smt <'
                                   : isHardBlock
                                   ? 'Bentrok'
+                                  : isFull
+                                  ? 'Penuh'
                                   : overridable
                                   ? 'Tetap Ambil'
                                   : 'Pilih'}
@@ -424,37 +501,52 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                     const info = getClassConflict(cls);
                     const { status, detail, overridable } = info;
                     const isPicked = status === 'Sudah dipilih';
-                    const isHardBlock = status === 'Bentrok jadwal';
+                    const isCohortBlock = status === 'Smt tidak sesuai';
+                    const isHardBlock = status === 'Bentrok jadwal' || isCohortBlock;
                     const assistantList = cls.asisten || [];
+                    const { hasStarted, sessionStatus } = getRowTiming(cls);
+                    const isFull =
+                      cls.maxAsisten != null && assistantList.length >= cls.maxAsisten;
+                    const isSelfLocked = hasStarted;
                     return (
                       <div key={cls.id} className="card space-y-3 p-4">
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-[var(--ink-primary)]">
-                            {cls.mataKuliah}
-                          </p>
-                          <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                            Kelas {cls.kelas}
-                            {cls.lokasi ? ` · ${cls.lokasi}` : ''}
-                          </p>
-                          {detail && (
-                            <p
-                              className={`mt-1.5 flex items-start gap-1.5 text-[11px] font-medium ${
-                                overridable
-                                  ? 'text-[var(--status-warn-fg)]'
-                                  : 'text-[var(--status-danger-fg)]'
-                              }`}
-                            >
-                              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
-                              <span className="min-w-0 break-words">{detail}</span>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-[var(--ink-primary)]">
+                              {cls.mataKuliah}
                             </p>
+                            <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
+                              Kelas {cls.kelas} · {cls.sks || 2} SKS
+                              {cls.semesterMatkul ? ` · Smt ${cls.semesterMatkul}` : ''}
+                              {cls.lokasi ? ` · ${cls.lokasi}` : ''}
+                            </p>
+                          </div>
+                          {sessionStatus !== 'Terjadwal' && (
+                            <StatusBadge status={sessionStatus} />
                           )}
                         </div>
+                        {detail && !isSelfLocked && (
+                          <p
+                            className={`flex items-start gap-1.5 text-[11px] font-medium ${
+                              overridable
+                                ? 'text-[var(--status-warn-fg)]'
+                                : 'text-[var(--status-danger-fg)]'
+                            }`}
+                          >
+                            <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span className="min-w-0 break-words">{detail}</span>
+                          </p>
+                        )}
                         <span className="tabular inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)]">
                           <Calendar className="h-3.5 w-3.5 shrink-0" />
                           {cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari} ·{' '}
                           {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
                         </span>
-                        <QuotaProgressBar count={assistantList.length} min={cls.minAsisten} />
+                        <QuotaProgressBar
+                          count={assistantList.length}
+                          min={cls.minAsisten}
+                          max={cls.maxAsisten}
+                        />
                         <button
                           type="button"
                           onClick={() => handleSelect(cls, info)}
@@ -462,10 +554,12 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                             pengesahan.status === 'Disahkan' ||
                             Boolean(busyId) ||
                             isPicked ||
-                            isHardBlock
+                            isHardBlock ||
+                            isSelfLocked ||
+                            isFull
                           }
                           className={
-                            isPicked || isHardBlock
+                            isPicked || isHardBlock || isSelfLocked || isFull
                               ? 'btn-action w-full'
                               : overridable
                               ? 'btn-warn w-full'
@@ -476,8 +570,16 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                             ? 'Memproses…'
                             : isPicked
                             ? 'Sudah Dipilih'
+                            : cls.isCompleted
+                            ? 'Selesai'
+                            : isSelfLocked
+                            ? 'Sudah Dimulai'
+                            : isCohortBlock
+                            ? 'Semester Belum Memenuhi'
                             : isHardBlock
                             ? 'Bentrok Mengajar'
+                            : isFull
+                            ? 'Kuota Penuh'
                             : overridable
                             ? 'Tetap Ambil'
                             : 'Pilih Jadwal'}
@@ -505,31 +607,57 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                         Belum ada jadwal dipilih.
                       </p>
                     ) : (
-                      myTeachingClasses.map((cls) => (
-                        <div
-                          key={cls.id}
-                          className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-bold text-[var(--ink-primary)]">
-                              {cls.mataKuliah} · {cls.kelas}
-                            </p>
-                            <p className="tabular mt-0.5 truncate text-[11px] text-[var(--ink-secondary)]">
-                              {cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari},{' '}
-                              {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)} · {cls.lokasi}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleCancel(cls.id)}
-                            disabled={pengesahan.status === 'Disahkan' || Boolean(busyId)}
-                            className="focus-ring inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)] disabled:opacity-35"
-                            aria-label={`Batalkan ${cls.mataKuliah}`}
+                      myTeachingClasses.map((cls) => {
+                        const mine = (cls.asisten || []).find((a) => a.id === currentUser?.id);
+                        const clsSks = cls.sks || 2;
+                        const effSks = mine?.sksAktual != null ? mine.sksAktual : clsSks;
+                        const { hasStarted } = getRowTiming(cls);
+                        const cancelDisabled =
+                          pengesahan.status === 'Disahkan' || Boolean(busyId) || hasStarted;
+                        return (
+                          <div
+                            key={cls.id}
+                            className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3"
                           >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-                      ))
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="truncate text-xs font-bold text-[var(--ink-primary)]">
+                                  {cls.mataKuliah} · {cls.kelas}
+                                </p>
+                                <span
+                                  className={`tabular rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                                    mine?.isCustomSks
+                                      ? 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]'
+                                      : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
+                                  }`}
+                                >
+                                  {mine?.isCustomSks ? `${effSks}/${clsSks}` : effSks} SKS
+                                </span>
+                              </div>
+                              <p className="tabular mt-0.5 truncate text-[11px] text-[var(--ink-secondary)]">
+                                {cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari},{' '}
+                                {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)} · {cls.lokasi}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleCancel(cls.id)}
+                              disabled={cancelDisabled}
+                              title={
+                                hasStarted
+                                  ? isKoordinator
+                                    ? 'Sudah dimulai/selesai — ubah lewat Jadwal Praktikum → Kelola Asisten'
+                                    : 'Sudah dimulai/selesai — hubungi Koordinator Lab jika butuh backup'
+                                  : undefined
+                              }
+                              className="focus-ring inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)] disabled:cursor-not-allowed disabled:opacity-35"
+                              aria-label={`Batalkan ${cls.mataKuliah}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        );
+                      })
                     )}
                   </div>
                 </div>
@@ -539,7 +667,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                     Total Beban
                   </span>
                   <span className="tabular text-sm font-bold text-[var(--ink-primary)]">
-                    {myTeachingClasses.length} pertemuan · {formatHours(totalHoursPerWeek)} jam
+                    {myTeachingClasses.length} pertemuan · {totalSks} SKS
                   </span>
                 </div>
               </aside>

@@ -51,6 +51,7 @@ import {
   ALLOWED_KONFIRMASI,
   ALLOWED_PERIOD_STATUS,
   buildCorsAndSecurityHeaders,
+  computeStudentSemester,
   dummyPasswordVerify,
   formatDateId,
   formatJamRangeWib,
@@ -58,6 +59,7 @@ import {
   generateSaltHex,
   generateSessionToken,
   getClientIp,
+  getCohortYearFromNim,
   getIndonesianDayFromIso,
   getTodayIsoWib,
   hashPasswordPbkdf2,
@@ -1591,6 +1593,9 @@ async function handleRequest(req: Request): Promise<Response> {
       p_jam_selesai: clean.jamSelesai,
       p_lokasi: clean.lokasi,
       p_min_asisten: clean.minAsisten,
+      p_max_asisten: clean.maxAsisten,
+      p_sks: clean.sks,
+      p_semester_matkul: clean.semesterMatkul,
       p_actor_id: actor.id,
       p_actor_name: actor.nama,
       p_actor_role: actor.role,
@@ -1618,6 +1623,9 @@ async function handleRequest(req: Request): Promise<Response> {
       p_jam_selesai: clean.jamSelesai,
       p_lokasi: clean.lokasi,
       p_min_asisten: clean.minAsisten,
+      p_max_asisten: clean.maxAsisten,
+      p_sks: clean.sks,
+      p_semester_matkul: clean.semesterMatkul,
       p_actor_id: actor.id,
       p_actor_name: actor.nama,
       p_actor_role: actor.role,
@@ -1628,17 +1636,20 @@ async function handleRequest(req: Request): Promise<Response> {
 
   if (classIdMatch && method === 'DELETE') {
     const { user: actor } = await requireAuth(req, ['koordinator']);
-    const classId = assertUuidParam(classIdMatch[1], 'ID kelas');
+    const classId = assertUuidParam(classIdMatch[1], 'ID jadwal');
 
     const { data: target, error: targetErr } = await db
       .from('classes')
-      .select('id, semester_id, mata_kuliah, kelas')
+      .select('id, semester_id, mata_kuliah, kelas, tanggal, is_completed')
       .eq('id', classId)
       .maybeSingle();
     if (targetErr) throwPgError(targetErr);
-    if (!target) throw new HttpError('Kelas tidak ditemukan.', 404);
+    if (!target) throw new HttpError('Jadwal praktikum tidak ditemukan.', 404);
     if (await isSemesterApproved(db, target.semester_id)) {
-      throw new HttpError('Kelas tidak dapat dihapus setelah jadwal semester ini disahkan.', 422);
+      throw new HttpError('Jadwal tidak dapat dihapus setelah semester ini disahkan.', 422);
+    }
+    if (target.is_completed) {
+      throw new HttpError('Buka status Selesai terlebih dahulu sebelum menghapus jadwal praktikum.', 422);
     }
 
     const { data: deleted, error: delErr } = await db
@@ -1647,10 +1658,34 @@ async function handleRequest(req: Request): Promise<Response> {
       .eq('id', classId)
       .select('id');
     if (delErr) throwPgError(delErr);
-    if (!deleted || deleted.length === 0) throw new HttpError('Kelas tidak ditemukan.', 404);
+    if (!deleted || deleted.length === 0) throw new HttpError('Jadwal praktikum tidak ditemukan.', 404);
 
-    await pushAudit(db, actor, 'Hapus Kelas', `${target.mata_kuliah} ${target.kelas}`, 'Dihapus');
+    const tglPart = target.tanggal ? ` (${String(target.tanggal).slice(0, 10)})` : '';
+    await pushAudit(
+      db,
+      actor,
+      'Hapus Jadwal Praktikum',
+      `${target.mata_kuliah} ${target.kelas}${tglPart}`,
+      'Dihapus'
+    );
     return noContentResponse(origin);
+  }
+
+  const classCompleteMatch = path.match(/^\/classes\/([^/]+)\/complete$/);
+  if (classCompleteMatch && method === 'PATCH') {
+    const { user: actor } = await requireAuth(req, ['koordinator']);
+    const classId = assertUuidParam(classCompleteMatch[1], 'ID jadwal');
+    const body = await readJsonBody(req);
+    const completed = body.completed === undefined ? true : Boolean(body.completed);
+    const { data: updatedClassId, error } = await db.rpc('set_class_completed', {
+      p_class_id: classId,
+      p_completed: completed,
+      p_actor_id: actor.id,
+      p_actor_name: actor.nama,
+      p_actor_role: actor.role,
+    });
+    if (error) throwPgError(error);
+    return jsonResponse(origin, await fetchClassById(db, updatedClassId));
   }
 
   const classCandidatesMatch = path.match(/^\/classes\/([^/]+)\/candidates$/);
@@ -1659,11 +1694,25 @@ async function handleRequest(req: Request): Promise<Response> {
     const classId = assertUuidParam(classCandidatesMatch[1], 'ID kelas');
     const { data: cls, error: clsErr } = await db
       .from('classes')
-      .select('id, semester_id, kode_mk, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, lokasi, min_asisten')
+      .select(
+        'id, semester_id, kode_mk, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, lokasi, min_asisten, max_asisten, sks, semester_matkul, is_completed, semesters ( nama )'
+      )
       .eq('id', classId)
       .maybeSingle();
     if (clsErr) throwPgError(clsErr);
     if (!cls) throw new HttpError('Jadwal praktikum tidak ditemukan.', 404);
+
+    // deno-lint-ignore no-explicit-any
+    const semRel = Array.isArray((cls as any).semesters) ? (cls as any).semesters[0] : (cls as any).semesters;
+    const semesterNama = String(semRel?.nama || '');
+    const clsSks = Math.max(1, Math.min(6, Number(cls.sks) || 2));
+    const clsMin = Math.max(1, Math.min(50, Number(cls.min_asisten) || 1));
+    const clsMax =
+      cls.max_asisten !== null && cls.max_asisten !== undefined ? Number(cls.max_asisten) : null;
+    const clsSemMk =
+      cls.semester_matkul !== null && cls.semester_matkul !== undefined
+        ? Number(cls.semester_matkul)
+        : null;
 
     const [{ data: userRows, error: uErr }, { data: periodClasses, error: pcErr }, approved] =
       await Promise.all([
@@ -1677,7 +1726,7 @@ async function handleRequest(req: Request): Promise<Response> {
         db
           .from('classes')
           .select(
-            'id, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, class_assistants ( user_id, assigned_at, users ( id, nim_nip, nama, role, status ) )'
+            'id, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, sks, class_assistants ( user_id, assigned_at, sks_aktual, users ( id, nim_nip, nama, role, status ) )'
           )
           .eq('semester_id', cls.semester_id)
           .limit(300),
@@ -1693,6 +1742,7 @@ async function handleRequest(req: Request): Promise<Response> {
       string,
       {
         classCount: number;
+        totalSks: number;
         totalMinutes: number;
         otherClasses: Array<{
           id: string;
@@ -1710,6 +1760,7 @@ async function handleRequest(req: Request): Promise<Response> {
     const assignedIdSet = new Set<string>();
 
     for (const pc of allPeriodClasses) {
+      const pcSks = Math.max(1, Math.min(6, Number(pc.sks) || 2));
       const dur = Math.max(
         0,
         timeToMinutes(String(pc.jam_selesai || '00:00')) -
@@ -1720,12 +1771,27 @@ async function handleRequest(req: Request): Promise<Response> {
         const u = Array.isArray(ca.users) ? ca.users[0] : ca.users;
         const uid = String(ca.user_id || u?.id || '');
         if (!uid) continue;
-        const entry = loadMap.get(uid) || { classCount: 0, totalMinutes: 0, otherClasses: [] };
+        const hasOv = ca.sks_aktual !== null && ca.sks_aktual !== undefined;
+        const effSks = hasOv ? Math.max(1, Math.min(pcSks, Number(ca.sks_aktual) || pcSks)) : pcSks;
+        const entry = loadMap.get(uid) || {
+          classCount: 0,
+          totalSks: 0,
+          totalMinutes: 0,
+          otherClasses: [],
+        };
         entry.classCount += 1;
+        entry.totalSks += effSks;
         entry.totalMinutes += dur;
         if (pc.id === cls.id) {
           assignedIdSet.add(uid);
-          if (u) currentAssignedRaw.push({ assigned_at: ca.assigned_at || '', u });
+          if (u) {
+            currentAssignedRaw.push({
+              assigned_at: ca.assigned_at || '',
+              sksAktual: effSks,
+              isCustomSks: hasOv && effSks !== clsSks,
+              u,
+            });
+          }
         } else {
           entry.otherClasses.push({
             id: pc.id,
@@ -1794,17 +1860,27 @@ async function handleRequest(req: Request): Promise<Response> {
       return { scheduleCount: list.length, hasKuliahConflict: hits.length > 0, detail };
     };
 
-    const assigned = currentAssignedRaw.map(({ u }) => {
-      const load = loadMap.get(u.id) || { classCount: 1, totalMinutes: 0, otherClasses: [] };
+    const assigned = currentAssignedRaw.map(({ u, sksAktual, isCustomSks }) => {
+      const load = loadMap.get(u.id) || {
+        classCount: 1,
+        totalSks: sksAktual,
+        totalMinutes: 0,
+        otherClasses: [],
+      };
       const krs = evalKrs(u.id);
       return {
         id: u.id,
         nim: u.nim_nip,
         nama: u.nama,
+        angkatan: getCohortYearFromNim(u.nim_nip),
+        studentSemester: computeStudentSemester(u.nim_nip, semesterNama),
         role: u.role || 'mahasiswa',
         roleLabel: u.role === 'koordinator' ? 'Koordinator Lab' : 'Asisten Lab',
         status: u.status || 'Aktif',
+        sksAktual,
+        isCustomSks,
         classCount: load.classCount,
+        totalSks: load.totalSks,
         totalMinutes: load.totalMinutes,
         scheduleCount: krs.scheduleCount,
         hasKuliahConflict: krs.hasKuliahConflict,
@@ -1813,21 +1889,36 @@ async function handleRequest(req: Request): Promise<Response> {
     });
 
     const clsTanggal = cls.tanggal ? String(cls.tanggal).slice(0, 10) : null;
-    const rankOf = (st: string) => (st === 'available' ? 0 : st === 'kuliah_conflict' ? 1 : 2);
+    const rankOf = (st: string) =>
+      st === 'available' ? 0 : st === 'kuliah_conflict' ? 1 : st === 'praktikum_conflict' ? 2 : 3;
     const candidates = (userRows || [])
       .filter((r) => aslabIds.has(r.id) && !assignedIdSet.has(r.id))
       .map((r) => {
-        const load = loadMap.get(r.id) || { classCount: 0, totalMinutes: 0, otherClasses: [] };
+        const load = loadMap.get(r.id) || {
+          classCount: 0,
+          totalSks: 0,
+          totalMinutes: 0,
+          otherClasses: [],
+        };
+        const angkatan = getCohortYearFromNim(r.nim_nip);
+        const studentSemester = computeStudentSemester(r.nim_nip, semesterNama);
+        const isCohortBlocked =
+          clsSemMk !== null && studentSemester !== null && studentSemester <= clsSemMk;
+
         const teachHit = load.otherClasses.find((oc) => {
           const sameDay =
             clsTanggal && oc.tanggal ? clsTanggal === oc.tanggal : oc.hari === cls.hari;
           return sameDay && isTimeOverlap(oc.jamMulai, oc.jamSelesai, cls.jam_mulai, cls.jam_selesai);
         });
         const krs = evalKrs(r.id);
-        let status: 'available' | 'kuliah_conflict' | 'praktikum_conflict' = 'available';
+        let status: 'available' | 'kuliah_conflict' | 'praktikum_conflict' | 'cohort_blocked' =
+          'available';
         let conflictDetail = '';
         let overridable = false;
-        if (teachHit) {
+        if (isCohortBlocked) {
+          status = 'cohort_blocked';
+          conflictDetail = `Semester ${studentSemester}${angkatan ? ` (akt. ${String(angkatan).slice(-2)})` : ''} — wajib di atas semester ${clsSemMk}`;
+        } else if (teachHit) {
           status = 'praktikum_conflict';
           const dtPart = teachHit.tanggal ? `${teachHit.tanggal} · ` : '';
           conflictDetail = `Bentrok mengajar ${teachHit.mataKuliah} Kelas ${teachHit.kelas} (${dtPart}${formatJamRangeWib(
@@ -1843,9 +1934,12 @@ async function handleRequest(req: Request): Promise<Response> {
           id: r.id,
           nim: r.nim_nip,
           nama: r.nama,
+          angkatan,
+          studentSemester,
           role: r.role,
           roleLabel: r.role === 'koordinator' ? 'Koordinator Lab' : 'Asisten Lab',
           classCount: load.classCount,
+          totalSks: load.totalSks,
           totalMinutes: load.totalMinutes,
           scheduleCount: krs.scheduleCount,
           status,
@@ -1856,6 +1950,7 @@ async function handleRequest(req: Request): Promise<Response> {
       .sort((a, b) => {
         const rd = rankOf(a.status) - rankOf(b.status);
         if (rd !== 0) return rd;
+        if (a.totalSks !== b.totalSks) return a.totalSks - b.totalSks;
         if (a.classCount !== b.classCount) return a.classCount - b.classCount;
         if (a.totalMinutes !== b.totalMinutes) return a.totalMinutes - b.totalMinutes;
         return a.nama.localeCompare(b.nama, 'id');
@@ -1864,7 +1959,14 @@ async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse(origin, {
       classId: cls.id,
       semesterId: cls.semester_id,
+      semesterNama,
+      sks: clsSks,
+      minAsisten: clsMin,
+      maxAsisten: clsMax,
+      semesterMatkul: clsSemMk,
       isApproved: approved,
+      isCompleted: Boolean(cls.is_completed),
+      isFull: clsMax !== null && assigned.length >= clsMax,
       assigned,
       candidates,
     });
@@ -1887,6 +1989,29 @@ async function handleRequest(req: Request): Promise<Response> {
     });
     if (error) throwPgError(error);
     return jsonResponse(origin, await fetchClassById(db, updatedClassId), 201);
+  }
+
+  const classAssistantSksMatch = path.match(/^\/classes\/([^/]+)\/assistants\/([^/]+)\/sks$/);
+  if (classAssistantSksMatch && method === 'PATCH') {
+    const { user: actor } = await requireAuth(req, ['koordinator']);
+    const classId = assertUuidParam(classAssistantSksMatch[1], 'ID jadwal');
+    const targetUserId = assertUuidParam(classAssistantSksMatch[2], 'ID asisten');
+    const body = await readJsonBody(req);
+    const rawSks = body.sksAktual;
+    const sksAktual =
+      rawSks === null || rawSks === undefined || rawSks === ''
+        ? null
+        : parseStrictInt(rawSks, 1, 6, 'SKS aktual harus bilangan bulat antara 1 hingga 6.');
+    const { data: updatedClassId, error } = await db.rpc('update_class_assistant_sks', {
+      p_class_id: classId,
+      p_user_id: targetUserId,
+      p_sks_aktual: sksAktual,
+      p_actor_id: actor.id,
+      p_actor_name: actor.nama,
+      p_actor_role: actor.role,
+    });
+    if (error) throwPgError(error);
+    return jsonResponse(origin, await fetchClassById(db, updatedClassId));
   }
 
   const classAssistantUserMatch = path.match(/^\/classes\/([^/]+)\/assistants\/([^/]+)$/);
@@ -3230,37 +3355,12 @@ async function handleRequest(req: Request): Promise<Response> {
   const schedMatch = path.match(/^\/schedules\/([^/]+)$/);
   if (schedMatch && method === 'DELETE') {
     const { user: actor } = await requireAuth(req, ['mahasiswa', 'koordinator']);
-    const classId = assertUuidParam(schedMatch[1], 'ID kelas');
-
-    const { data: cls, error: clsErr } = await db
-      .from('classes')
-      .select('id, semester_id, mata_kuliah, kelas')
-      .eq('id', classId)
-      .maybeSingle();
-    if (clsErr) throwPgError(clsErr);
-    if (!cls) throw new HttpError('Kelas tidak ditemukan.', 404);
-    if (await isSemesterApproved(db, cls.semester_id)) {
-      throw new HttpError('Jadwal semester ini sudah disahkan dan tidak dapat diubah.', 422);
-    }
-
-    const { data: removed, error: delErr } = await db
-      .from('class_assistants')
-      .delete()
-      .eq('class_id', classId)
-      .eq('user_id', actor.id)
-      .select('class_id');
-    if (delErr) throwPgError(delErr);
-    if (!removed || removed.length === 0) {
-      throw new HttpError('Anda tidak terdaftar di kelas tersebut.', 404);
-    }
-
-    await pushAudit(
-      db,
-      actor,
-      'Batal Jadwal',
-      `${cls.mata_kuliah} Kelas ${cls.kelas}`,
-      'Dibatalkan'
-    );
+    const classId = assertUuidParam(schedMatch[1], 'ID jadwal');
+    const { error } = await db.rpc('cancel_teaching_schedule', {
+      p_class_id: classId,
+      p_user_id: actor.id,
+    });
+    if (error) throwPgError(error);
     return noContentResponse(origin);
   }
 
@@ -3358,7 +3458,7 @@ async function handleRequest(req: Request): Promise<Response> {
 
     const { data, error } = await db
       .from('honorarium_configs')
-      .select('tarif_per_pertemuan, pertemuan_per_semester')
+      .select('tarif_per_sks, pertemuan_per_semester')
       .eq('semester_id', targetSid)
       .maybeSingle();
     if (error) throwPgError(error);
@@ -3368,12 +3468,12 @@ async function handleRequest(req: Request): Promise<Response> {
   if (method === 'PUT' && path === '/honorarium/tariff') {
     const { user: actor } = await requireAuth(req, ['kepala']);
     const body = await readJsonBody(req);
-    const rawTarif = body.tarifPerPertemuan ?? body.tarifPerJam;
+    const rawTarif = body.tarifPerSks ?? body.tarifPerPertemuan ?? body.tarifPerJam;
     const numTarif = parseStrictInt(
       rawTarif,
       1,
       10_000_000,
-      'Tarif per pertemuan harus bilangan bulat Rp 1 hingga Rp 10.000.000.'
+      'Tarif per SKS harus bilangan bulat Rp 1 hingga Rp 10.000.000.'
     );
 
     const rawSid = body.semesterId ?? body.periodeId;
@@ -3391,7 +3491,7 @@ async function handleRequest(req: Request): Promise<Response> {
 
     const { data: prev, error: prevErr } = await db
       .from('honorarium_configs')
-      .select('tarif_per_pertemuan')
+      .select('tarif_per_sks')
       .eq('semester_id', targetSid)
       .maybeSingle();
     if (prevErr) throwPgError(prevErr);
@@ -3401,22 +3501,22 @@ async function handleRequest(req: Request): Promise<Response> {
       .upsert(
         {
           semester_id: targetSid,
-          tarif_per_pertemuan: numTarif,
+          tarif_per_sks: numTarif,
           pertemuan_per_semester: 1,
         },
         { onConflict: 'semester_id' }
       )
-      .select('tarif_per_pertemuan, pertemuan_per_semester')
+      .select('tarif_per_sks, pertemuan_per_semester')
       .single();
     if (error || !saved) throwPgError(error);
 
-    const prevTarif = prev?.tarif_per_pertemuan ?? DEFAULT_HONOR.tarifPerPertemuan;
+    const prevTarif = prev?.tarif_per_sks ?? DEFAULT_HONOR.tarifPerSks;
     await pushAudit(
       db,
       actor,
       'Ubah Tarif Honor',
-      `Rp ${prevTarif}/pertemuan`,
-      `Rp ${numTarif}/pertemuan`
+      `Rp ${prevTarif}/SKS`,
+      `Rp ${numTarif}/SKS`
     );
     return jsonResponse(origin, mapHonor(saved));
   }
@@ -3485,13 +3585,43 @@ function validateClassBody(
   opts: { requireDate?: boolean } = {}
 ) {
   const minAsisten =
-    body.minAsisten === undefined
-      ? 6
+    body.minAsisten === undefined || body.minAsisten === null || body.minAsisten === ''
+      ? 1
       : parseStrictInt(
           body.minAsisten,
-          6,
+          1,
           50,
-          'Minimal asisten harus bilangan bulat antara 6 hingga 50 orang.'
+          'Minimal asisten harus bilangan bulat antara 1 hingga 50 orang.'
+        );
+  const maxAsisten =
+    body.maxAsisten === undefined || body.maxAsisten === null || body.maxAsisten === ''
+      ? null
+      : parseStrictInt(
+          body.maxAsisten,
+          1,
+          50,
+          'Maksimal asisten harus bilangan bulat antara 1 hingga 50 orang.'
+        );
+  if (maxAsisten !== null && maxAsisten < minAsisten) {
+    throw new HttpError('Maksimal asisten harus sama atau lebih besar dari minimal asisten.', 400);
+  }
+  const sks =
+    body.sks === undefined || body.sks === null || body.sks === ''
+      ? 2
+      : parseStrictInt(
+          body.sks,
+          1,
+          6,
+          'Bobot SKS pertemuan harus bilangan bulat antara 1 hingga 6.'
+        );
+  const semesterMatkul =
+    body.semesterMatkul === undefined || body.semesterMatkul === null || body.semesterMatkul === ''
+      ? null
+      : parseStrictInt(
+          body.semesterMatkul,
+          1,
+          8,
+          'Semester mata kuliah harus bilangan bulat antara 1 hingga 8.'
         );
   const kodeMk = sanitizeText(body.kodeMk || '', 16).toUpperCase();
   const mataKuliah = sanitizeText(body.mataKuliah, 80);
@@ -3544,6 +3674,9 @@ function validateClassBody(
     jamSelesai,
     lokasi,
     minAsisten,
+    maxAsisten,
+    sks,
+    semesterMatkul,
   };
 }
 

@@ -5,7 +5,9 @@ import {
   Pencil,
   Trash2,
   AlertCircle,
+  CheckCircle2,
   Lock,
+  RotateCcw,
   Users,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
@@ -27,6 +29,7 @@ import {
 import {
   formatIsoDateId,
   getIndonesianDayFromIso,
+  getSessionTimeState,
   getTodayIsoWib,
   isValidIsoDate,
 } from '../../utils/security';
@@ -64,8 +67,25 @@ const EMPTY_SESSION = {
   jamMulai: '08:00',
   jamSelesai: '10:00',
   lokasi: 'Lab System Development',
-  minAsisten: 6,
+  minAsisten: 1,
+  maxAsisten: '',
+  sks: 2,
+  semesterMatkul: '',
 };
+
+function resolveSessionStatus(cls, nowMs) {
+  if (cls.isCompleted) return 'Selesai';
+  const local = getSessionTimeState(
+    cls.tanggal,
+    cls.jamMulai,
+    cls.jamSelesai,
+    false,
+    new Date(nowMs)
+  );
+  if (cls.hasEnded || local.hasEnded) return 'Menunggu Konfirmasi';
+  if (cls.hasStarted || local.hasStarted) return 'Berlangsung';
+  return 'Terjadwal';
+}
 
 const EMPTY_SEMESTER = {
   id: '',
@@ -91,6 +111,7 @@ export default function PraktikumPage() {
     deleteSemester,
     saveClass,
     deleteClass,
+    setClassCompleted,
   } = useApp();
 
   const [query, setQuery] = useState('');
@@ -105,7 +126,15 @@ export default function PraktikumPage() {
   const [confirmDelete, setConfirmDelete] = useState(null); // { type: 'class'|'semester', id, label }
   const [manageClassId, setManageClassId] = useState('');
   const [saving, setSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState('');
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const savingRef = useRef(false);
+  const togglingRef = useRef(false);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     setQuery('');
@@ -119,8 +148,8 @@ export default function PraktikumPage() {
 
   const isLocked = pengesahan.status === 'Disahkan';
   const unfinishedSemester = semesters.find((s) => !s.isApproved) || null;
-  const readyCount = classes.filter((c) => (c.asisten || []).length >= c.minAsisten).length;
-  const underMinCount = classes.length - readyCount;
+  const completedCount = classes.filter((c) => Boolean(c.isCompleted)).length;
+  const pendingCompleteCount = classes.length - completedCount;
 
   const q = query.trim().toLowerCase();
   const filteredClasses = classes.filter((c) => {
@@ -176,7 +205,7 @@ export default function PraktikumPage() {
   };
 
   const openClassModal = (cls = null) => {
-    if (isLocked || loading) return;
+    if (isLocked || loading || cls?.isCompleted) return;
     setClassErr('');
     setClassForm(
       cls
@@ -190,11 +219,26 @@ export default function PraktikumPage() {
             jamMulai: cls.jamMulai,
             jamSelesai: cls.jamSelesai,
             lokasi: cls.lokasi || 'Lab System Development',
-            minAsisten: cls.minAsisten,
+            minAsisten: cls.minAsisten ?? 1,
+            maxAsisten: cls.maxAsisten != null ? String(cls.maxAsisten) : '',
+            sks: cls.sks ?? 2,
+            semesterMatkul: cls.semesterMatkul != null ? String(cls.semesterMatkul) : '',
           }
         : { ...EMPTY_SESSION, tanggal: getTodayIsoWib() }
     );
     setClassModal(true);
+  };
+
+  const handleToggleCompleted = async (cls) => {
+    if (isLocked || loading || togglingRef.current || togglingId) return;
+    togglingRef.current = true;
+    setTogglingId(cls.id);
+    try {
+      await setClassCompleted(cls.id, !cls.isCompleted);
+    } finally {
+      togglingRef.current = false;
+      setTogglingId('');
+    }
   };
 
   const handleSaveSemester = async (e) => {
@@ -255,8 +299,37 @@ export default function PraktikumPage() {
     }
     const rawMinStr = String(classForm.minAsisten ?? '').trim();
     const minNum = Number(rawMinStr);
-    if (!/^\d+$/.test(rawMinStr) || !Number.isInteger(minNum) || minNum < 6 || minNum > 50) {
-      return setClassErr('Minimal asisten harus bilangan bulat antara 6 hingga 50 orang.');
+    if (!/^\d+$/.test(rawMinStr) || !Number.isInteger(minNum) || minNum < 1 || minNum > 50) {
+      return setClassErr('Minimal asisten harus bilangan bulat antara 1 hingga 50 orang.');
+    }
+    const rawMaxStr = String(classForm.maxAsisten ?? '').trim();
+    let maxNum = null;
+    if (rawMaxStr !== '') {
+      const parsedMax = Number(rawMaxStr);
+      if (
+        !/^\d+$/.test(rawMaxStr) ||
+        !Number.isInteger(parsedMax) ||
+        parsedMax < minNum ||
+        parsedMax > 50
+      ) {
+        return setClassErr(
+          `Maksimal asisten harus bilangan bulat antara ${minNum} hingga 50 orang.`
+        );
+      }
+      maxNum = parsedMax;
+    }
+    const sksNum = Number(classForm.sks);
+    if (!Number.isInteger(sksNum) || sksNum < 1 || sksNum > 6) {
+      return setClassErr('Bobot SKS harus bilangan bulat antara 1 hingga 6.');
+    }
+    const rawSmtStr = String(classForm.semesterMatkul ?? '').trim();
+    let smtNum = null;
+    if (rawSmtStr !== '') {
+      const parsedSmt = Number(rawSmtStr);
+      if (!Number.isInteger(parsedSmt) || parsedSmt < 1 || parsedSmt > 8) {
+        return setClassErr('Semester mata kuliah harus antara 1 hingga 8.');
+      }
+      smtNum = parsedSmt;
     }
     const derivedHari = cleanTanggal ? getIndonesianDayFromIso(cleanTanggal) : classForm.hari;
     savingRef.current = true;
@@ -274,6 +347,9 @@ export default function PraktikumPage() {
         jamSelesai: classForm.jamSelesai,
         lokasi: classForm.lokasi,
         minAsisten: minNum,
+        maxAsisten: maxNum,
+        sks: sksNum,
+        semesterMatkul: smtNum,
       });
       if (!res.ok) return setClassErr(res.error);
       setClassModal(false);
@@ -324,16 +400,16 @@ export default function PraktikumPage() {
             tone="blue"
           />
           <StatTile
-            label={'Memenuhi\nKuota'}
-            value={readyCount}
+            label={'Sudah\nSelesai'}
+            value={completedCount}
             icon="check"
             tone="green"
           />
           <StatTile
-            label={underMinCount > 0 ? 'Belum\nKuota' : 'Semua\nTerpenuhi'}
-            value={underMinCount}
-            icon={underMinCount > 0 ? 'alert' : 'check'}
-            tone={underMinCount > 0 ? 'amber' : 'green'}
+            label={pendingCompleteCount > 0 ? 'Menunggu\nSelesai' : 'Semua\nSelesai'}
+            value={pendingCompleteCount}
+            icon={pendingCompleteCount > 0 ? 'alert' : 'check'}
+            tone={pendingCompleteCount > 0 ? 'amber' : 'green'}
           />
         </section>
 
@@ -492,30 +568,41 @@ export default function PraktikumPage() {
           <>
             {/* Desktop Table */}
             <section className="card hidden overflow-x-auto lg:block">
-              <div className="min-w-[850px]">
-                <div className="table-head grid grid-cols-[1.45fr_58px_162px_108px_142px_132px] items-center gap-3 px-6 py-3">
+              <div className="min-w-[920px]">
+                <div className="table-head grid grid-cols-[1.45fr_52px_150px_152px_132px_164px] items-center gap-3 px-6 py-3">
                   <span>Mata Kuliah</span>
                   <span className="text-center">Kelas</span>
-                  <span>Tanggal</span>
-                  <span>Jam</span>
+                  <span>Waktu</span>
+                  <span>Status</span>
                   <span>Asisten</span>
                   <span className="text-right">Aksi</span>
                 </div>
                 <div className="divide-y divide-[var(--border-default)]">
                   {filteredClasses.map((cls) => {
                     const dateLabel = cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari;
+                    const assignedCount = (cls.asisten || []).length;
+                    const underMin = assignedCount < (cls.minAsisten || 1);
+                    const sessionStatus = resolveSessionStatus(cls, nowTick);
+                    const metaText = [
+                      `${cls.sks || 2} SKS`,
+                      cls.semesterMatkul ? `Smt ${cls.semesterMatkul}` : '',
+                      cls.lokasi || '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+                    const rowBusy = togglingId === cls.id;
                     return (
                       <div
                         key={cls.id}
-                        className="grid grid-cols-[1.45fr_58px_162px_108px_142px_132px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                        className="grid grid-cols-[1.45fr_52px_150px_152px_132px_164px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                       >
                         <div className="min-w-0 leading-tight">
                           <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
                             {cls.kodeMk ? `${cls.kodeMk} · ` : ''}
                             {cls.mataKuliah}
                           </p>
-                          <p className="mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
-                            {cls.lokasi}
+                          <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                            {metaText}
                           </p>
                         </div>
                         <div className="flex justify-center">
@@ -523,22 +610,74 @@ export default function PraktikumPage() {
                             {cls.kelas}
                           </span>
                         </div>
-                        <span className="tabular truncate text-[13px] font-medium text-[var(--ink-primary)]">
-                          {dateLabel}
-                        </span>
-                        <span className="tabular text-xs font-medium text-[var(--ink-secondary)]">
-                          {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
-                        </span>
-                        <QuotaProgressBar count={(cls.asisten || []).length} min={cls.minAsisten} />
+                        <div className="min-w-0 leading-tight">
+                          <p className="tabular truncate text-xs font-semibold text-[var(--ink-primary)]">
+                            {dateLabel}
+                          </p>
+                          <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
+                            {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
+                          </p>
+                        </div>
+                        <div className="flex items-center">
+                          <StatusBadge status={sessionStatus} />
+                        </div>
+                        <QuotaProgressBar
+                          count={assignedCount}
+                          min={cls.minAsisten}
+                          max={cls.maxAsisten}
+                        />
                         <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={
+                              isLocked ||
+                              loading ||
+                              Boolean(togglingId) ||
+                              (!cls.isCompleted && underMin)
+                            }
+                            onClick={() => handleToggleCompleted(cls)}
+                            className={`${
+                              cls.isCompleted
+                                ? 'btn-warn-sm'
+                                : underMin
+                                ? 'btn-action'
+                                : 'btn-ghost-blue'
+                            } w-9 px-0`}
+                            title={
+                              isLocked
+                                ? 'Terkunci karena jadwal semester sudah disahkan'
+                                : cls.isCompleted
+                                ? 'Buka kembali status selesai'
+                                : underMin
+                                ? `Penuhi minimal ${cls.minAsisten} asisten terlebih dahulu`
+                                : 'Konfirmasi pertemuan selesai'
+                            }
+                            aria-label={
+                              cls.isCompleted
+                                ? `Buka status selesai ${cls.mataKuliah}`
+                                : `Tandai selesai ${cls.mataKuliah}`
+                            }
+                          >
+                            {cls.isCompleted ? (
+                              <RotateCcw
+                                className={`h-3.5 w-3.5 ${rowBusy ? 'animate-spin' : ''}`}
+                              />
+                            ) : (
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                            )}
+                          </button>
                           <button
                             type="button"
                             disabled={loading}
                             onClick={() => setManageClassId(cls.id)}
                             className="btn-action w-9 px-0"
-                            title={isLocked ? 'Lihat daftar asisten' : 'Kelola asisten & backup'}
+                            title={
+                              isLocked || cls.isCompleted
+                                ? 'Lihat daftar asisten'
+                                : 'Kelola asisten, backup & SKS'
+                            }
                             aria-label={
-                              isLocked
+                              isLocked || cls.isCompleted
                                 ? `Lihat asisten ${cls.mataKuliah}`
                                 : `Kelola asisten ${cls.mataKuliah}`
                             }
@@ -547,17 +686,21 @@ export default function PraktikumPage() {
                           </button>
                           <button
                             type="button"
-                            disabled={isLocked || loading}
+                            disabled={isLocked || cls.isCompleted || loading}
                             onClick={() => openClassModal(cls)}
                             className="btn-ghost-blue w-9 px-0"
-                            title="Edit jadwal"
+                            title={
+                              cls.isCompleted
+                                ? 'Buka kembali status selesai untuk mengedit'
+                                : 'Edit jadwal'
+                            }
                             aria-label={`Edit ${cls.mataKuliah}`}
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
                           <button
                             type="button"
-                            disabled={isLocked || loading}
+                            disabled={isLocked || cls.isCompleted || loading}
                             onClick={() =>
                               setConfirmDelete({
                                 type: 'class',
@@ -566,7 +709,11 @@ export default function PraktikumPage() {
                               })
                             }
                             className="btn-danger-outline w-9 px-0"
-                            title="Hapus jadwal"
+                            title={
+                              cls.isCompleted
+                                ? 'Buka kembali status selesai untuk menghapus'
+                                : 'Hapus jadwal'
+                            }
                             aria-label={`Hapus ${cls.mataKuliah}`}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -583,6 +730,10 @@ export default function PraktikumPage() {
             <section className="space-y-3 lg:hidden">
               {filteredClasses.map((cls) => {
                 const dateLabel = cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari;
+                const assignedCount = (cls.asisten || []).length;
+                const underMin = assignedCount < (cls.minAsisten || 1);
+                const sessionStatus = resolveSessionStatus(cls, nowTick);
+                const rowBusy = togglingId === cls.id;
                 return (
                   <div key={cls.id} className="card space-y-3 p-4">
                     <div className="flex items-start justify-between gap-2">
@@ -592,22 +743,68 @@ export default function PraktikumPage() {
                           {cls.mataKuliah}
                         </p>
                         <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
-                          Kelas {cls.kelas} · {dateLabel} ·{' '}
-                          {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
+                          Kelas {cls.kelas} · {cls.sks || 2} SKS
+                          {cls.semesterMatkul ? ` · Smt ${cls.semesterMatkul}` : ''}
+                        </p>
+                        <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
+                          {dateLabel} · {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
                         </p>
                         <p className="mt-0.5 truncate text-[11px] text-[var(--ink-muted)]">
                           {cls.lokasi}
                         </p>
                       </div>
-                      <div className="flex shrink-0 gap-1.5">
+                      <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
+                        <button
+                          type="button"
+                          disabled={
+                            isLocked ||
+                            loading ||
+                            Boolean(togglingId) ||
+                            (!cls.isCompleted && underMin)
+                          }
+                          onClick={() => handleToggleCompleted(cls)}
+                          className={`${
+                            cls.isCompleted
+                              ? 'btn-warn-sm'
+                              : underMin
+                              ? 'btn-action'
+                              : 'btn-ghost-blue'
+                          } w-9 px-0`}
+                          title={
+                            isLocked
+                              ? 'Terkunci'
+                              : cls.isCompleted
+                              ? 'Buka kembali status selesai'
+                              : underMin
+                              ? `Minimal ${cls.minAsisten} asisten terlebih dahulu`
+                              : 'Konfirmasi pertemuan selesai'
+                          }
+                          aria-label={
+                            cls.isCompleted
+                              ? `Buka status selesai ${cls.mataKuliah}`
+                              : `Tandai selesai ${cls.mataKuliah}`
+                          }
+                        >
+                          {cls.isCompleted ? (
+                            <RotateCcw
+                              className={`h-3.5 w-3.5 ${rowBusy ? 'animate-spin' : ''}`}
+                            />
+                          ) : (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          )}
+                        </button>
                         <button
                           type="button"
                           disabled={loading}
                           onClick={() => setManageClassId(cls.id)}
                           className="btn-action w-9 px-0"
-                          title={isLocked ? 'Lihat daftar asisten' : 'Kelola asisten & backup'}
+                          title={
+                            isLocked || cls.isCompleted
+                              ? 'Lihat daftar asisten'
+                              : 'Kelola asisten, backup & SKS'
+                          }
                           aria-label={
-                            isLocked
+                            isLocked || cls.isCompleted
                               ? `Lihat asisten ${cls.mataKuliah}`
                               : `Kelola asisten ${cls.mataKuliah}`
                           }
@@ -616,17 +813,21 @@ export default function PraktikumPage() {
                         </button>
                         <button
                           type="button"
-                          disabled={isLocked || loading}
+                          disabled={isLocked || cls.isCompleted || loading}
                           onClick={() => openClassModal(cls)}
                           className="btn-ghost-blue w-9 px-0"
-                          title="Edit jadwal"
+                          title={
+                            cls.isCompleted
+                              ? 'Buka status selesai untuk mengedit'
+                              : 'Edit jadwal'
+                          }
                           aria-label={`Edit ${cls.mataKuliah}`}
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
-                          disabled={isLocked || loading}
+                          disabled={isLocked || cls.isCompleted || loading}
                           onClick={() =>
                             setConfirmDelete({
                               type: 'class',
@@ -635,14 +836,25 @@ export default function PraktikumPage() {
                             })
                           }
                           className="btn-danger-outline w-9 px-0"
-                          title="Hapus jadwal"
+                          title={
+                            cls.isCompleted
+                              ? 'Buka status selesai untuk menghapus'
+                              : 'Hapus jadwal'
+                          }
                           aria-label={`Hapus ${cls.mataKuliah}`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     </div>
-                    <QuotaProgressBar count={(cls.asisten || []).length} min={cls.minAsisten} />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <QuotaProgressBar
+                        count={assignedCount}
+                        min={cls.minAsisten}
+                        max={cls.maxAsisten}
+                      />
+                      <StatusBadge status={sessionStatus} />
+                    </div>
                   </div>
                 );
               })}
@@ -764,39 +976,90 @@ export default function PraktikumPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div>
-              <label htmlFor="m-cls-mulai" className="mb-1.5 block text-xs font-semibold">
-                Mulai
-              </label>
-              <input
-                id="m-cls-mulai"
-                type="time"
-                disabled={saving}
-                value={classForm.jamMulai}
-                onChange={(e) => {
-                  setClassForm({ ...classForm, jamMulai: e.target.value });
-                  if (classErr) setClassErr('');
-                }}
-                className="input-field tabular"
-              />
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div>
+                <label htmlFor="m-cls-mulai" className="mb-1.5 block text-xs font-semibold">
+                  Mulai
+                </label>
+                <input
+                  id="m-cls-mulai"
+                  type="time"
+                  disabled={saving}
+                  value={classForm.jamMulai}
+                  onChange={(e) => {
+                    setClassForm({ ...classForm, jamMulai: e.target.value });
+                    if (classErr) setClassErr('');
+                  }}
+                  className="input-field tabular"
+                />
+              </div>
+              <div>
+                <label htmlFor="m-cls-selesai" className="mb-1.5 block text-xs font-semibold">
+                  Selesai
+                </label>
+                <input
+                  id="m-cls-selesai"
+                  type="time"
+                  disabled={saving}
+                  value={classForm.jamSelesai}
+                  onChange={(e) => {
+                    setClassForm({ ...classForm, jamSelesai: e.target.value });
+                    if (classErr) setClassErr('');
+                  }}
+                  className="input-field tabular"
+                />
+              </div>
+              <div>
+                <label htmlFor="m-cls-sks" className="mb-1.5 block text-xs font-semibold">
+                  SKS
+                </label>
+                <select
+                  id="m-cls-sks"
+                  disabled={saving}
+                  value={classForm.sks}
+                  onChange={(e) => {
+                    setClassForm({ ...classForm, sks: Number(e.target.value) });
+                    if (classErr) setClassErr('');
+                  }}
+                  className="input-field tabular"
+                >
+                  {[1, 2, 3, 4, 5, 6].map((n) => (
+                    <option key={n} value={n}>
+                      {n} SKS
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="m-cls-smt" className="mb-1.5 block text-xs font-semibold">
+                  Smt Matkul
+                </label>
+                <select
+                  id="m-cls-smt"
+                  disabled={saving}
+                  value={classForm.semesterMatkul}
+                  onChange={(e) => {
+                    setClassForm({ ...classForm, semesterMatkul: e.target.value });
+                    if (classErr) setClassErr('');
+                  }}
+                  className="input-field tabular"
+                >
+                  <option value="">Semua</option>
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                    <option key={n} value={String(n)}>
+                      Smt {n}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-            <div>
-              <label htmlFor="m-cls-selesai" className="mb-1.5 block text-xs font-semibold">
-                Selesai
-              </label>
-              <input
-                id="m-cls-selesai"
-                type="time"
-                disabled={saving}
-                value={classForm.jamSelesai}
-                onChange={(e) => {
-                  setClassForm({ ...classForm, jamSelesai: e.target.value });
-                  if (classErr) setClassErr('');
-                }}
-                className="input-field tabular"
-              />
-            </div>
+            <p className="text-[11px] text-[var(--ink-muted)]">
+              Jika Smt Matkul diisi, asisten wajib di atas semester tersebut (otomatis dari 2 digit awal NIM).
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="m-cls-min" className="mb-1.5 block text-xs font-semibold">
                 Min. Asisten
@@ -805,7 +1068,7 @@ export default function PraktikumPage() {
                 id="m-cls-min"
                 type="number"
                 step={1}
-                min={6}
+                min={1}
                 max={50}
                 disabled={saving}
                 value={classForm.minAsisten}
@@ -813,6 +1076,27 @@ export default function PraktikumPage() {
                   setClassForm({ ...classForm, minAsisten: e.target.value });
                   if (classErr) setClassErr('');
                 }}
+                className="input-field tabular"
+              />
+            </div>
+            <div>
+              <label htmlFor="m-cls-max" className="mb-1.5 block text-xs font-semibold">
+                Max. Asisten{' '}
+                <span className="font-normal text-[var(--ink-muted)]">(opsional)</span>
+              </label>
+              <input
+                id="m-cls-max"
+                type="number"
+                step={1}
+                min={Math.max(1, Number(classForm.minAsisten) || 1)}
+                max={50}
+                disabled={saving}
+                value={classForm.maxAsisten}
+                onChange={(e) => {
+                  setClassForm({ ...classForm, maxAsisten: e.target.value });
+                  if (classErr) setClassErr('');
+                }}
+                placeholder="Tanpa batas"
                 className="input-field tabular"
               />
             </div>

@@ -49,8 +49,12 @@ const STATUS_STYLE = {
   Disahkan: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
   Diumumkan: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
   'Siap Sertifikat': { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
+  'Siap Disahkan': { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
+  Berlangsung: { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
   'Kepala Laboratorium': { pill: 'bg-[var(--status-success-bg)] text-[var(--status-success-fg)]', dot: 'bg-[var(--status-success-fg)]' },
   'Menunggu Verifikasi': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
+  'Menunggu Konfirmasi': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
+  'Belum Selesai': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
   Menunggu: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
   Reschedule: { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
   'Menunggu Pengesahan': { pill: 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]', dot: 'bg-[var(--status-warn-fg)]' },
@@ -63,10 +67,13 @@ const STATUS_STYLE = {
   'Tidak Lolos': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[var(--status-danger-fg)]' },
   'Tidak Lulus': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[var(--status-danger-fg)]' },
   'Bentrok jadwal': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[var(--status-danger-fg)]' },
+  'Smt tidak sesuai': { pill: 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]', dot: 'bg-[var(--status-danger-fg)]' },
   'Sudah dipilih': { pill: 'bg-[var(--accent-soft)] text-[var(--accent-ink)]', dot: 'bg-[var(--accent-primary)]' },
+  Terjadwal: { pill: 'bg-[var(--accent-soft)] text-[var(--accent-ink)]', dot: 'bg-[var(--accent-primary)]' },
   Dijadwalkan: { pill: 'bg-[var(--accent-soft)] text-[var(--accent-ink)]', dot: 'bg-[var(--accent-primary)]' },
   'Mahasiswa/Asisten': { pill: 'bg-[var(--accent-soft)] text-[var(--accent-ink)]', dot: 'bg-[var(--accent-primary)]' },
   Selesai: { pill: 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]', dot: 'bg-[var(--ink-secondary)]' },
+  Penuh: { pill: 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]', dot: 'bg-[var(--ink-muted)]' },
   Admin: { pill: 'bg-[var(--bg-subtle)] text-[var(--ink-primary)]', dot: 'bg-[var(--ink-primary)]' },
 };
 
@@ -94,32 +101,49 @@ export function StatusBadge({ status, showDot = false, className = '' }) {
 /**
  * Safe, bounded progress bar (prevents DOM DoS & horizontal overflow if min > 6)
  */
-export function QuotaProgressBar({ count = 0, min = 6 }) {
-  const safeMin = Math.max(1, Math.min(50, Math.round(Number(min) || 6)));
+export function QuotaProgressBar({ count = 0, min = 1, max = null }) {
+  const safeMin = Math.max(1, Math.min(50, Math.round(Number(min) || 1)));
+  const rawMax =
+    max === null || max === undefined || max === '' ? null : Math.round(Number(max));
+  const safeMax =
+    rawMax !== null && Number.isFinite(rawMax) ? Math.max(safeMin, Math.min(50, rawMax)) : null;
   const safeCount = Math.max(0, Math.round(Number(count) || 0));
   const met = safeCount >= safeMin;
-  const pct = Math.min(100, Math.round((safeCount / safeMin) * 100));
-  const useSegments = safeMin <= 10;
+  const barMax = safeMax ?? safeMin;
+  const pct = Math.min(100, Math.round((safeCount / barMax) * 100));
+  const useSegments = barMax <= 10;
+  const label =
+    safeMax === null
+      ? `${safeCount} / min. ${safeMin}`
+      : safeMax === safeMin
+      ? `${safeCount} / ${safeMin}`
+      : `${safeCount} / ${safeMin}–${safeMax}`;
+  const ariaLabel =
+    safeMax === null
+      ? `${safeCount} dari minimal ${safeMin} asisten`
+      : safeMax === safeMin
+      ? `${safeCount} dari ${safeMin} asisten`
+      : `${safeCount} dari ${safeMin}–${safeMax} asisten`;
 
   return (
     <div
       className="w-full max-w-[140px] space-y-1.5"
       role="progressbar"
-      aria-label={`${safeCount} dari minimal ${safeMin} asisten`}
+      aria-label={ariaLabel}
       aria-valuenow={safeCount}
       aria-valuemin={0}
-      aria-valuemax={safeMin}
+      aria-valuemax={barMax}
     >
       <p className="tabular text-xs font-semibold leading-none text-[var(--ink-primary)]">
-        {safeCount} / min. {safeMin}
+        {label}
       </p>
       {useSegments ? (
         <div className="flex items-center gap-1">
-          {Array.from({ length: safeMin }).map((_, i) => (
+          {Array.from({ length: barMax }).map((_, i) => (
             <span
               key={i}
               className={`h-1.5 flex-1 rounded-full ${
-                i < Math.min(safeCount, safeMin)
+                i < Math.min(safeCount, barMax)
                   ? met
                     ? 'bg-[#157347]'
                     : 'bg-[var(--accent-primary)]'

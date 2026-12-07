@@ -61,15 +61,17 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 | `DELETE` | `/periods/:id` | `koordinator` | — *(ditolak jika `isFinalized` atau memiliki pendaftar)* | `204 No Content` |
 | `GET` | `/semesters` | Auth | — *(untuk `mahasiswa`, `approvalStatus` `"Perlu Revisi"` dimasking jadi `"Menunggu Pengesahan"`)* | Array semester praktikum (`approvalStatus`, `isApproved`) |
 | `POST` | `/semesters` | `koordinator` | `{ nama, tanggalMulai?, tanggalSelesai? }` *(diblokir `422` jika masih ada semester belum `Disahkan`)* | Semester baru |
-| `PATCH` | `/semesters/:id` | `koordinator` | `{ nama, tanggalMulai?, tanggalSelesai? }` *(terkunci jika `Disahkan`)* | Semester diperbarui |
+| `PATCH` | `/semesters/:id` | `koordinator` | `{ nama, tanggalMulai?, tanggalSelesai? }` *(terkunci jika `Disahkan`; ditolak `422` jika perubahan nama melanggar rule semester asisten yang sudah terdaftar)* | Semester diperbarui |
 | `DELETE` | `/semesters/:id` | `koordinator` | — *(ditolak jika `Disahkan` atau masih punya kelas)* | `204 No Content` |
-| `GET` | `/classes?semesterId=` | Non-`admin` | Query opsional `semesterId` (default semester aktif; mendukung fallback `periodeId`) | Array sesi praktikum (`semesterId`, `tanggal`, urut `tanggal ASC NULLS LAST`) |
-| `POST` | `/classes` | `koordinator` | `{ semesterId?, kodeMk?, mataKuliah, kelas, tanggal, jamMulai, jamSelesai, lokasi, minAsisten }` *(`tanggal` wajib `YYYY-MM-DD`, `hari` Senin–Minggu diturunkan otomatis; unik per semester+matkul+kelas+tanggal+jam)* | Sesi praktikum baru |
-| `PATCH` | `/classes/:id` | `koordinator` | Sama seperti `POST` *(`tanggal` opsional khusus data arsip lama tanpa tanggal)* | Sesi praktikum diperbarui |
-| `DELETE` | `/classes/:id` | `koordinator` | — | `204 No Content` |
-| `GET` | `/classes/:id/candidates` | `koordinator` | — *(daftar asisten terdaftar + kandidat `isAslab` aktif lintas OR beserta beban pertemuan/jam semester ini & status bentrok KRS/praktikum berbasis tanggal)* | `{ classId, semesterId, isApproved, assigned, candidates }` |
-| `POST` | `/classes/:id/assistants` | `koordinator` | `{ userId, confirmConflict? }` *(Opsi A hybrid & backup hari H: 2 praktikum di tanggal & jam sama diblokir keras `422`; bentrok kuliah butuh `confirmConflict: true`; kirim notif ke asisten; dapat ditukar sebelum `Disahkan`)* | Sesi praktikum diperbarui |
-| `DELETE` | `/classes/:id/assistants/:userId` | `koordinator` | — *(terkunci jika semester `Disahkan`; untuk backup hari H keluarkan yang absen lalu tambahkan pengganti agar honor masuk ke pengganti)* | Sesi praktikum diperbarui |
+| `GET` | `/classes?semesterId=` | Non-`admin` | Query opsional `semesterId` (default semester aktif; mendukung fallback `periodeId`) | Array sesi praktikum (`semesterId`, `tanggal`, `minAsisten`, `maxAsisten`, `sks`, `semesterMatkul`, `isCompleted`, `completedAt`, `hasStarted`, `hasEnded`, `sessionStatus`, `asisten[].sksAktual`, urut `tanggal ASC NULLS LAST`) |
+| `POST` | `/classes` | `koordinator` | `{ semesterId?, kodeMk?, mataKuliah, kelas, tanggal, jamMulai, jamSelesai, lokasi, minAsisten?, maxAsisten?, sks?, semesterMatkul? }` *(`tanggal` wajib `YYYY-MM-DD`, `minAsisten` 1–50 default 1, `maxAsisten` opsional `≥ minAsisten` s.d. 50, `sks` bulat 1–6 default 2, `semesterMatkul` opsional 1–8; unik per semester+matkul+kelas+tanggal+jam)* | Sesi praktikum baru |
+| `PATCH` | `/classes/:id` | `koordinator` | Sama seperti `POST` *(`tanggal` opsional khusus data arsip lama; terkunci jika `isCompleted` atau semester `Disahkan`; validasi `maxAsisten ≥` jumlah asisten & rule semester asisten yang sudah terdaftar)* | Sesi praktikum diperbarui |
+| `DELETE` | `/classes/:id` | `koordinator` | — *(terkunci jika `isCompleted` atau semester `Disahkan`)* | `204 No Content` |
+| `PATCH` | `/classes/:id/complete` | `koordinator` | `{ completed?: boolean }` *(konfirmasi selesai `true` wajib `assigned ≥ minAsisten` & `≤ maxAsisten`; dapat dibuka kembali `false` selama semester belum `Disahkan`)* | Sesi praktikum diperbarui |
+| `GET` | `/classes/:id/candidates` | `koordinator` | — *(daftar asisten terdaftar + kandidat `isAslab` aktif lintas OR beserta `angkatan`, `studentSemester`, beban pertemuan & `totalSks` semester ini, diurutkan status → `totalSks` ASC → pertemuan ASC; status `cohort_blocked` jika `studentSemester ≤ semesterMatkul`)* | `{ classId, semesterId, semesterNama, sks, minAsisten, maxAsisten, semesterMatkul, isCompleted, isFull, isApproved, assigned, candidates }` |
+| `POST` | `/classes/:id/assistants` | `koordinator` | `{ userId, confirmConflict? }` *(Opsi A hybrid & backup hari H: terkunci jika `isCompleted`/`Disahkan`; blokir keras `422` jika `maxAsisten` penuh, `studentSemester ≤ semesterMatkul`, atau bentrok praktikum di tanggal & jam sama; bentrok kuliah butuh `confirmConflict: true`; kirim notif ke asisten)* | Sesi praktikum diperbarui |
+| `PATCH` | `/classes/:id/assistants/:userId/sks` | `koordinator` | `{ sksAktual: number \| null }` *(koreksi SKS aktual asisten 1..`classes.sks`, mis. hadir terlambat; `null` atau sama dengan `classes.sks` mengembalikan ke bobot penuh; tercatat di Audit Log)* | Sesi praktikum diperbarui |
+| `DELETE` | `/classes/:id/assistants/:userId` | `koordinator` | — *(terkunci jika `isCompleted` atau semester `Disahkan`; untuk backup hari H keluarkan yang absen lalu tambahkan pengganti agar honor masuk ke pengganti)* | Sesi praktikum diperbarui |
 
 ### 4. Pendaftaran, Berkas PDF, Seleksi & Upgrading Massal (`FR-02`–`FR-07`, `FR-12`, `FR-14`)
 | Method | Endpoint | Role | Request | Response |
@@ -97,18 +99,18 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 ### 5. Pemilihan Jadwal Mengajar (`FR-08`, `FR-09`, `NFR-09`)
 | Method | Endpoint | Role | Request | Response |
 |---|---|---|---|---|
-| `POST` | `/schedules/select` | `mahasiswa` (`isAslab`), `koordinator` | `{ classId, confirmConflict? }` *(2 praktikum di jam sama tetap ditolak keras `422`; bentrok kuliah cukup konfirmasi 1 klik `confirmConflict: true`, tercatat diam-diam di Audit Log)* | Kelas diperbarui |
-| `DELETE` | `/schedules/:classId` | `mahasiswa` (`isAslab`), `koordinator` | — | `204 No Content` |
+| `POST` | `/schedules/select` | `mahasiswa` (`isAslab`), `koordinator` | `{ classId, confirmConflict? }` *(atomik: auto-lock saat `≥ tanggal + jam_mulai` WIB server atau `isCompleted`/`Disahkan`; blokir keras `422` jika `maxAsisten` penuh, `studentSemester ≤ semesterMatkul` dari 2 digit awal NIM, atau bentrok praktikum; bentrok kuliah butuh `confirmConflict: true`)* | Kelas diperbarui |
+| `DELETE` | `/schedules/:classId` | `mahasiswa` (`isAslab`), `koordinator` | — *(atomik via `cancel_teaching_schedule`: auto-lock saat `≥ tanggal + jam_mulai` WIB server atau `isCompleted`/`Disahkan`)* | `204 No Content` |
 
 ### 6. Pengesahan & Honorarium per Semester (`FR-10`, `FR-11`, `BR-01`, `BR-10`)
 | Method | Endpoint | Role | Request | Response |
 |---|---|---|---|---|
 | `GET` | `/approvals/current?semesterId=` | Auth | Query opsional `semesterId` (default semester aktif; untuk `mahasiswa`, status `Perlu Revisi` dimasking jadi `Menunggu Pengesahan` tanpa catatan) | Status pengesahan |
-| `POST` | `/approvals/approve` | `kepala` | `{ semesterId? }` *(tolak `422` jika ada kelas `< minAsisten`; mengunci jadwal semester saja tanpa menutup periode OR)* | Status pengesahan |
+| `POST` | `/approvals/approve` | `kepala` | `{ semesterId? }` *(tolak `422` jika ada pertemuan `< minAsisten` **atau** belum `isCompleted`; mengunci jadwal semester saja tanpa menutup periode OR)* | Status pengesahan |
 | `POST` | `/approvals/revise` | `kepala` | `{ catatan, semesterId? }` *(notifikasi revisi hanya dikirim ke `koordinator`)* | Status pengesahan |
 | `POST` | `/approvals/clear-revision` | `kepala` | `{ semesterId? }` *(batalkan catatan revisi sebelum disahkan → status kembali ke `Menunggu Pengesahan`)* | Status pengesahan |
-| `GET` | `/honorarium/config?semesterId=` | `kepala` | Query opsional `semesterId` (default semester aktif) | `{ tarifPerPertemuan, tarifPerJam, pertemuanPerSemester }` |
-| `PUT` | `/honorarium/tariff` | `kepala` | `{ tarifPerPertemuan, semesterId? }` *(mendukung alias `tarifPerJam`; dihitung per pertemuan praktikum — kegiatan OR tidak termasuk)* | Konfigurasi honorarium |
+| `GET` | `/honorarium/config?semesterId=` | `kepala` | Query opsional `semesterId` (default semester aktif) | `{ tarifPerSks, tarifPerPertemuan, tarifPerJam, pertemuanPerSemester }` |
+| `PUT` | `/honorarium/tariff` | `kepala` | `{ tarifPerSks, semesterId? }` *(mendukung alias `tarifPerPertemuan`/`tarifPerJam`; dihitung `Σ sksAktual × tarifPerSks` — kegiatan OR tidak termasuk)* | Konfigurasi honorarium |
 
 ### 7. Notifikasi & Audit Log (`FR-17`, `NFR-06`)
 | Method | Endpoint | Role | Request | Response |

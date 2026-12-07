@@ -11,6 +11,7 @@ import {
   formatJamRangeWib,
   formatTimeWib,
   getIndonesianDayFromIso,
+  getSessionTimeState,
   getTodayIsoWib,
   HttpError,
   isValidUuid,
@@ -28,6 +29,7 @@ export const DEFAULT_APPROVAL = {
 };
 
 export const DEFAULT_HONOR = {
+  tarifPerSks: 50000,
   tarifPerPertemuan: 50000,
   tarifPerJam: 50000,
   pertemuanPerSemester: 1,
@@ -253,6 +255,18 @@ export function mapSemester(
 
 // deno-lint-ignore no-explicit-any
 export function mapClass(row: any): Record<string, unknown> {
+  const sks = Math.max(1, Math.min(6, Number(row.sks) || 2));
+  const minAsisten = Math.max(1, Math.min(50, Number(row.min_asisten) || 1));
+  const maxAsisten =
+    row.max_asisten !== null && row.max_asisten !== undefined ? Number(row.max_asisten) : null;
+  const semesterMatkul =
+    row.semester_matkul !== null && row.semester_matkul !== undefined
+      ? Number(row.semester_matkul)
+      : null;
+  const tanggal = row.tanggal ? String(row.tanggal).slice(0, 10) : null;
+  const isCompleted = Boolean(row.is_completed);
+  const timing = getSessionTimeState(tanggal, row.jam_mulai, row.jam_selesai, isCompleted);
+
   const rawAssistants = Array.isArray(row.class_assistants) ? [...row.class_assistants] : [];
   rawAssistants.sort((a, b) =>
     String(a?.assigned_at || '').localeCompare(String(b?.assigned_at || ''))
@@ -262,6 +276,10 @@ export function mapClass(row: any): Record<string, unknown> {
     .map((ca: any) => {
       const u = Array.isArray(ca.users) ? ca.users[0] : ca.users;
       if (!u) return null;
+      const hasOverride = ca.sks_aktual !== null && ca.sks_aktual !== undefined;
+      const sksAktual = hasOverride
+        ? Math.max(1, Math.min(sks, Number(ca.sks_aktual) || sks))
+        : sks;
       return {
         id: u.id,
         nim: u.nim_nip,
@@ -269,6 +287,8 @@ export function mapClass(row: any): Record<string, unknown> {
         role: u.role || 'mahasiswa',
         status: u.status || 'Aktif',
         conflictReason: ca.conflict_reason || '',
+        sksAktual,
+        isCustomSks: hasOverride && sksAktual !== sks,
       };
     })
     .filter(Boolean);
@@ -279,12 +299,20 @@ export function mapClass(row: any): Record<string, unknown> {
     kodeMk: row.kode_mk || '',
     mataKuliah: row.mata_kuliah,
     kelas: row.kelas,
-    tanggal: row.tanggal ? String(row.tanggal).slice(0, 10) : null,
+    tanggal,
     hari: row.hari,
     jamMulai: row.jam_mulai,
     jamSelesai: row.jam_selesai,
     lokasi: row.lokasi,
-    minAsisten: Number(row.min_asisten) || 6,
+    minAsisten,
+    maxAsisten,
+    sks,
+    semesterMatkul,
+    isCompleted,
+    completedAt: row.completed_at || null,
+    hasStarted: timing.hasStarted,
+    hasEnded: timing.hasEnded,
+    sessionStatus: timing.sessionStatus,
     asisten,
   };
 }
@@ -420,8 +448,10 @@ export function mapApproval(row: any): Record<string, unknown> {
 export function mapHonor(row: any): Record<string, unknown> {
   if (!row) return { ...DEFAULT_HONOR };
   const tarif =
-    Number(row.tarif_per_pertemuan ?? row.tarif_per_jam) || DEFAULT_HONOR.tarifPerPertemuan;
+    Number(row.tarif_per_sks ?? row.tarif_per_pertemuan ?? row.tarif_per_jam) ||
+    DEFAULT_HONOR.tarifPerSks;
   return {
+    tarifPerSks: tarif,
     tarifPerPertemuan: tarif,
     tarifPerJam: tarif,
     pertemuanPerSemester: Number(row.pertemuan_per_semester) || 1,
@@ -443,10 +473,12 @@ export function mapAuditLog(row: any): Record<string, unknown> {
 }
 
 export const CLASS_SELECT = `
-  id, semester_id, kode_mk, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, lokasi, min_asisten, created_at,
+  id, semester_id, kode_mk, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, lokasi,
+  min_asisten, max_asisten, sks, semester_matkul, is_completed, completed_at, created_at,
   class_assistants (
     assigned_at,
     conflict_reason,
+    sks_aktual,
     users ( id, nim_nip, nama, role, status )
   )
 `;
