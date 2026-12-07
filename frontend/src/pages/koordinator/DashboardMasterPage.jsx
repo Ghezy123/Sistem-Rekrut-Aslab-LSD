@@ -5,8 +5,10 @@ import {
   Pencil,
   Trash2,
   AlertCircle,
+  Calendar,
   Lock,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   FileCheck2,
   MessageSquare,
@@ -233,79 +235,97 @@ export default function DashboardMasterPage() {
           />
         </section>
 
-        {/* Periode OR Chips */}
+        {/* Periode OR Selector */}
         <section className="space-y-2">
-          <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-            Daftar Periode
-          </p>
-          <div className="flex flex-wrap gap-2">
+          <label
+            htmlFor="period-select"
+            className="block text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]"
+          >
+            Periode OR
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
             {periods.length === 0 ? (
               <span className="text-xs text-[var(--ink-secondary)]">Belum ada periode OR.</span>
             ) : (
-              periods.map((p) => {
-                const isViewing = p.id === selectedPeriod?.id;
-                return (
-                  <div
-                    key={p.id}
-                    className={`inline-flex max-w-full items-center gap-1.5 rounded-full border py-1 pl-3.5 pr-1.5 text-xs shadow-surface transition ${
-                      isViewing
-                        ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]'
-                        : 'border-[var(--border-default)] bg-white'
-                    }`}
+              <>
+                <div className="relative w-full sm:w-72">
+                  <Calendar
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
+                    aria-hidden="true"
+                  />
+                  <select
+                    id="period-select"
+                    disabled={loading}
+                    value={selectedPeriod?.id || ''}
+                    onChange={(e) => selectPeriod(e.target.value)}
+                    className="input-field cursor-pointer appearance-none pl-9 pr-9 font-semibold"
                   >
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={() => selectPeriod(p.id)}
-                      className={`truncate font-semibold disabled:opacity-60 ${
-                        isViewing
-                          ? 'text-[var(--accent-primary)]'
-                          : 'text-[var(--ink-primary)] hover:text-[var(--accent-primary)]'
-                      }`}
-                      title="Tampilkan data rekrutmen periode ini"
-                    >
-                      {p.nama}
-                    </button>
-                    <StatusBadge status={p.isFinalized ? 'Selesai' : p.status} />
-                    {!p.isFinalized && (
+                    {periods.map((p) => {
+                      const stLabel = p.isFinalized ? 'Selesai' : p.status;
+                      return (
+                        <option key={p.id} value={p.id}>
+                          {p.nama} — {stLabel}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <ChevronDown
+                    className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
+                    aria-hidden="true"
+                  />
+                </div>
+                {selectedPeriod && (
+                  <>
+                    <StatusBadge
+                      status={selectedPeriod.isFinalized ? 'Selesai' : selectedPeriod.status}
+                    />
+                    {!selectedPeriod.isFinalized && (
                       <button
                         type="button"
                         disabled={loading}
-                        onClick={() => setConfirmFinalize({ id: p.id, nama: p.nama })}
-                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--status-success-bg)] hover:text-[var(--status-success-fg)] disabled:cursor-not-allowed disabled:opacity-35"
-                        aria-label={`Selesaikan periode OR ${p.nama}`}
+                        onClick={() =>
+                          setConfirmFinalize({ id: selectedPeriod.id, nama: selectedPeriod.nama })
+                        }
+                        className="btn-outline w-10 px-0 text-[var(--status-success-fg)] hover:border-[var(--status-success-border)] hover:bg-[var(--status-success-bg)]"
+                        aria-label={`Selesaikan periode OR ${selectedPeriod.nama}`}
                         title="Tandai periode OR selesai & kunci"
                       >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <CheckCircle2 className="h-4 w-4" />
                       </button>
                     )}
                     <button
                       type="button"
-                      disabled={Boolean(p.isFinalized) || loading}
-                      onClick={() => openPeriodModal(p)}
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-white hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-35"
-                      aria-label={`Edit periode OR ${p.nama}`}
+                      disabled={Boolean(selectedPeriod.isFinalized) || loading}
+                      onClick={() => openPeriodModal(selectedPeriod)}
+                      className="btn-outline w-10 px-0 text-[var(--accent-primary)] hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)]"
+                      aria-label={`Edit periode OR ${selectedPeriod.nama}`}
                       title={
-                        p.isFinalized ? 'Terkunci (periode OR sudah selesai)' : 'Edit periode OR'
+                        selectedPeriod.isFinalized
+                          ? 'Terkunci (periode OR sudah selesai)'
+                          : 'Edit periode OR'
                       }
                     >
-                      <Pencil className="h-3 w-3" />
+                      <Pencil className="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
-                      disabled={Boolean(p.isFinalized) || loading}
-                      onClick={() => setConfirmDelete({ id: p.id, label: p.nama })}
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-fg)] disabled:cursor-not-allowed disabled:opacity-35"
-                      aria-label={`Hapus periode OR ${p.nama}`}
+                      disabled={Boolean(selectedPeriod.isFinalized) || loading}
+                      onClick={() =>
+                        setConfirmDelete({ id: selectedPeriod.id, label: selectedPeriod.nama })
+                      }
+                      className="btn-danger-outline-lg w-10 px-0"
+                      aria-label={`Hapus periode OR ${selectedPeriod.nama}`}
                       title={
-                        p.isFinalized ? 'Terkunci (periode OR sudah selesai)' : 'Hapus periode OR'
+                        selectedPeriod.isFinalized
+                          ? 'Terkunci (periode OR sudah selesai)'
+                          : 'Hapus periode OR'
                       }
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <Trash2 className="h-3.5 w-3.5" />
                     </button>
-                  </div>
-                );
-              })
+                  </>
+                )}
+              </>
             )}
             <button
               type="button"
@@ -317,12 +337,10 @@ export default function DashboardMasterPage() {
                   : 'Tambah periode OR baru'
               }
               aria-label="Tambah periode OR baru"
-              className={`focus-ring inline-flex h-[38px] shrink-0 items-center justify-center rounded-full border border-dashed border-[var(--border-strong)] bg-white text-xs font-medium text-[var(--ink-secondary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[var(--border-strong)] disabled:hover:bg-white disabled:hover:text-[var(--ink-secondary)] ${
-                periods.length > 0 ? 'w-[38px]' : 'gap-1.5 px-3.5'
-              }`}
+              className="btn-outline"
             >
               <Plus className="h-4 w-4" />
-              {periods.length === 0 && <span>Periode OR</span>}
+              <span>{periods.length === 0 ? 'Buat Periode' : 'Periode Baru'}</span>
             </button>
           </div>
         </section>
