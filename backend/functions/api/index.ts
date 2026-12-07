@@ -209,7 +209,11 @@ async function parseMultipartForm(req: Request): Promise<FormData> {
     'Total ukuran berkas melebihi batas maksimum.'
   );
   try {
-    return await new Response(bytes, { headers: { 'content-type': rawCt } }).formData();
+    const body =
+      bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+        ? (bytes.buffer as ArrayBuffer)
+        : (bytes.slice().buffer as ArrayBuffer);
+    return await new Response(body, { headers: { 'content-type': rawCt } }).formData();
   } catch {
     throw new HttpError('Gagal membaca form unggahan berkas.', 400);
   }
