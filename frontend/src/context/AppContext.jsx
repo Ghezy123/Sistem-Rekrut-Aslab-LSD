@@ -791,6 +791,17 @@ export function AppProvider({ children }) {
     }
   };
 
+  const clearScheduleRevision = async () => {
+    try {
+      await api.clearRevision(currentUser, selectedPeriodIdRef.current);
+      await refreshWorkspace();
+      showToast('Catatan revisi dibatalkan.');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Gagal membatalkan revisi.' };
+    }
+  };
+
   const updateTarifHonorarium = async (tarifPerJam, pertemuanPerSemester) => {
     try {
       await api.updateHonorariumConfig(
@@ -896,6 +907,7 @@ export function AppProvider({ children }) {
         cancelTeachingClass,
         approveAllSchedules,
         requestScheduleRevision,
+        clearScheduleRevision,
         updateTarifHonorarium,
       }}
     >

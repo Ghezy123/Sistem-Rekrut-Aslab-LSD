@@ -21,7 +21,7 @@ import {
   ConfirmModal,
   QuotaProgressBar,
   EmptyState,
-  RevisionCallout,
+  RevisionBadge,
 } from '../../components/UI';
 import {
   useApp,
@@ -318,6 +318,12 @@ export default function DashboardMasterPage() {
       title="Dashboard"
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
+          {pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi && (
+            <RevisionBadge
+              note={pengesahan.catatanRevisi}
+              periodName={selectedPeriod?.nama}
+            />
+          )}
           <button
             type="button"
             disabled={loading}
@@ -352,13 +358,6 @@ export default function DashboardMasterPage() {
             <Lock className="h-4 w-4 shrink-0" />
             <span>Jadwal {selectedPeriod?.nama || ''} sudah disahkan dan terkunci.</span>
           </div>
-        )}
-
-        {pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi && (
-          <RevisionCallout
-            title="Catatan Revisi · Kepala Lab"
-            note={pengesahan.catatanRevisi}
-          />
         )}
 
         {/* KPI Row — uniform height & scale */}

@@ -767,7 +767,7 @@ async function handleRequest(req: Request): Promise<Response> {
       if (conflictingClassIds.size > 0) {
         await db
           .from('class_assistants')
-          .update({ conflict_reason: alasan })
+          .update({ conflict_reason: '' })
           .eq('user_id', actor.id)
           .in('class_id', Array.from(conflictingClassIds));
       }
@@ -2653,7 +2653,11 @@ async function handleRequest(req: Request): Promise<Response> {
       .eq('periode_id', targetPid)
       .maybeSingle();
     if (error) throwPgError(error);
-    return jsonResponse(origin, mapApproval(data));
+    const mapped = mapApproval(data);
+    if (actor.role === 'mahasiswa' && mapped.status === 'Perlu Revisi') {
+      return jsonResponse(origin, { ...mapped, status: 'Menunggu Pengesahan', catatanRevisi: '' });
+    }
+    return jsonResponse(origin, mapped);
   }
 
   if (method === 'POST' && path === '/approvals/approve') {
@@ -2692,6 +2696,25 @@ async function handleRequest(req: Request): Promise<Response> {
     const { data, error } = await db.rpc('revise_period_schedules', {
       p_periode_id: targetPid,
       p_catatan: clean,
+      p_actor_id: actor.id,
+      p_actor_name: actor.nama,
+      p_actor_role: actor.role,
+    });
+    if (error) throwPgError(error);
+    return jsonResponse(origin, data);
+  }
+
+  if (method === 'POST' && path === '/approvals/clear-revision') {
+    const { user: actor } = await requireAuth(req, ['kepala']);
+    const body = await readJsonBody(req);
+    const targetPid = await resolvePeriodId(
+      db,
+      body.periodeId === undefined || body.periodeId === null ? null : String(body.periodeId)
+    );
+    if (!targetPid) throw new HttpError('Belum ada periode rekrutmen.', 422);
+
+    const { data, error } = await db.rpc('clear_period_revision', {
+      p_periode_id: targetPid,
       p_actor_id: actor.id,
       p_actor_name: actor.nama,
       p_actor_role: actor.role,

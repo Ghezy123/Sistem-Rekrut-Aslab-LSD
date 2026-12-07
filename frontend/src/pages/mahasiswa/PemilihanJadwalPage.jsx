@@ -6,7 +6,7 @@ import {
   QuotaProgressBar,
   EmptyState,
   ConfirmModal,
-  RevisionCallout,
+  RevisionBadge,
 } from '../../components/UI';
 import {
   useApp,
@@ -201,7 +201,13 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
       role={role}
       title="Jadwal Mengajar"
       subtitle={periodView?.nama ? `Periode ${periodView.nama}` : undefined}
-      headerRight={<StatusBadge status={headerStatus} showDot />}
+      headerRight={
+        isKoordinator && pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi ? (
+          <RevisionBadge note={pengesahan.catatanRevisi} periodName={periodView?.nama} />
+        ) : (
+          <StatusBadge status={headerStatus} showDot />
+        )
+      }
     >
       <div className="space-y-5">
         {pengesahan.status === 'Disahkan' && (
@@ -211,13 +217,6 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
               Jadwal disahkan{pengesahan.tanggal ? ` (${pengesahan.tanggal})` : ''} dan terkunci.
             </span>
           </div>
-        )}
-
-        {isKoordinator && pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi && (
-          <RevisionCallout
-            title="Catatan Revisi · Kepala Lab"
-            note={pengesahan.catatanRevisi}
-          />
         )}
 
         {alert && (

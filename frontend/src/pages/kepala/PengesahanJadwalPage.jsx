@@ -15,7 +15,7 @@ import {
   Modal,
   ConfirmModal,
   EmptyState,
-  RevisionCallout,
+  RevisionBadge,
 } from '../../components/UI';
 import { useApp, formatTimeDisplay } from '../../context/AppContext';
 
@@ -28,6 +28,7 @@ export default function PengesahanJadwalPage() {
     pengesahan,
     approveAllSchedules,
     requestScheduleRevision,
+    clearScheduleRevision,
     showToast,
   } = useApp();
 
@@ -36,7 +37,9 @@ export default function PengesahanJadwalPage() {
   const [revNote, setRevNote] = useState('');
   const [revErr, setRevErr] = useState('');
   const [savingRev, setSavingRev] = useState(false);
+  const [clearingRev, setClearingRev] = useState(false);
   const savingRevRef = useRef(false);
+  const clearingRevRef = useRef(false);
 
   useEffect(() => {
     setRevModalOpen(false);
@@ -87,6 +90,23 @@ export default function PengesahanJadwalPage() {
     }
   };
 
+  const handleClearRevision = async () => {
+    if (clearingRevRef.current || clearingRev) return false;
+    clearingRevRef.current = true;
+    setClearingRev(true);
+    try {
+      const res = await clearScheduleRevision();
+      if (!res.ok) {
+        showToast(res.error, 'error');
+        return false;
+      }
+      return true;
+    } finally {
+      clearingRevRef.current = false;
+      setClearingRev(false);
+    }
+  };
+
   return (
     <DashboardLayout
       role="kepala"
@@ -94,6 +114,16 @@ export default function PengesahanJadwalPage() {
       subtitle={selectedPeriod?.nama ? `Periode ${selectedPeriod.nama}` : undefined}
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
+          {pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi && (
+            <RevisionBadge
+              title="Catatan Revisi Terkirim"
+              subtitle="Dikirim ke Koordinator Lab"
+              note={pengesahan.catatanRevisi}
+              periodName={selectedPeriod?.nama}
+              onClear={handleClearRevision}
+              clearing={clearingRev}
+            />
+          )}
           <button
             type="button"
             disabled={classes.length === 0 || isApproved || loading}
@@ -160,13 +190,6 @@ export default function PengesahanJadwalPage() {
               {pengesahan.tanggal ? ` (${pengesahan.tanggal})` : ''}. Data periode terkunci.
             </span>
           </div>
-        )}
-
-        {pengesahan.status === 'Perlu Revisi' && pengesahan.catatanRevisi && (
-          <RevisionCallout
-            title="Catatan Revisi Terkirim"
-            note={pengesahan.catatanRevisi}
-          />
         )}
 
         {classes.length === 0 ? (
@@ -316,7 +339,7 @@ export default function PengesahanJadwalPage() {
           )}
           <div>
             <label htmlFor="rev-note" className="mb-1.5 block text-xs font-semibold">
-              Catatan untuk Koordinator &amp; Asisten
+              Catatan untuk Koordinator Lab
             </label>
             <textarea
               id="rev-note"

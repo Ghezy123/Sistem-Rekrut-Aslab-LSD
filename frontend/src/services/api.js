@@ -2414,9 +2414,55 @@ export const api = {
     };
     db.pengesahanByPeriod[targetPeriodId] = nextApproval;
     pushAudit(db, realActor, 'Revisi Daftar', `${periodName}: ${currentApproval.status}`, clean);
-    pushNotification(db, null, 'mahasiswa', `Revisi Jadwal (${periodName})`, clean);
     pushNotification(db, null, 'koordinator', `Revisi Jadwal (${periodName})`, clean);
     writeLocalDb(db);
+    return nextApproval;
+  },
+
+  async clearRevision(actor, periodeId = '') {
+    if (IS_REMOTE_API) {
+      const res = await http.post(
+        '/approvals/clear-revision',
+        periodeId ? { periodeId } : undefined
+      );
+      return res?.data ?? res;
+    }
+    const db = await getDb();
+    const realActor = resolveActor(db, actor);
+    assertPerm(realActor, 'pengesahan:manage');
+
+    const targetPeriodId = resolvePeriodId(db, periodeId);
+    if (!targetPeriodId) throw new Error('Belum ada periode rekrutmen.');
+    const currentApproval = getPeriodApproval(db, targetPeriodId);
+    if (currentApproval.status === 'Disahkan') {
+      throw new Error('Jadwal periode ini sudah disahkan dan terkunci.');
+    }
+
+    const periodName = db.periods.find((p) => p.id === targetPeriodId)?.nama || targetPeriodId;
+    const nextApproval = {
+      status: 'Menunggu Pengesahan',
+      tanggal: null,
+      catatanRevisi: '',
+      disahkanOleh: null,
+    };
+    if (currentApproval.status === 'Perlu Revisi' || currentApproval.catatanRevisi) {
+      db.pengesahanByPeriod[targetPeriodId] = nextApproval;
+      pushAudit(
+        db,
+        realActor,
+        'Batalkan Revisi',
+        `${periodName}: ${currentApproval.catatanRevisi || currentApproval.status}`,
+        'Menunggu Pengesahan'
+      );
+      pushNotification(
+        db,
+        null,
+        'koordinator',
+        `Revisi Dibatalkan (${periodName})`,
+        'Catatan revisi jadwal telah dibatalkan oleh Kepala Lab.'
+      );
+      writeLocalDb(db);
+    }
     return nextApproval;
   },
 

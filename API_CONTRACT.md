@@ -93,9 +93,10 @@ Frontend **RekrutAslab** menggunakan *dual-mode adapter* di `src/services/api.js
 ### 6. Pengesahan & Honorarium (`FR-10`, `FR-11`, `BR-01`, `BR-10`)
 | Method | Endpoint | Role | Request | Response |
 |---|---|---|---|---|
-| `GET` | `/approvals/current?periodeId=` | Auth | Query opsional `periodeId` (default periode aktif) | Status pengesahan |
+| `GET` | `/approvals/current?periodeId=` | Auth | Query opsional `periodeId` (default periode aktif; untuk `mahasiswa`, status `Perlu Revisi` dimasking jadi `Menunggu Pengesahan` tanpa catatan) | Status pengesahan |
 | `POST` | `/approvals/approve` | `kepala` | `{ periodeId? }` *(tolak `422` jika ada kelas `< minAsisten`; otomatis tutup `status` periode → `"Ditutup"`)* | Status pengesahan |
-| `POST` | `/approvals/revise` | `kepala` | `{ catatan, periodeId? }` | Status pengesahan |
+| `POST` | `/approvals/revise` | `kepala` | `{ catatan, periodeId? }` *(notifikasi revisi hanya dikirim ke `koordinator`)* | Status pengesahan |
+| `POST` | `/approvals/clear-revision` | `kepala` | `{ periodeId? }` *(batalkan catatan revisi sebelum disahkan → status kembali ke `Menunggu Pengesahan`)* | Status pengesahan |
 | `GET` | `/honorarium/config?periodeId=` | `kepala` | Query opsional `periodeId` (default periode aktif) | Konfigurasi honorarium |
 | `PUT` | `/honorarium/tariff` | `kepala` | `{ tarifPerJam, pertemuanPerSemester, periodeId? }` | Konfigurasi honorarium |
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { X, CheckCircle2, AlertTriangle, AlertCircle, Shield, Loader2 } from 'lucide-react';
+import { X, CheckCircle2, AlertTriangle, AlertCircle, Shield, Loader2, ChevronRight } from 'lucide-react';
 
 export function getInitials(name = '') {
   const parts = String(name || '')
@@ -337,32 +337,78 @@ export function AuditLogModal({ open, onClose, logs = [] }) {
   );
 }
 
-export function RevisionCallout({
-  title = 'Catatan Revisi · Kepala Lab',
+export function RevisionBadge({
   note,
+  periodName = '',
+  title = 'Catatan Revisi',
+  subtitle = 'Dari Kepala Lab',
+  onClear,
+  clearing = false,
   className = '',
 }) {
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!note) setOpen(false);
+  }, [note, periodName]);
+
   if (!note) return null;
+
+  const handleClear = async () => {
+    if (!onClear || clearing) return;
+    const ok = await onClear();
+    if (ok !== false) setOpen(false);
+  };
+
   return (
-    <div
-      role="alert"
-      className={`relative flex items-start gap-3 overflow-hidden rounded-xl border border-[var(--border-default)] bg-white py-3.5 pl-5 pr-4 ${className}`}
-      style={{ boxShadow: 'var(--shadow-surface)' }}
-    >
-      <span
-        aria-hidden="true"
-        className="absolute inset-y-0 left-0 w-[3px] bg-[var(--status-warn-fg)]"
-      />
-      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]">
-        <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-xs font-semibold leading-snug text-[var(--ink-primary)]">{title}</p>
-        <p className="mt-0.5 break-words text-[13px] font-normal leading-relaxed text-[var(--ink-secondary)]">
-          {note}
-        </p>
-      </div>
-    </div>
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        title="Lihat catatan revisi"
+        className={`focus-ring inline-flex min-h-[28px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-2.5 py-1 text-[11px] font-medium leading-none text-[var(--status-warn-fg)] transition hover:brightness-95 ${className}`}
+      >
+        <span
+          className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-warn-fg)]"
+          aria-hidden="true"
+        />
+        <span>Perlu Revisi</span>
+        <ChevronRight className="h-3 w-3 opacity-75" aria-hidden="true" />
+      </button>
+
+      <Modal open={open} onClose={() => !clearing && setOpen(false)} title={title}>
+        <div className="space-y-4">
+          {(subtitle || periodName) && (
+            <p className="text-xs text-[var(--ink-muted)]">
+              {[subtitle, periodName ? `Periode ${periodName}` : ''].filter(Boolean).join(' · ')}
+            </p>
+          )}
+          <div className="whitespace-pre-wrap break-words rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-4 py-3.5 text-[13px] leading-relaxed text-[var(--ink-primary)]">
+            {note}
+          </div>
+          <div className="modal-footer">
+            {onClear && (
+              <button
+                type="button"
+                onClick={handleClear}
+                disabled={clearing}
+                className="btn-danger-outline-lg"
+              >
+                {clearing ? 'Membatalkan…' : 'Batalkan Revisi'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              disabled={clearing}
+              className="btn-outline"
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
+      </Modal>
+    </>
   );
 }
 
