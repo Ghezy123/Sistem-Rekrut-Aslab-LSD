@@ -15,6 +15,8 @@ import {
   Bell,
   RefreshCw,
   BookOpen,
+  MessageSquare,
+  GraduationCap,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { AuditLogModal, Avatar } from './UI';
@@ -39,7 +41,11 @@ export const ROLE_META = {
     menus: [
       { to: '/koordinator/dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { to: '/koordinator/verifikasi', label: 'Verifikasi Berkas', icon: FileCheck2 },
+      { to: '/koordinator/wawancara', label: 'Wawancara', icon: MessageSquare },
+      { to: '/koordinator/upgrading', label: 'Upgrading', icon: GraduationCap },
       { to: '/koordinator/nilai', label: 'Rekap Nilai', icon: Award },
+    ],
+    personalMenus: [
       { to: '/koordinator/jadwal', label: 'Jadwal Mengajar', icon: CalendarCheck },
     ],
   },
@@ -389,8 +395,28 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
             })}
           </nav>
 
-          {(canEditPersonalSchedule || canReadAudit) && (
+          {((meta.personalMenus || []).length > 0 || canEditPersonalSchedule || canReadAudit) && (
             <div className="mt-4 space-y-1 border-t border-[var(--border-default)] pt-3">
+              {(meta.personalMenus || []).map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    className={({ isActive }) =>
+                      `focus-ring flex min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-[13px] transition duration-150 ${
+                        isActive
+                          ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent-primary)]'
+                          : 'font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)]'
+                      }`
+                    }
+                  >
+                    <Icon className="h-[17px] w-[17px] shrink-0" aria-hidden="true" />
+                    <span className="truncate">{item.label}</span>
+                  </NavLink>
+                );
+              })}
+
               {canEditPersonalSchedule && (
                 <button
                   type="button"
@@ -523,42 +549,69 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
                 );
               })}
 
-              {canEditPersonalSchedule && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDrawerOpen(false);
-                    setScheduleOpen(true);
-                  }}
-                  className="flex min-h-[42px] w-full items-center justify-between rounded-xl px-3 text-[13px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]"
-                >
-                  <span className="inline-flex items-center gap-3">
-                    <BookOpen className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
-                    Jadwal Kuliah Saya
-                  </span>
-                  <span className="tabular rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold">
-                    {mySchedules.length}
-                  </span>
-                </button>
-              )}
+              {((meta.personalMenus || []).length > 0 ||
+                canEditPersonalSchedule ||
+                canReadAudit) && (
+                <div className="my-2 border-t border-[var(--border-default)] pt-2 space-y-1">
+                  {(meta.personalMenus || []).map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <NavLink
+                        key={item.to}
+                        to={item.to}
+                        onClick={() => setDrawerOpen(false)}
+                        className={({ isActive }) =>
+                          `flex min-h-[42px] items-center gap-3 rounded-xl px-3 text-[13px] ${
+                            isActive
+                              ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent-primary)]'
+                              : 'font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]'
+                          }`
+                        }
+                      >
+                        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>{item.label}</span>
+                      </NavLink>
+                    );
+                  })}
 
-              {canReadAudit && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDrawerOpen(false);
-                    setAuditOpen(true);
-                  }}
-                  className="flex min-h-[42px] w-full items-center justify-between rounded-xl px-3 text-[13px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]"
-                >
-                  <span className="inline-flex items-center gap-3">
-                    <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
-                    Audit Log
-                  </span>
-                  <span className="tabular rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold">
-                    {auditLogs.length}
-                  </span>
-                </button>
+                  {canEditPersonalSchedule && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        setScheduleOpen(true);
+                      }}
+                      className="flex min-h-[42px] w-full items-center justify-between rounded-xl px-3 text-[13px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]"
+                    >
+                      <span className="inline-flex items-center gap-3">
+                        <BookOpen className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
+                        Jadwal Kuliah Saya
+                      </span>
+                      <span className="tabular rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold">
+                        {mySchedules.length}
+                      </span>
+                    </button>
+                  )}
+
+                  {canReadAudit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        setAuditOpen(true);
+                      }}
+                      className="flex min-h-[42px] w-full items-center justify-between rounded-xl px-3 text-[13px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]"
+                    >
+                      <span className="inline-flex items-center gap-3">
+                        <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
+                        Audit Log
+                      </span>
+                      <span className="tabular rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold">
+                        {auditLogs.length}
+                      </span>
+                    </button>
+                  )}
+                </div>
               )}
 
               <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-[var(--bg-canvas)] p-2.5">

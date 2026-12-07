@@ -12,6 +12,8 @@ import StatusSeleksiPage from './pages/mahasiswa/StatusSeleksiPage';
 import PemilihanJadwalPage from './pages/mahasiswa/PemilihanJadwalPage';
 import DashboardMasterPage from './pages/koordinator/DashboardMasterPage';
 import VerifikasiBerkasPage from './pages/koordinator/VerifikasiBerkasPage';
+import WawancaraPage from './pages/koordinator/WawancaraPage';
+import UpgradingPage from './pages/koordinator/UpgradingPage';
 import InputNilaiPage from './pages/koordinator/InputNilaiPage';
 import PengesahanJadwalPage from './pages/kepala/PengesahanJadwalPage';
 import RekapHonorariumPage from './pages/kepala/RekapHonorariumPage';
@@ -112,6 +114,22 @@ function AppRoutes() {
           element={
             <RequireRole role="koordinator">
               <VerifikasiBerkasPage />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="/koordinator/wawancara"
+          element={
+            <RequireRole role="koordinator">
+              <WawancaraPage />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="/koordinator/upgrading"
+          element={
+            <RequireRole role="koordinator">
+              <UpgradingPage />
             </RequireRole>
           }
         />
