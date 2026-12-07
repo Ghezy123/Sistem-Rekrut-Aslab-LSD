@@ -5,7 +5,9 @@ import {
   Pencil,
   Trash2,
   AlertCircle,
+  Calendar,
   CheckCircle2,
+  ChevronDown,
   Lock,
   RotateCcw,
   Users,
@@ -413,76 +415,97 @@ export default function PraktikumPage() {
           />
         </section>
 
-        {/* Semester Praktikum Chips */}
+        {/* Semester Praktikum Selector */}
         <section className="space-y-2">
-          <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+          <label
+            htmlFor="semester-select"
+            className="block text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]"
+          >
             Semester Praktikum
-          </p>
-          <div className="flex flex-wrap gap-2">
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
             {semesters.length === 0 ? (
               <span className="text-xs text-[var(--ink-secondary)]">Belum ada semester.</span>
             ) : (
-              semesters.map((s) => {
-                const isViewing = s.id === selectedSemester?.id;
-                const semBadge = s.isApproved
-                  ? 'Disahkan'
-                  : s.approvalStatus === 'Perlu Revisi'
-                  ? 'Perlu Revisi'
-                  : 'Aktif';
-                return (
-                  <div
-                    key={s.id}
-                    className={`inline-flex max-w-full items-center gap-1.5 rounded-full border py-1 pl-3.5 pr-1.5 text-xs shadow-surface transition ${
-                      isViewing
-                        ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]'
-                        : 'border-[var(--border-default)] bg-white'
-                    }`}
+              <>
+                <div className="relative w-full sm:w-72">
+                  <Calendar
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
+                    aria-hidden="true"
+                  />
+                  <select
+                    id="semester-select"
+                    disabled={loading}
+                    value={selectedSemester?.id || ''}
+                    onChange={(e) => selectSemester(e.target.value)}
+                    className="input-field cursor-pointer appearance-none pl-9 pr-9 font-semibold"
                   >
+                    {semesters.map((s) => {
+                      const semBadge = s.isApproved
+                        ? 'Disahkan'
+                        : s.approvalStatus === 'Perlu Revisi'
+                        ? 'Perlu Revisi'
+                        : 'Aktif';
+                      return (
+                        <option key={s.id} value={s.id}>
+                          {s.nama} — {semBadge}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <ChevronDown
+                    className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
+                    aria-hidden="true"
+                  />
+                </div>
+                {selectedSemester && (
+                  <>
+                    <StatusBadge
+                      status={
+                        selectedSemester.isApproved
+                          ? 'Disahkan'
+                          : selectedSemester.approvalStatus === 'Perlu Revisi'
+                          ? 'Perlu Revisi'
+                          : 'Aktif'
+                      }
+                    />
                     <button
                       type="button"
-                      disabled={loading}
-                      onClick={() => selectSemester(s.id)}
-                      className={`truncate font-semibold disabled:opacity-60 ${
-                        isViewing
-                          ? 'text-[var(--accent-primary)]'
-                          : 'text-[var(--ink-primary)] hover:text-[var(--accent-primary)]'
-                      }`}
-                      title="Tampilkan jadwal praktikum semester ini"
-                    >
-                      {s.nama}
-                    </button>
-                    <StatusBadge status={semBadge} />
-                    <button
-                      type="button"
-                      disabled={Boolean(s.isApproved) || loading}
-                      onClick={() => openSemesterModal(s)}
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-white hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-35"
-                      aria-label={`Edit semester ${s.nama}`}
+                      disabled={Boolean(selectedSemester.isApproved) || loading}
+                      onClick={() => openSemesterModal(selectedSemester)}
+                      className="btn-outline w-10 px-0 text-[var(--accent-primary)] hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)]"
+                      aria-label={`Edit semester ${selectedSemester.nama}`}
                       title={
-                        s.isApproved ? 'Terkunci (jadwal semester sudah disahkan)' : 'Edit semester'
+                        selectedSemester.isApproved
+                          ? 'Terkunci (jadwal semester sudah disahkan)'
+                          : 'Edit semester'
                       }
                     >
-                      <Pencil className="h-3 w-3" />
+                      <Pencil className="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
-                      disabled={Boolean(s.isApproved) || loading}
+                      disabled={Boolean(selectedSemester.isApproved) || loading}
                       onClick={() =>
-                        setConfirmDelete({ type: 'semester', id: s.id, label: s.nama })
+                        setConfirmDelete({
+                          type: 'semester',
+                          id: selectedSemester.id,
+                          label: selectedSemester.nama,
+                        })
                       }
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] transition hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-fg)] disabled:cursor-not-allowed disabled:opacity-35"
-                      aria-label={`Hapus semester ${s.nama}`}
+                      className="btn-danger-outline-lg w-10 px-0"
+                      aria-label={`Hapus semester ${selectedSemester.nama}`}
                       title={
-                        s.isApproved
+                        selectedSemester.isApproved
                           ? 'Terkunci (jadwal semester sudah disahkan)'
                           : 'Hapus semester'
                       }
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <Trash2 className="h-3.5 w-3.5" />
                     </button>
-                  </div>
-                );
-              })
+                  </>
+                )}
+              </>
             )}
             <button
               type="button"
@@ -494,12 +517,10 @@ export default function PraktikumPage() {
                   : 'Mulai semester praktikum baru'
               }
               aria-label="Mulai semester baru"
-              className={`focus-ring inline-flex h-[38px] shrink-0 items-center justify-center rounded-full border border-dashed border-[var(--border-strong)] bg-white text-xs font-medium text-[var(--ink-secondary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[var(--border-strong)] disabled:hover:bg-white disabled:hover:text-[var(--ink-secondary)] ${
-                semesters.length > 0 ? 'w-[38px]' : 'gap-1.5 px-3.5'
-              }`}
+              className="btn-outline"
             >
               <Plus className="h-4 w-4" />
-              {semesters.length === 0 && <span>Mulai Semester</span>}
+              <span>{semesters.length === 0 ? 'Mulai Semester' : 'Semester Baru'}</span>
             </button>
           </div>
         </section>
