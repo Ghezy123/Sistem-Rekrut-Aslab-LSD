@@ -5,9 +5,11 @@ import {
   RotateCcw,
   AlertCircle,
   Lock,
+  Users,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import {
+  Avatar,
   StatusBadge,
   Modal,
   ConfirmModal,
@@ -33,6 +35,7 @@ export default function PengesahanJadwalPage() {
 
   const [revModalOpen, setRevModalOpen] = useState(false);
   const [confirmApproveOpen, setConfirmApproveOpen] = useState(false);
+  const [viewAssistantsClassId, setViewAssistantsClassId] = useState('');
   const [revNote, setRevNote] = useState('');
   const [revErr, setRevErr] = useState('');
   const [savingRev, setSavingRev] = useState(false);
@@ -43,9 +46,14 @@ export default function PengesahanJadwalPage() {
   useEffect(() => {
     setRevModalOpen(false);
     setConfirmApproveOpen(false);
+    setViewAssistantsClassId('');
     setRevNote('');
     setRevErr('');
   }, [selectedSemesterId]);
+
+  const viewAssistantsClass = viewAssistantsClassId
+    ? classes.find((c) => c.id === viewAssistantsClassId) || null
+    : null;
 
   const isApproved = pengesahan.status === 'Disahkan';
   const hasRevision =
@@ -239,18 +247,19 @@ export default function PengesahanJadwalPage() {
           <>
             {/* Desktop Table */}
             <section className="card hidden overflow-x-auto lg:block">
-              <div className="min-w-[850px]">
-                <div className="table-head grid grid-cols-[1.15fr_56px_162px_1.45fr_144px] items-center gap-3 px-6 py-3">
+              <div className="min-w-[780px]">
+                <div className="table-head grid grid-cols-[minmax(220px,1.8fr)_minmax(54px,0.45fr)_minmax(156px,1.1fr)_minmax(140px,0.9fr)_minmax(132px,0.8fr)] items-center gap-3 px-6 py-3">
                   <span>Mata Kuliah</span>
                   <span className="text-center">Kelas</span>
                   <span>Waktu</span>
-                  <span>Asisten Terpilih</span>
+                  <span>Asisten</span>
                   <span className="text-right">Status</span>
                 </div>
 
                 <div className="divide-y divide-[var(--border-default)]">
                   {classes.map((cls) => {
                     const asisten = cls.asisten || [];
+                    const hasCustomSks = asisten.some((a) => Boolean(a.isCustomSks));
                     const ok = asisten.length >= cls.minAsisten;
                     const lack = cls.minAsisten - asisten.length;
                     const metaText = [
@@ -263,7 +272,7 @@ export default function PengesahanJadwalPage() {
                     return (
                       <div
                         key={cls.id}
-                        className="grid grid-cols-[1.15fr_56px_162px_1.45fr_144px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                        className="grid grid-cols-[minmax(220px,1.8fr)_minmax(54px,0.45fr)_minmax(156px,1.1fr)_minmax(140px,0.9fr)_minmax(132px,0.8fr)] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                       >
                         <div className="min-w-0 leading-tight">
                           <p
@@ -292,28 +301,32 @@ export default function PengesahanJadwalPage() {
                             {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
                           </p>
                         </div>
-                        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-[var(--ink-primary)]">
+                        <div className="flex items-center">
                           {asisten.length > 0 ? (
-                            asisten.map((a) => (
-                              <span
-                                key={a.id}
-                                className="truncate"
-                                title={
-                                  a.isCustomSks
-                                    ? `${a.nama} — ${a.sksAktual}/${cls.sks || 2} SKS`
-                                    : a.nama
-                                }
-                              >
-                                {a.nama}
-                                {a.isCustomSks && (
-                                  <span className="tabular ml-1 text-[10px] font-semibold text-[var(--status-warn-fg)]">
-                                    ({a.sksAktual}/{cls.sks || 2} SKS)
-                                  </span>
-                                )}
-                              </span>
-                            ))
+                            <button
+                              type="button"
+                              onClick={() => setViewAssistantsClassId(cls.id)}
+                              title={
+                                hasCustomSks
+                                  ? 'Lihat daftar asisten (ada penyesuaian SKS parsial)'
+                                  : 'Lihat daftar asisten pertemuan ini'
+                              }
+                              className="btn-action tabular"
+                            >
+                              <Users
+                                className="h-3.5 w-3.5 text-[var(--accent-primary)]"
+                                aria-hidden="true"
+                              />
+                              <span>{asisten.length} asisten</span>
+                              {hasCustomSks && (
+                                <span
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-warn-fg)]"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </button>
                           ) : (
-                            <span className="text-[var(--ink-muted)]">Belum ada</span>
+                            <span className="text-xs text-[var(--ink-muted)]">Belum ada</span>
                           )}
                         </div>
                         <div className="flex flex-col items-end gap-1">
@@ -360,31 +373,38 @@ export default function PengesahanJadwalPage() {
                       {cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari} ·{' '}
                       {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
                     </p>
-                    <div className="space-y-1 break-words rounded-xl bg-[var(--bg-canvas)] p-3 text-xs text-[var(--ink-primary)]">
-                      {asisten.length > 0 ? (
-                        asisten.map((a) => (
-                          <p key={a.id} className="font-medium">
-                            {a.nama}
-                            {a.isCustomSks && (
-                              <span className="tabular ml-1.5 text-[11px] font-semibold text-[var(--status-warn-fg)]">
-                                ({a.sksAktual}/{cls.sks || 2} SKS)
-                              </span>
-                            )}
-                          </p>
-                        ))
-                      ) : (
-                        <span className="text-[var(--ink-muted)]">Belum ada asisten</span>
-                      )}
-                    </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <StatusBadge
-                        status={getRowStatus(cls, ok)}
-                        title={getRowStatusHint(cls, ok, lack)}
-                      />
-                      {!ok && (
-                        <span className="text-xs font-semibold text-[var(--status-danger-fg)]">
-                          Kurang {lack} asisten
-                        </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusBadge
+                          status={getRowStatus(cls, ok)}
+                          title={getRowStatusHint(cls, ok, lack)}
+                        />
+                        {!ok && (
+                          <span className="text-xs font-semibold text-[var(--status-danger-fg)]">
+                            Kurang {lack}
+                          </span>
+                        )}
+                      </div>
+                      {asisten.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => setViewAssistantsClassId(cls.id)}
+                          className="btn-action tabular"
+                        >
+                          <Users
+                            className="h-3.5 w-3.5 text-[var(--accent-primary)]"
+                            aria-hidden="true"
+                          />
+                          <span>{asisten.length} asisten</span>
+                          {asisten.some((a) => Boolean(a.isCustomSks)) && (
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-warn-fg)]"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+                      ) : (
+                        <span className="text-xs text-[var(--ink-muted)]">Belum ada asisten</span>
                       )}
                     </div>
                   </div>
@@ -471,6 +491,107 @@ export default function PengesahanJadwalPage() {
             </div>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(viewAssistantsClass)}
+        onClose={() => setViewAssistantsClassId('')}
+        title="Daftar Asisten"
+      >
+        {viewAssistantsClass && (() => {
+          const list = viewAssistantsClass.asisten || [];
+          const clsSks = viewAssistantsClass.sks || 2;
+          const dateLabel = viewAssistantsClass.tanggal
+            ? formatIsoDateId(viewAssistantsClass.tanggal)
+            : viewAssistantsClass.hari;
+          return (
+            <div className="space-y-4">
+              <div className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3.5">
+                <div className="min-w-0 leading-tight">
+                  <p className="truncate text-[13px] font-bold text-[var(--ink-primary)]">
+                    {viewAssistantsClass.kodeMk ? `${viewAssistantsClass.kodeMk} · ` : ''}
+                    {viewAssistantsClass.mataKuliah} · Kelas {viewAssistantsClass.kelas}
+                  </p>
+                  <p className="tabular mt-1 text-xs text-[var(--ink-secondary)]">
+                    {dateLabel},{' '}
+                    {formatTimeDisplay(
+                      viewAssistantsClass.jamMulai,
+                      viewAssistantsClass.jamSelesai
+                    )}{' '}
+                    · {clsSks} SKS
+                    {viewAssistantsClass.semesterMatkul
+                      ? ` · Smt ${viewAssistantsClass.semesterMatkul}`
+                      : ''}
+                  </p>
+                </div>
+                <span className="tabular shrink-0 rounded-lg bg-white px-2.5 py-1 text-xs font-bold text-[var(--ink-primary)] shadow-surface">
+                  {formatQuotaText(list.length, viewAssistantsClass)}
+                </span>
+              </div>
+
+              {list.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-[var(--border-default)] px-4 py-6 text-center text-xs text-[var(--ink-secondary)]">
+                  Belum ada asisten terdaftar pada pertemuan ini.
+                </p>
+              ) : (
+                <div className="max-h-72 divide-y divide-[var(--border-default)] overflow-y-auto rounded-xl border border-[var(--border-default)] bg-white">
+                  {list.map((a) => {
+                    const effSks = a.sksAktual != null ? a.sksAktual : clsSks;
+                    return (
+                      <div
+                        key={a.id}
+                        className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <Avatar name={a.nama} tone="blue" size="sm" />
+                          <div className="min-w-0 leading-tight">
+                            <div className="flex items-center gap-1.5">
+                              <p className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">
+                                {a.nama}
+                              </p>
+                              {a.role === 'koordinator' && (
+                                <span className="shrink-0 rounded-full bg-[var(--status-warn-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--status-warn-fg)]">
+                                  Koor
+                                </span>
+                              )}
+                            </div>
+                            <p className="tabular mt-0.5 truncate text-[11px] text-[var(--ink-secondary)]">
+                              {a.nim}
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          title={
+                            a.isCustomSks
+                              ? `Hadir sebagian (${effSks} dari ${clsSks} SKS)`
+                              : `SKS penuh (${clsSks} SKS)`
+                          }
+                          className={`tabular inline-flex h-7 shrink-0 items-center rounded-full px-2.5 text-[11px] font-semibold ${
+                            a.isCustomSks
+                              ? 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]'
+                              : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
+                          }`}
+                        >
+                          {a.isCustomSks ? `${effSks}/${clsSks} SKS` : `${effSks} SKS`}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  onClick={() => setViewAssistantsClassId('')}
+                  className="btn-outline w-full sm:w-auto"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
 
       <ConfirmModal

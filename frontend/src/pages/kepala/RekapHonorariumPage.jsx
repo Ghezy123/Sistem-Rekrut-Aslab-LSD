@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { RefreshCw, Download, Printer, AlertTriangle } from 'lucide-react';
 import { DashboardLayout, LabLogo } from '../../components/Layout';
-import { StatusBadge, Avatar, EmptyState, StatTile } from '../../components/UI';
+import { Avatar, EmptyState, StatTile } from '../../components/UI';
 import { useApp, timeToMinutes, formatHours } from '../../context/AppContext';
 import { escapeCsvCell, downloadCsvFile, formatShortDateId } from '../../utils/security';
 
@@ -13,6 +13,7 @@ function formatRupiah(num) {
 export default function RekapHonorariumPage() {
   const {
     classes,
+    semesters,
     selectedSemester,
     selectedSemesterId,
     loading,
@@ -165,8 +166,12 @@ export default function RekapHonorariumPage() {
   return (
     <DashboardLayout
       role="kepala"
-      title="Honorarium & Sertifikat"
-      subtitle={selectedSemester?.nama ? `Semester ${selectedSemester.nama}` : undefined}
+      title="Rekap Honorarium"
+      subtitle={
+        semesters.length <= 1 && selectedSemester?.nama
+          ? `Semester ${selectedSemester.nama}`
+          : undefined
+      }
       switcherMode="semester"
       headerRight={
         isApproved ? (
@@ -307,19 +312,18 @@ export default function RekapHonorariumPage() {
             <>
               {/* Desktop & Print Table */}
               <section className="card hidden overflow-x-auto lg:block print:block">
-                <div className="min-w-[780px] print:min-w-0">
-                  <div className="table-head grid grid-cols-[1.45fr_1.45fr_116px_144px_130px] items-center gap-3 px-6 py-3">
+                <div className="min-w-[700px] print:min-w-0">
+                  <div className="table-head grid grid-cols-[minmax(190px,1.4fr)_minmax(220px,1.55fr)_minmax(112px,0.8fr)_minmax(132px,0.85fr)] items-center gap-3 px-6 py-3">
                     <span>Asisten</span>
                     <span>Praktikum Diajar</span>
                     <span>Beban</span>
                     <span className="text-right">Honorarium</span>
-                    <span className="text-right">Sertifikat</span>
                   </div>
                   <div className="divide-y divide-[var(--border-default)]">
                     {rekapList.map((row) => (
                       <div
                         key={row.id}
-                        className="grid grid-cols-[1.45fr_1.45fr_116px_144px_130px] items-center gap-3 px-6 py-3.5 print:break-inside-avoid print:px-3"
+                        className="grid grid-cols-[minmax(190px,1.4fr)_minmax(220px,1.55fr)_minmax(112px,0.8fr)_minmax(132px,0.85fr)] items-center gap-3 px-6 py-3.5 print:break-inside-avoid print:px-3"
                       >
                         <div className="flex min-w-0 items-center gap-3">
                           <span className="print:hidden">
@@ -359,9 +363,6 @@ export default function RekapHonorariumPage() {
                         <span className="tabular text-right text-[13px] font-bold text-[var(--ink-primary)]">
                           Rp {formatRupiah(row.totalHonor)}
                         </span>
-                        <div className="flex justify-end">
-                          <StatusBadge status="Siap Sertifikat" />
-                        </div>
                       </div>
                     ))}
                   </div>
@@ -383,12 +384,9 @@ export default function RekapHonorariumPage() {
                         </p>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="min-w-0 break-words text-xs text-[var(--ink-secondary)]">
-                        {row.summaryList.join(', ')}
-                      </p>
-                      <StatusBadge status="Siap Sertifikat" />
-                    </div>
+                    <p className="min-w-0 break-words text-xs text-[var(--ink-secondary)]">
+                      {row.summaryList.join(', ')}
+                    </p>
                     <div className="flex items-center justify-between border-t border-[var(--border-default)] pt-2.5">
                       <span className="tabular font-semibold text-[var(--ink-primary)]">
                         {row.totalSks} SKS · {row.totalPertemuan} pertemuan
