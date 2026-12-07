@@ -466,8 +466,7 @@ export default function PublicPendaftaranPage() {
           <div className="space-y-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <div className="min-w-0">
-                <p className="section-eyebrow">Open Recruitment</p>
-                <h1 className="mt-1 text-[22px] font-bold leading-tight tracking-[-0.025em] text-[var(--ink-primary)] sm:text-[26px]">
+                <h1 className="text-[22px] font-bold leading-tight tracking-[-0.025em] text-[var(--ink-primary)] sm:text-[26px]">
                   Formulir Pendaftaran Asisten
                 </h1>
                 <p className="tabular mt-1 text-[13px] text-[var(--ink-secondary)]">

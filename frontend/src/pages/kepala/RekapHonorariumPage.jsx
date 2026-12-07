@@ -147,7 +147,7 @@ export default function RekapHonorariumPage() {
     <DashboardLayout
       role="kepala"
       title="Honorarium & Sertifikat"
-      subtitle={`Periode ${selectedPeriod?.nama || '—'} · ${pertemuanPerSemester} pertemuan.`}
+      subtitle={selectedPeriod?.nama ? `Periode ${selectedPeriod.nama}` : undefined}
       headerRight={
         isApproved ? (
           <div className="flex flex-wrap items-center gap-2">

@@ -421,21 +421,34 @@ export default function StatusSeleksiPage() {
                 <div className="mt-3 space-y-2">
                   {upgradingSchedules.map((sesi) => {
                     const hits = getUpgradingConflicts(sesi);
+                    const showTitle =
+                      sesi.judul &&
+                      sesi.judul.trim().toLowerCase() !== 'upgrading & magang';
                     return (
                       <div
                         key={sesi.id}
                         className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-2.5 text-xs"
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <p className="font-semibold text-[var(--ink-primary)]">{sesi.judul}</p>
-                          {hits.length > 0 && (
-                            <span className="chip-warn">
-                              <AlertTriangle className="h-3 w-3" />
-                              Bentrok kuliah
-                            </span>
-                          )}
-                        </div>
-                        <p className="tabular mt-0.5 text-[11px] font-medium text-[var(--ink-secondary)]">
+                        {(showTitle || hits.length > 0) && (
+                          <div className="mb-0.5 flex flex-wrap items-center justify-between gap-1.5">
+                            {showTitle && (
+                              <p className="font-semibold text-[var(--ink-primary)]">{sesi.judul}</p>
+                            )}
+                            {hits.length > 0 && (
+                              <span className="chip-warn">
+                                <AlertTriangle className="h-3 w-3" />
+                                Bentrok kuliah
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <p
+                          className={`tabular ${
+                            showTitle
+                              ? 'text-[11px] font-medium text-[var(--ink-secondary)]'
+                              : 'text-xs font-semibold text-[var(--ink-primary)]'
+                          }`}
+                        >
                           {formatIsoDateId(sesi.tanggal)} · {sesi.jam}
                         </p>
                         <p className="text-[11px] text-[var(--ink-muted)]">{sesi.ruang}</p>
@@ -487,30 +500,30 @@ export default function StatusSeleksiPage() {
             }`}
           >
             <div>
-              <p className="section-eyebrow">Hasil Akhir</p>
+              <h3 className="text-sm font-semibold text-[var(--ink-primary)]">Hasil Akhir</h3>
               {isLulus ? (
                 <>
-                  <h3 className="mt-2 text-sm font-semibold text-[var(--ink-primary)]">
+                  <p className="mt-4 text-[15px] font-semibold text-[var(--ink-primary)]">
                     Lolos Seleksi
-                  </h3>
+                  </p>
                   <p className="mt-1 text-xs text-[var(--accent-ink)]">
                     Silakan pilih jadwal mengajar praktikum.
                   </p>
                 </>
               ) : isTidakLulus ? (
                 <>
-                  <h3 className="mt-2 text-sm font-semibold text-[var(--status-danger-fg)]">
+                  <p className="mt-4 text-[15px] font-semibold text-[var(--status-danger-fg)]">
                     Tidak Lolos
-                  </h3>
+                  </p>
                   <p className="mt-1 break-words text-xs text-[var(--status-danger-fg)]">
                     {app.catatanBerkas || 'Terima kasih telah mendaftar.'}
                   </p>
                 </>
               ) : (
                 <>
-                  <h3 className="mt-2 text-sm font-semibold text-[var(--ink-primary)]">
+                  <p className="mt-4 text-[15px] font-semibold text-[var(--ink-primary)]">
                     Menunggu Pengumuman
-                  </h3>
+                  </p>
                   <p className="mt-1 text-xs text-[var(--ink-secondary)]">
                     Seleksi sedang diproses.
                   </p>

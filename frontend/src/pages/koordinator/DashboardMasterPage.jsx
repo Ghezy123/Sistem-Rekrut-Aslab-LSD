@@ -288,36 +288,24 @@ export default function DashboardMasterPage() {
     {
       label: 'Total Pendaftar',
       value: applicants.length,
-      hint: selectedPeriod?.nama || '—',
       icon: Users,
       tone: 'bg-[#EEF4FF] text-[#1D63ED]',
     },
     {
       label: 'Menunggu Berkas',
       value: waitingCount,
-      hint: 'Perlu verifikasi',
       icon: Clock,
       tone: 'bg-[#FEF6E0] text-[#9A5B06]',
     },
     {
       label: 'Peserta Magang',
       value: magangCount,
-      hint:
-        upgradingSchedules.length > 0
-          ? `${upgradingSchedules.length} sesi upgrading`
-          : 'Tahap upgrading',
       icon: GraduationCap,
       tone: 'bg-[#E9F9EF] text-[#157347]',
     },
     {
       label: 'Kelas < Kuota',
       value: underMinCount,
-      hint:
-        classes.length === 0
-          ? 'Belum ada kelas'
-          : underMinCount > 0
-          ? 'Belum memenuhi'
-          : 'Siap disahkan',
       icon: Calendar,
       tone: underMinCount > 0 ? 'bg-[#FEF2F2] text-[#DC2626]' : 'bg-[#E9F9EF] text-[#157347]',
     },
@@ -327,7 +315,6 @@ export default function DashboardMasterPage() {
     <DashboardLayout
       role="koordinator"
       title="Dashboard"
-      subtitle={selectedPeriod?.nama ? `Periode ${selectedPeriod.nama}` : undefined}
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -391,7 +378,6 @@ export default function DashboardMasterPage() {
                 <div className="min-w-0 flex-1">
                   <p className="kpi-label">{item.label}</p>
                   <p className="kpi-value">{item.value}</p>
-                  <p className="kpi-hint">{item.hint}</p>
                 </div>
               </div>
             );

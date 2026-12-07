@@ -190,6 +190,7 @@ export default function VerifikasiBerkasPage() {
   const isPeriodLocked = pengesahan.status === 'Disahkan';
   const verifiedCount = applicants.filter((a) => a.statusBerkas === 'Terverifikasi').length;
   const pendingCount = applicants.filter((a) => a.statusBerkas === 'Menunggu Verifikasi').length;
+  const rejectedCount = applicants.filter((a) => a.statusBerkas === 'Tidak Lolos').length;
 
   const q = query.trim().toLowerCase();
   const filtered = applicants.filter((a) => {
@@ -419,7 +420,7 @@ export default function VerifikasiBerkasPage() {
     <DashboardLayout
       role="koordinator"
       title="Verifikasi Berkas"
-      subtitle={`${selectedPeriod?.nama ? `${selectedPeriod.nama} · ` : ''}${verifiedCount} terverifikasi · ${pendingCount} menunggu`}
+      subtitle={selectedPeriod?.nama ? `Periode ${selectedPeriod.nama}` : undefined}
     >
       <div className="space-y-5">
         {isPeriodLocked && (
@@ -537,20 +538,39 @@ export default function VerifikasiBerkasPage() {
             />
           </div>
           <div className="flex flex-wrap gap-2">
-            {['Semua', 'Terverifikasi', 'Menunggu Verifikasi', 'Tidak Lolos'].map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setFilter(st)}
-                className={`filter-pill ${
-                  filter === st
-                    ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
-                    : 'border-[var(--border-default)] bg-white text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                {st === 'Menunggu Verifikasi' ? 'Menunggu' : st}
-              </button>
-            ))}
+            {[
+              { key: 'Semua', label: 'Semua', count: applicants.length },
+              { key: 'Terverifikasi', label: 'Terverifikasi', count: verifiedCount },
+              { key: 'Menunggu Verifikasi', label: 'Menunggu', count: pendingCount, warn: pendingCount > 0 },
+              { key: 'Tidak Lolos', label: 'Tidak Lolos', count: rejectedCount },
+            ].map((st) => {
+              const active = filter === st.key;
+              return (
+                <button
+                  key={st.key}
+                  type="button"
+                  onClick={() => setFilter(st.key)}
+                  className={`filter-pill gap-2 ${
+                    active
+                      ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
+                      : 'border-[var(--border-default)] bg-white text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  <span>{st.label}</span>
+                  <span
+                    className={`tabular rounded-full px-1.5 py-0.5 text-[11px] font-medium ${
+                      active
+                        ? 'bg-white/20 text-white'
+                        : st.warn
+                        ? 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]'
+                        : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
+                    }`}
+                  >
+                    {st.count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 

@@ -85,7 +85,7 @@ export default function PengesahanJadwalPage() {
     <DashboardLayout
       role="kepala"
       title="Pengesahan Jadwal"
-      subtitle={`${selectedPeriod?.nama ? `Periode ${selectedPeriod.nama} · ` : ''}Min. 6 asisten/kelas`}
+      subtitle={selectedPeriod?.nama ? `Periode ${selectedPeriod.nama}` : undefined}
       headerRight={
         <div className="flex flex-wrap items-center gap-2">
           <button

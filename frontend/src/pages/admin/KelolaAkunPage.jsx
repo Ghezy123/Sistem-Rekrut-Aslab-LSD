@@ -8,7 +8,6 @@ import {
   Trash2,
   Check,
   X as XIcon,
-  UserCheck,
   UserX,
   RotateCcw,
 } from 'lucide-react';
@@ -275,7 +274,6 @@ export default function KelolaAkunPage() {
     <DashboardLayout
       role="admin"
       title="Manajemen Akun"
-      subtitle={`${activeUsers.length} aktif · ${pendingUsers.length} menunggu aktivasi · ${inactiveUsers.length} nonaktif`}
       headerRight={
         <button
           type="button"
@@ -294,26 +292,6 @@ export default function KelolaAkunPage() {
       }
     >
       <div className="space-y-5">
-        {/* Highlight banner when new public applicants await activation */}
-        {pendingUsers.length > 0 && tab === 'aktif' && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-warn-fg)]">
-            <span className="inline-flex items-center gap-2">
-              <UserCheck className="h-4 w-4 shrink-0" />
-              {pendingUsers.length} pendaftar baru menunggu aktivasi akun.
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setQuery('');
-                setTab('pending');
-              }}
-              className="btn-action border-[var(--status-warn-border)] text-[var(--status-warn-fg)]"
-            >
-              Lihat Antrean
-            </button>
-          </div>
-        )}
-
         {/* Toolbar: Tabs + Search */}
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="flex flex-wrap items-center gap-2">

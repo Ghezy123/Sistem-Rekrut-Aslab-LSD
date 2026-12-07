@@ -367,11 +367,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
             </div>
           </Link>
 
-          <p className="mt-7 px-3 text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-            Menu Utama
-          </p>
-
-          <nav aria-label={`Menu ${meta.footer}`} className="mt-2 flex flex-col gap-1">
+          <nav aria-label={`Menu ${meta.footer}`} className="mt-6 flex flex-col gap-1">
             {meta.menus.map((item) => {
               const Icon = item.icon;
               return (
@@ -638,8 +634,7 @@ export function DashboardLayout({ role, title, subtitle, headerRight, children }
           {/* Uniform Page Header */}
           <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div className="min-w-0">
-              <p className="section-eyebrow">{meta.badge}</p>
-              <h1 className="mt-1 text-[22px] font-bold leading-tight tracking-[-0.025em] text-[var(--ink-primary)] sm:text-[26px]">
+              <h1 className="text-[22px] font-bold leading-tight tracking-[-0.025em] text-[var(--ink-primary)] sm:text-[26px]">
                 {title}
               </h1>
               {subtitle && (
