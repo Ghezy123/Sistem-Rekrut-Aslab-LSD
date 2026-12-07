@@ -460,15 +460,6 @@ export default function PraktikumPage() {
                 </div>
                 {selectedSemester && (
                   <>
-                    <StatusBadge
-                      status={
-                        selectedSemester.isApproved
-                          ? 'Disahkan'
-                          : selectedSemester.approvalStatus === 'Perlu Revisi'
-                          ? 'Perlu Revisi'
-                          : 'Aktif'
-                      }
-                    />
                     <button
                       type="button"
                       disabled={Boolean(selectedSemester.isApproved) || loading}

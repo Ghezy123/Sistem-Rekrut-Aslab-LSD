@@ -276,9 +276,6 @@ export default function DashboardMasterPage() {
                 </div>
                 {selectedPeriod && (
                   <>
-                    <StatusBadge
-                      status={selectedPeriod.isFinalized ? 'Selesai' : selectedPeriod.status}
-                    />
                     {!selectedPeriod.isFinalized && (
                       <button
                         type="button"
