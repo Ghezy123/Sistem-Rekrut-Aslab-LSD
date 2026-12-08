@@ -414,22 +414,53 @@ export function AuditLogModal({ open, onClose, logs = [] }) {
 
   return (
     <Modal open={open} onClose={onClose} title="Audit Log">
-      <div className="mb-2.5 flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          {hasRange && (
-            <span className="tabular inline-flex max-w-full items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-ink)]">
-              <span className="truncate">
-                {rangeLabel} · {shownCount} log
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          {filterOpen ? (
+            <>
+              <input
+                id="audit-from"
+                type="date"
+                aria-label="Dari tanggal"
+                title="Dari tanggal"
+                value={dateFrom}
+                max={dateTo || undefined}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="input-field tabular h-8 w-[136px] px-2 py-0 text-xs"
+              />
+              <span className="text-[11px] text-[var(--ink-muted)]">–</span>
+              <input
+                id="audit-to"
+                type="date"
+                aria-label="Sampai tanggal"
+                title="Sampai tanggal"
+                value={dateTo}
+                min={dateFrom || undefined}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="input-field tabular h-8 w-[136px] px-2 py-0 text-xs"
+              />
+              {hasRange && (
+                <button type="button" onClick={resetRange} className="btn-action h-8 px-2.5 text-xs">
+                  Reset
+                </button>
+              )}
+            </>
+          ) : (
+            hasRange && (
+              <span className="tabular inline-flex max-w-full items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-ink)]">
+                <span className="truncate">
+                  {rangeLabel} · {shownCount} log
+                </span>
+                <button
+                  type="button"
+                  onClick={resetRange}
+                  aria-label="Hapus filter tanggal"
+                  className="focus-ring shrink-0 rounded-full"
+                >
+                  <X className="h-3 w-3" />
+                </button>
               </span>
-              <button
-                type="button"
-                onClick={resetRange}
-                aria-label="Hapus filter tanggal"
-                className="focus-ring shrink-0 rounded-full"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
+            )
           )}
         </div>
         <button
@@ -448,46 +479,7 @@ export function AuditLogModal({ open, onClose, logs = [] }) {
         </button>
       </div>
 
-      {filterOpen && (
-        <div className="mb-3 grid grid-cols-1 gap-2.5 rounded-xl border border-[var(--border-default)] bg-white p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-          <div>
-            <label htmlFor="audit-from" className="mb-1 block text-[11px] font-semibold text-[var(--ink-secondary)]">
-              Dari tanggal
-            </label>
-            <input
-              id="audit-from"
-              type="date"
-              value={dateFrom}
-              max={dateTo || undefined}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className="input-field tabular text-xs"
-            />
-          </div>
-          <div>
-            <label htmlFor="audit-to" className="mb-1 block text-[11px] font-semibold text-[var(--ink-secondary)]">
-              Sampai tanggal
-            </label>
-            <input
-              id="audit-to"
-              type="date"
-              value={dateTo}
-              min={dateFrom || undefined}
-              onChange={(e) => setDateTo(e.target.value)}
-              className="input-field tabular text-xs"
-            />
-          </div>
-          <button
-            type="button"
-            onClick={resetRange}
-            disabled={!hasRange}
-            className="btn-action w-full sm:w-auto"
-          >
-            Reset
-          </button>
-        </div>
-      )}
-
-      <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
+      <div className="max-h-[min(22rem,52vh)] space-y-2 overflow-y-auto pr-1">
         {safeLogs.length === 0 ? (
           <p className="py-8 text-center text-xs text-[var(--ink-secondary)]">Belum ada aktivitas.</p>
         ) : groups.length === 0 ? (
@@ -527,7 +519,7 @@ export function AuditLogModal({ open, onClose, logs = [] }) {
           ))
         )}
       </div>
-      <div className="mt-4 flex items-center justify-between border-t border-[var(--border-default)] pt-4">
+      <div className="mt-3 flex items-center justify-between border-t border-[var(--border-default)] pt-3">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ink-secondary)]">
           <Shield className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
           Terkunci
