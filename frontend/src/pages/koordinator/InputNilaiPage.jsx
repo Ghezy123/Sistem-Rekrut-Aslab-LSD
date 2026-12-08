@@ -657,8 +657,7 @@ export default function InputNilaiPage() {
               </div>
               {criteria.length > 5 && (
                 <div className="border-t border-[var(--border-default)] bg-[var(--bg-canvas)] px-5 py-2 text-[11px] text-[var(--ink-muted)]">
-                  Geser tabel ke samping untuk mengisi seluruh {criteria.length} kriteria (kolom
-                  Mahasiswa tetap menempel di kiri).
+                  Geser tabel ke samping untuk mengisi seluruh {criteria.length} kriteria.
                 </div>
               )}
             </section>
