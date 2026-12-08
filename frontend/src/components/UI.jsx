@@ -1,6 +1,27 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
-import { X, CheckCircle2, AlertTriangle, AlertCircle, Shield, Loader2, ChevronRight } from 'lucide-react';
-import { isSafeAvatarUrl } from '../utils/security';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  X,
+  CheckCircle2,
+  AlertTriangle,
+  AlertCircle,
+  Shield,
+  Loader2,
+  ChevronRight,
+  CalendarDays,
+} from 'lucide-react';
+import { isSafeAvatarUrl, formatIsoDateId } from '../utils/security';
+
+const WIB_DATE_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Jakarta',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function getLogDateKey(item) {
+  const ms = Date.parse(item?.timestamp || '');
+  return Number.isFinite(ms) ? WIB_DATE_FMT.format(new Date(ms)) : '';
+}
 
 export function getInitials(name = '') {
   const parts = String(name || '')
@@ -346,29 +367,163 @@ export function ConfirmModal({
 }
 
 export function AuditLogModal({ open, onClose, logs = [] }) {
-  const safeLogs = Array.isArray(logs) ? logs : [];
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+
+  useEffect(() => {
+    if (!open) {
+      setFilterOpen(false);
+      setDateFrom('');
+      setDateTo('');
+    }
+  }, [open]);
+
+  const safeLogs = useMemo(() => (Array.isArray(logs) ? logs : []), [logs]);
+  const hasRange = Boolean(dateFrom || dateTo);
+
+  // Normalise range (swap if user picked reversed dates)
+  const rangeFrom = dateFrom && dateTo && dateFrom > dateTo ? dateTo : dateFrom;
+  const rangeTo = dateFrom && dateTo && dateFrom > dateTo ? dateFrom : dateTo;
+
+  const groups = useMemo(() => {
+    const out = [];
+    for (const item of safeLogs) {
+      const key = getLogDateKey(item);
+      if (rangeFrom && (!key || key < rangeFrom)) continue;
+      if (rangeTo && (!key || key > rangeTo)) continue;
+      const last = out[out.length - 1];
+      if (last && last.key === key) last.items.push(item);
+      else out.push({ key, items: [item] });
+    }
+    return out;
+  }, [safeLogs, rangeFrom, rangeTo]);
+
+  const shownCount = groups.reduce((n, g) => n + g.items.length, 0);
+
+  const resetRange = () => {
+    setDateFrom('');
+    setDateTo('');
+  };
+
+  const rangeLabel = hasRange
+    ? `${rangeFrom ? formatIsoDateId(rangeFrom).replace(/^[^,]+, /, '') : '…'} – ${
+        rangeTo ? formatIsoDateId(rangeTo).replace(/^[^,]+, /, '') : '…'
+      }`
+    : '';
+
   return (
     <Modal open={open} onClose={onClose} title="Audit Log">
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          {hasRange && (
+            <span className="tabular inline-flex max-w-full items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-ink)]">
+              <span className="truncate">
+                {rangeLabel} · {shownCount} log
+              </span>
+              <button
+                type="button"
+                onClick={resetRange}
+                aria-label="Hapus filter tanggal"
+                className="focus-ring shrink-0 rounded-full"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => setFilterOpen((v) => !v)}
+          aria-expanded={filterOpen}
+          aria-label="Filter tanggal"
+          title="Filter tanggal"
+          className={`focus-ring inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition ${
+            filterOpen || hasRange
+              ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+              : 'border-[var(--border-default)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]'
+          }`}
+        >
+          <CalendarDays className="h-4 w-4" />
+        </button>
+      </div>
+
+      {filterOpen && (
+        <div className="mb-3 grid grid-cols-1 gap-2.5 rounded-xl border border-[var(--border-default)] bg-white p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+          <div>
+            <label htmlFor="audit-from" className="mb-1 block text-[11px] font-semibold text-[var(--ink-secondary)]">
+              Dari tanggal
+            </label>
+            <input
+              id="audit-from"
+              type="date"
+              value={dateFrom}
+              max={dateTo || undefined}
+              onChange={(e) => setDateFrom(e.target.value)}
+              className="input-field tabular text-xs"
+            />
+          </div>
+          <div>
+            <label htmlFor="audit-to" className="mb-1 block text-[11px] font-semibold text-[var(--ink-secondary)]">
+              Sampai tanggal
+            </label>
+            <input
+              id="audit-to"
+              type="date"
+              value={dateTo}
+              min={dateFrom || undefined}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="input-field tabular text-xs"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={resetRange}
+            disabled={!hasRange}
+            className="btn-action w-full sm:w-auto"
+          >
+            Reset
+          </button>
+        </div>
+      )}
+
       <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
         {safeLogs.length === 0 ? (
           <p className="py-8 text-center text-xs text-[var(--ink-secondary)]">Belum ada aktivitas.</p>
+        ) : groups.length === 0 ? (
+          <p className="py-8 text-center text-xs text-[var(--ink-secondary)]">
+            Tidak ada aktivitas pada rentang tanggal ini.
+          </p>
         ) : (
-          safeLogs.map((item) => (
-            <div
-              key={item.id}
-              className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3 text-xs"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-[var(--ink-primary)]">{item.action}</span>
+          groups.map((group) => (
+            <section key={group.key || 'unknown'} className="space-y-2">
+              <div className="sticky top-0 z-10 flex items-center gap-2 bg-white py-1">
+                <span className="tabular shrink-0 text-[11px] font-bold text-[var(--ink-secondary)]">
+                  {group.key ? formatIsoDateId(group.key) : 'Tanggal tidak diketahui'}
+                </span>
+                <span className="h-px flex-1 bg-[var(--border-default)]" aria-hidden="true" />
                 <span className="tabular shrink-0 text-[11px] text-[var(--ink-muted)]">
-                  {item.time}
+                  {group.items.length} log
                 </span>
               </div>
-              <p className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">{item.user}</p>
-              <p className="tabular mt-1 break-words text-[11px] font-medium text-[var(--ink-primary)]">
-                {item.oldValue} → {item.newValue}
-              </p>
-            </div>
+              {group.items.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[var(--ink-primary)]">{item.action}</span>
+                    <span className="tabular shrink-0 text-[11px] text-[var(--ink-muted)]">
+                      {item.time}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">{item.user}</p>
+                  <p className="tabular mt-1 break-words text-[11px] font-medium text-[var(--ink-primary)]">
+                    {item.oldValue} → {item.newValue}
+                  </p>
+                </div>
+              ))}
+            </section>
           ))
         )}
       </div>

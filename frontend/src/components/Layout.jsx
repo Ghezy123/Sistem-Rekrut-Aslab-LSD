@@ -321,6 +321,40 @@ export function DashboardLayout({
 
   const navigate = useNavigate();
   const { pathname } = useLocation();
+
+  // Unread audit-log tracking: remember newest log timestamp the user has already opened
+  const auditSeenKey = currentUser?.id ? `rekrutaslab_audit_seen_${currentUser.id}` : '';
+  const [auditSeenMs, setAuditSeenMs] = useState(0);
+  useEffect(() => {
+    if (!auditSeenKey) {
+      setAuditSeenMs(0);
+      return;
+    }
+    try {
+      setAuditSeenMs(Number(window.localStorage.getItem(auditSeenKey)) || 0);
+    } catch {
+      setAuditSeenMs(0);
+    }
+  }, [auditSeenKey]);
+  const unreadAuditCount = (Array.isArray(auditLogs) ? auditLogs : []).filter((l) => {
+    const ms = Date.parse(l?.timestamp || '');
+    return Number.isFinite(ms) && ms > auditSeenMs;
+  }).length;
+  const openAudit = () => {
+    const newest = (Array.isArray(auditLogs) ? auditLogs : []).reduce((max, l) => {
+      const ms = Date.parse(l?.timestamp || '');
+      return Number.isFinite(ms) && ms > max ? ms : max;
+    }, auditSeenMs);
+    if (newest > auditSeenMs && auditSeenKey) {
+      try {
+        window.localStorage.setItem(auditSeenKey, String(newest));
+      } catch {
+        // Ignore storage restriction
+      }
+      setAuditSeenMs(newest);
+    }
+    setAuditOpen(true);
+  };
   const meta =
     typeof role === 'string' && Object.prototype.hasOwnProperty.call(ROLE_META, role)
       ? ROLE_META[role]
@@ -497,16 +531,18 @@ export function DashboardLayout({
               {canReadAudit && (
                 <button
                   type="button"
-                  onClick={() => setAuditOpen(true)}
+                  onClick={() => openAudit()}
                   className="focus-ring flex min-h-[40px] w-full items-center justify-between rounded-xl px-3 text-[13px] font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--bg-canvas)] hover:text-[var(--ink-primary)]"
                 >
                   <span className="inline-flex min-w-0 items-center gap-2.5">
                     <ShieldCheck className="h-[17px] w-[17px] shrink-0 text-[var(--accent-primary)]" />
                     <span className="truncate">Audit Log</span>
                   </span>
-                  <span className="tabular shrink-0 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-primary)]">
-                    {auditLogs.length}
-                  </span>
+                  {unreadAuditCount > 0 && (
+                    <span className="tabular shrink-0 rounded-full bg-[var(--accent-primary)] px-2 py-0.5 text-[11px] font-semibold text-white">
+                      {unreadAuditCount > 99 ? '99+' : unreadAuditCount}
+                    </span>
+                  )}
                 </button>
               )}
             </div>
@@ -692,7 +728,7 @@ export function DashboardLayout({
                       type="button"
                       onClick={() => {
                         setDrawerOpen(false);
-                        setAuditOpen(true);
+                        openAudit();
                       }}
                       className="flex min-h-[42px] w-full items-center justify-between rounded-xl px-3 text-[13px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]"
                     >
@@ -700,9 +736,11 @@ export function DashboardLayout({
                         <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
                         Audit Log
                       </span>
-                      <span className="tabular rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold">
-                        {auditLogs.length}
-                      </span>
+                      {unreadAuditCount > 0 && (
+                        <span className="tabular rounded-full bg-[var(--accent-primary)] px-2 py-0.5 text-[11px] font-semibold text-white">
+                          {unreadAuditCount > 99 ? '99+' : unreadAuditCount}
+                        </span>
+                      )}
                     </button>
                   )}
                 </div>
