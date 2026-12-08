@@ -24,12 +24,12 @@ Sistem informasi berbasis web untuk mengelola **Open Recruitment (OR)**, **penja
 ## Arsitektur
 
 ```mermaid
-flowchart LR
-    U["Browser (SPA React + Vite)"] -->|"HTTPS / REST + Bearer Token"| EF["Supabase Edge Function (api · v14)"]
-    EF -->|"Service Role · Atomic RPC"| DB[("PostgreSQL 17 · 18 Tabel 3NF + RLS")]
-    EF -->|"Stream PDF (Anti-IDOR)"| PDF[("Private Bucket: berkas-pdf")]
-    EF -->|"Upload & Batch Signed URL (1 Jam)"| AV[("Private Bucket: avatars")]
-    U -->|"Signed URL (Direct CDN)"| AV
+graph LR
+    Client["Browser React + Vite"] -->|REST API + Bearer Token| API["Supabase Edge Function api v14"]
+    API -->|Service Role Atomic RPC| DB["PostgreSQL 17 - 18 Tabel 3NF"]
+    API -->|Stream PDF Anti-IDOR| PDF["Private Bucket berkas-pdf"]
+    API -->|Upload dan Batch Sign| AV["Private Bucket avatars"]
+    Client -->|Signed URL 1 Jam via CDN| AV
 ```
 
 | Lapisan | Teknologi |
