@@ -519,7 +519,7 @@ export default function InputNilaiPage() {
                         >
                           <div className="mx-auto max-w-[84px] truncate">{c.nama}</div>
                           <div className="tabular mt-0.5 text-[10px] font-medium normal-case text-[var(--ink-muted)]">
-                            {c.bobot}%{c.tipe === 'cost' ? ' · Cost' : ''}
+                            {c.bobot}%
                           </div>
                         </th>
                       ))}
@@ -720,7 +720,7 @@ export default function InputNilaiPage() {
                               >
                                 <span className="truncate">{c.nama}</span>
                                 <span className="tabular shrink-0 text-[10px] font-medium text-[var(--ink-muted)]">
-                                  {c.bobot}%{c.tipe === 'cost' ? ' C' : ''}
+                                  {c.bobot}%
                                 </span>
                               </label>
                               <input
