@@ -8,7 +8,7 @@ import { sanitizeFilename } from '../utils/security';
  * Real PDF Viewer Modal — renders authentic PDF File/Blob via blob: URL inside iframe.
  * Supports both unsaved File objects (during upload) and persisted files (Backend API / IndexedDB).
  */
-export default function PdfViewerModal({ open, onClose, doc }) {
+export default function PdfViewerModal({ open, onClose, doc, stacked = false }) {
   const { loadPdfBlob } = useApp();
   const [blobUrl, setBlobUrl] = useState('');
   const [loading, setLoading] = useState(false);
@@ -30,7 +30,9 @@ export default function PdfViewerModal({ open, onClose, doc }) {
       setBlobUrl('');
       try {
         let blob = doc.fileObj || null;
-        if (!blob) {
+        if (!blob && typeof doc.loadBlob === 'function') {
+          blob = await doc.loadBlob();
+        } else if (!blob) {
           blob = await loadPdfBlob(doc.applicationId, doc.docType, doc.fileMeta);
         }
         if (!active) return;
@@ -59,6 +61,7 @@ export default function PdfViewerModal({ open, onClose, doc }) {
       open={open}
       onClose={onClose}
       size="xl"
+      stacked={stacked || Boolean(doc?.stacked)}
       title={`${doc?.label || 'Dokumen PDF'}${doc?.owner ? ` · ${doc.owner}` : ''}`}
     >
       <div className="space-y-3">

@@ -7,8 +7,10 @@ import {
   CheckCircle2,
   AlertTriangle,
   Lock,
+  Eye,
 } from 'lucide-react';
 import { Modal, StatusBadge, AlertPopupModal } from './UI';
+import PdfViewerModal from './PdfViewerModal';
 import { useApp } from '../context/AppContext';
 
 export const COURSE_DOC_SLOTS = [
@@ -59,6 +61,7 @@ export default function CourseDocsModal({ open, onClose }) {
 
   const [busyKey, setBusyKey] = useState('');
   const [errMsg, setErrMsg] = useState('');
+  const [previewDoc, setPreviewDoc] = useState(null);
   const busyRef = useRef(false);
 
   const courses = useMemo(() => groupClassesByCourse(classes), [classes]);
@@ -238,12 +241,31 @@ export default function CourseDocsModal({ open, onClose }) {
                             <div className="flex items-center gap-1.5">
                               {doc && (
                                 <>
+                                  {doc.mimeType === 'application/pdf' && (
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(busyKey)}
+                                      onClick={() =>
+                                        setPreviewDoc({
+                                          label: slot.label,
+                                          owner: course.mataKuliah,
+                                          fileMeta: { name: doc.fileName, size: doc.sizeLabel },
+                                          loadBlob: () => loadCourseDocumentBlob(doc.id),
+                                        })
+                                      }
+                                      className="btn-ghost-blue px-2.5"
+                                      title="Pratinjau PDF"
+                                    >
+                                      <Eye className="h-3.5 w-3.5" />
+                                      Lihat
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     disabled={Boolean(busyKey)}
                                     onClick={() => handleDownload(doc)}
-                                    className="btn-ghost-blue px-2.5"
-                                    title="Unduh / lihat dokumen"
+                                    className="btn-outline px-2.5"
+                                    title="Unduh dokumen"
                                   >
                                     <Download className="h-3.5 w-3.5" />
                                     Unduh
@@ -319,6 +341,13 @@ export default function CourseDocsModal({ open, onClose }) {
         title="Gagal Memproses Dokumen"
         message={errMsg}
         tone="danger"
+      />
+
+      <PdfViewerModal
+        open={Boolean(previewDoc)}
+        onClose={() => setPreviewDoc(null)}
+        doc={previewDoc}
+        stacked
       />
     </>
   );
