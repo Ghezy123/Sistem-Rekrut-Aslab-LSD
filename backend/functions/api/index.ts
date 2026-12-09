@@ -2345,7 +2345,6 @@ async function handleRequest(req: Request): Promise<Response> {
     const ruang = sanitizeText(body.ruang || 'Lab System Development', 50) || 'Lab System Development';
     const catatan = sanitizeText(body.catatan || '', 200);
     const confirmConflict = body.confirmConflict === true;
-    await assertClassCourseNotApproved(db, classId);
     const overrideReason = sanitizeText(body.overrideReason || '', 200);
 
     if (!isValidIsoDate(tanggal)) throw new HttpError('Format tanggal tidak valid (YYYY-MM-DD).', 400);
@@ -2439,7 +2438,6 @@ async function handleRequest(req: Request): Promise<Response> {
     const ruang = sanitizeText(body.ruang || prev.ruang || 'Lab System Development', 50) || 'Lab System Development';
     const catatan = sanitizeText(body.catatan !== undefined ? body.catatan : prev.catatan || '', 200);
     const confirmConflict = body.confirmConflict === true;
-    await assertClassCourseNotApproved(db, classId);
     const overrideReason = sanitizeText(body.overrideReason || '', 200);
 
     if (!isValidIsoDate(tanggal)) throw new HttpError('Format tanggal tidak valid (YYYY-MM-DD).', 400);
@@ -3894,7 +3892,7 @@ async function handleRequest(req: Request): Promise<Response> {
     }
     const bytes = new Uint8Array(await fileEntry.arrayBuffer());
     const valid = validatePraktikumDocFile(fileEntry.name || 'dokumen.pdf', bytes);
-    if (!valid.ok) {
+    if (valid.ok === false) {
       throw new HttpError(valid.error, 400);
     }
 
@@ -4158,7 +4156,7 @@ async function handleRequest(req: Request): Promise<Response> {
           {
             semester_id: targetSid,
             status: 'Disahkan',
-            tanggal: formatDateId(getTodayIsoWib()),
+            tanggal: formatDateId(),
             catatan_revisi: '',
             disahkan_oleh: actor.nama,
             disahkan_oleh_user_id: actor.id,
@@ -5081,7 +5079,7 @@ async function extractDocxTextFromZipBytes(zipBytes: Uint8Array): Promise<string
       } else if (compression === 8) {
         const ds = new DecompressionStream('deflate-raw');
         const writer = ds.writable.getWriter();
-        await writer.write(payload);
+        await writer.write(new Uint8Array(payload));
         await writer.close();
         const outBuf = await new Response(ds.readable).arrayBuffer();
         xmlText = decoder.decode(outBuf);
