@@ -185,8 +185,8 @@ export default function VerifikasiBerkasPage() {
           <>
             {/* Desktop Table */}
             <section className="card hidden overflow-x-auto lg:block">
-              <div className="min-w-[812px]">
-                <div className="table-head grid grid-cols-[minmax(200px,1.4fr)_minmax(124px,0.75fr)_minmax(248px,1.15fr)_156px] items-center gap-3 px-6 py-3">
+              <div className="min-w-[820px]">
+                <div className="table-head grid grid-cols-[minmax(190px,1.3fr)_minmax(120px,0.75fr)_minmax(272px,1.25fr)_128px] items-center gap-3 px-6 py-3">
                   <span>Pendaftar</span>
                   <span>Status</span>
                   <span>Berkas &amp; Jadwal</span>
@@ -200,7 +200,7 @@ export default function VerifikasiBerkasPage() {
                     return (
                       <div
                         key={item.id}
-                        className="grid grid-cols-[minmax(200px,1.4fr)_minmax(124px,0.75fr)_minmax(248px,1.15fr)_156px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                        className="grid grid-cols-[minmax(190px,1.3fr)_minmax(120px,0.75fr)_minmax(272px,1.25fr)_128px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                       >
                         <div className="flex min-w-0 items-center gap-3">
                           <Avatar name={item.nama} src={item.avatarUrl} tone="blue" />
@@ -292,11 +292,11 @@ export default function VerifikasiBerkasPage() {
                             type="button"
                             disabled={isPeriodLocked || loading || Boolean(busyId) || isVerified}
                             onClick={() => handleApproveBerkas(item)}
-                            title={isVerified ? 'Berkas sudah terverifikasi' : 'Loloskan berkas'}
-                            className="btn-ghost-blue"
+                            title={isVerified ? 'Berkas sudah terverifikasi' : 'Lolos'}
+                            aria-label={`Lolos ${item.nama}`}
+                            className="btn-ghost-blue w-9 px-0"
                           >
-                            <Check className="h-3.5 w-3.5" />
-                            {busyId === item.id ? '…' : 'Lolos'}
+                            {busyId === item.id ? '…' : <Check className="h-3.5 w-3.5" />}
                           </button>
                           <button
                             type="button"
@@ -310,14 +310,14 @@ export default function VerifikasiBerkasPage() {
                                 ? `Catatan internal: ${item.feedbackBerkas}`
                                 : 'Tambah catatan internal berkas'
                             }
-                            className={`btn-outline px-2.5 ${
+                            className={`btn-outline w-9 px-0 ${
                               item.feedbackBerkas
                                 ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
                                 : ''
                             }`}
+                            aria-label={`Catatan internal ${item.nama}`}
                           >
                             <MessageSquare className="h-3.5 w-3.5" />
-                            Catatan
                           </button>
                           <button
                             type="button"
@@ -328,11 +328,11 @@ export default function VerifikasiBerkasPage() {
                               setRejectFeedback(item.feedbackBerkas || '');
                               setRejectModal(item);
                             }}
-                            title={isPeriodLocked ? 'Jadwal asisten sudah disahkan' : 'Tolak berkas'}
-                            className="btn-danger-outline"
+                            title={isPeriodLocked ? 'Jadwal asisten sudah disahkan' : 'Tolak'}
+                            aria-label={`Tolak ${item.nama}`}
+                            className="btn-danger-outline w-9 px-0"
                           >
                             <XIcon className="h-3.5 w-3.5" />
-                            Tolak
                           </button>
                         </div>
                       </div>

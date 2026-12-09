@@ -352,8 +352,8 @@ export default function WawancaraPage() {
               <>
                 {/* Desktop Table */}
                 <section className="card hidden overflow-x-auto lg:block">
-                  <div className="min-w-[820px]">
-                    <div className="table-head grid grid-cols-[1.3fr_1.4fr_124px_220px] items-center gap-3 px-6 py-3">
+                  <div className="min-w-[860px]">
+                    <div className="table-head grid grid-cols-[1.2fr_1.35fr_120px_256px] items-center gap-3 px-6 py-3">
                       <span>Peserta</span>
                       <span>Jadwal &amp; Pewawancara</span>
                       <span>Status</span>
@@ -367,7 +367,7 @@ export default function WawancaraPage() {
                         return (
                           <div
                             key={item.id}
-                            className="grid grid-cols-[1.3fr_1.4fr_124px_220px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                            className="grid grid-cols-[1.2fr_1.35fr_120px_256px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                           >
                             <div className="flex min-w-0 items-center gap-3">
                               <Avatar name={item.nama} src={item.avatarUrl} tone="blue" />
