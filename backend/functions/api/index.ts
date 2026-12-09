@@ -1772,6 +1772,7 @@ async function handleRequest(req: Request): Promise<Response> {
   if (classIdMatch && method === 'PATCH') {
     const { user: actor } = await requireAuth(req, ['koordinator']);
     const classId = assertUuidParam(classIdMatch[1], 'ID jadwal');
+    await assertClassCourseNotApproved(db, classId);
     const body = await readJsonBody(req);
     const clean = validateClassBody(body, { requireDate: false });
     if (clean.tanggal) {
@@ -1850,6 +1851,7 @@ async function handleRequest(req: Request): Promise<Response> {
   if (classCompleteMatch && method === 'PATCH') {
     const { user: actor } = await requireAuth(req, ['koordinator']);
     const classId = assertUuidParam(classCompleteMatch[1], 'ID jadwal');
+    await assertClassCourseNotApproved(db, classId);
     const body = await readJsonBody(req);
     const completed = body.completed === undefined ? true : Boolean(body.completed);
     const { data: updatedClassId, error } = await db.rpc('set_class_completed', {
@@ -2166,6 +2168,7 @@ async function handleRequest(req: Request): Promise<Response> {
   if (classAssistantsMatch && method === 'POST') {
     const { user: actor } = await requireAuth(req, ['koordinator']);
     const classId = assertUuidParam(classAssistantsMatch[1], 'ID kelas');
+    await assertClassCourseNotApproved(db, classId);
     const body = await readJsonBody(req);
     const targetUserId = assertUuidParam(String(body.userId || ''), 'ID asisten');
     const confirmConflict = body.confirmConflict === true;
@@ -2185,6 +2188,7 @@ async function handleRequest(req: Request): Promise<Response> {
   if (classAssistantSksMatch && method === 'PATCH') {
     const { user: actor } = await requireAuth(req, ['koordinator']);
     const classId = assertUuidParam(classAssistantSksMatch[1], 'ID jadwal');
+    await assertClassCourseNotApproved(db, classId);
     const targetUserId = assertUuidParam(classAssistantSksMatch[2], 'ID asisten');
     const body = await readJsonBody(req);
     const rawSks = body.sksAktual;
@@ -2208,6 +2212,7 @@ async function handleRequest(req: Request): Promise<Response> {
   if (classAssistantUserMatch && method === 'DELETE') {
     const { user: actor } = await requireAuth(req, ['koordinator']);
     const classId = assertUuidParam(classAssistantUserMatch[1], 'ID kelas');
+    await assertClassCourseNotApproved(db, classId);
     const targetUserId = assertUuidParam(classAssistantUserMatch[2], 'ID asisten');
     const { data: updatedClassId, error } = await db.rpc('remove_class_assistant', {
       p_class_id: classId,
@@ -2340,6 +2345,7 @@ async function handleRequest(req: Request): Promise<Response> {
     const ruang = sanitizeText(body.ruang || 'Lab System Development', 50) || 'Lab System Development';
     const catatan = sanitizeText(body.catatan || '', 200);
     const confirmConflict = body.confirmConflict === true;
+    await assertClassCourseNotApproved(db, classId);
     const overrideReason = sanitizeText(body.overrideReason || '', 200);
 
     if (!isValidIsoDate(tanggal)) throw new HttpError('Format tanggal tidak valid (YYYY-MM-DD).', 400);
@@ -2433,6 +2439,7 @@ async function handleRequest(req: Request): Promise<Response> {
     const ruang = sanitizeText(body.ruang || prev.ruang || 'Lab System Development', 50) || 'Lab System Development';
     const catatan = sanitizeText(body.catatan !== undefined ? body.catatan : prev.catatan || '', 200);
     const confirmConflict = body.confirmConflict === true;
+    await assertClassCourseNotApproved(db, classId);
     const overrideReason = sanitizeText(body.overrideReason || '', 200);
 
     if (!isValidIsoDate(tanggal)) throw new HttpError('Format tanggal tidak valid (YYYY-MM-DD).', 400);
@@ -3590,6 +3597,7 @@ async function handleRequest(req: Request): Promise<Response> {
     const body = await readJsonBody(req);
     const classId = assertUuidParam(String(body.classId || ''), 'ID kelas');
     const confirmConflict = body.confirmConflict === true;
+    await assertClassCourseNotApproved(db, classId);
     const overrideReason = sanitizeText(body.overrideReason || '', 200);
 
     const { data: selectedClassId, error } = await db.rpc('select_teaching_schedule', {
@@ -3605,6 +3613,7 @@ async function handleRequest(req: Request): Promise<Response> {
   if (schedMatch && method === 'DELETE') {
     const { user: actor } = await requireAuth(req, ['mahasiswa', 'koordinator']);
     const classId = assertUuidParam(schedMatch[1], 'ID jadwal');
+    await assertClassCourseNotApproved(db, classId);
     const { error } = await db.rpc('cancel_teaching_schedule', {
       p_class_id: classId,
       p_user_id: actor.id,
@@ -4127,6 +4136,38 @@ async function handleRequest(req: Request): Promise<Response> {
       `Mata Kuliah Disetujui`,
       `${mataKuliah} telah diverifikasi & disetujui oleh Kepala Lab.`
     );
+
+    // If all distinct courses in this semester are now Disetujui, mark semester as completed/Disahkan
+    const { data: allSemCls } = await db
+      .from('classes')
+      .select('kode_mk, mata_kuliah')
+      .eq('semester_id', targetSid);
+    const allCourseKeys = Array.from(
+      new Set((allSemCls || []).map((c) => normalizeCourseKey(c.kode_mk, c.mata_kuliah)))
+    );
+    if (allCourseKeys.length > 0) {
+      const { data: allApprovals } = await db
+        .from('course_approvals')
+        .select('course_key, status')
+        .eq('semester_id', targetSid);
+      const approvedSet = new Set(
+        (allApprovals || []).filter((a) => a.status === 'Disetujui').map((a) => a.course_key)
+      );
+      if (allCourseKeys.every((k) => approvedSet.has(k))) {
+        await db.from('semester_approvals').upsert(
+          {
+            semester_id: targetSid,
+            status: 'Disahkan',
+            tanggal: formatDateId(getTodayIsoWib()),
+            catatan_revisi: '',
+            disahkan_oleh: actor.nama,
+            disahkan_oleh_user_id: actor.id,
+          },
+          { onConflict: 'semester_id' }
+        );
+      }
+    }
+
     return jsonResponse(origin, mapCourseApproval(savedRow));
   }
 
@@ -4950,6 +4991,28 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse(origin, { message: 'Terjadi kesalahan internal server.' }, 500);
   }
 });
+
+async function assertClassCourseNotApproved(
+  db: ReturnType<typeof getAdminClient>,
+  classId: string
+): Promise<void> {
+  const { data: cls } = await db
+    .from('classes')
+    .select('semester_id, kode_mk, mata_kuliah')
+    .eq('id', classId)
+    .maybeSingle();
+  if (!cls) return;
+  const courseKey = normalizeCourseKey(cls.kode_mk, cls.mata_kuliah);
+  const { data: approval } = await db
+    .from('course_approvals')
+    .select('status')
+    .eq('semester_id', cls.semester_id)
+    .eq('course_key', courseKey)
+    .maybeSingle();
+  if (approval?.status === 'Disetujui') {
+    throw new HttpError('Mata kuliah ini sudah disetujui Kepala Lab dan terkunci.', 422);
+  }
+}
 
 async function cleanupUserFromUnfinalizedInterviews(
   db: ReturnType<typeof getAdminClient>,
