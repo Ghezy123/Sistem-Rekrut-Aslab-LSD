@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import ClassAssistantsModal from '../../components/ClassAssistantsModal';
-import CourseDocsModal from '../../components/CourseDocsModal';
+import CourseDocsModal, { normalizeCourseKeyClient } from '../../components/CourseDocsModal';
 import {
   StatusBadge,
   Modal,
@@ -119,6 +119,7 @@ export default function PraktikumPage() {
     loading,
     selectSemester,
     classes,
+    courseApprovals,
     pengesahan,
     saveSemester,
     deleteSemester,
@@ -161,6 +162,12 @@ export default function PraktikumPage() {
   const managedClass = manageClassId ? classes.find((c) => c.id === manageClassId) || null : null;
 
   const isLocked = pengesahan.status === 'Disahkan';
+  const approvedCourseKeys = new Set(
+    (courseApprovals || [])
+      .filter((a) => a.status === 'Disetujui')
+      .map((a) => a.courseKey)
+  );
+  const revisionCourses = (courseApprovals || []).filter((a) => a.status === 'Perlu Revisi');
   const unfinishedSemester = semesters.find((s) => !s.isApproved) || null;
   const completedCount = classes.filter((c) => Boolean(c.isCompleted)).length;
   const pendingCompleteCount = classes.length - completedCount;
@@ -405,8 +412,21 @@ export default function PraktikumPage() {
           <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-success-fg)]">
             <Lock className="h-4 w-4 shrink-0" />
             <span>
-              Jadwal semester {selectedSemester?.nama || ''} sudah disahkan dan terkunci.
+              Jadwal semester {selectedSemester?.nama || ''} sudah disetujui seluruhnya dan terkunci.
             </span>
+          </div>
+        )}
+        {revisionCourses.length > 0 && (
+          <div className="flex items-start gap-2.5 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-3 text-xs text-[var(--status-warn-fg)]">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div className="space-y-1">
+              <p className="font-semibold">Revisi dari Kepala Lab:</p>
+              {revisionCourses.map((rc) => (
+                <p key={rc.courseKey}>
+                  <strong>{rc.mataKuliah}:</strong> {rc.catatanRevisi}
+                </p>
+              ))}
+            </div>
           </div>
         )}
 
@@ -460,7 +480,7 @@ export default function PraktikumPage() {
                   >
                     {semesters.map((s) => {
                       const semBadge = s.isApproved
-                        ? 'Disahkan'
+                        ? 'Disetujui'
                         : s.approvalStatus === 'Perlu Revisi'
                         ? 'Revisi'
                         : 'Aktif';
@@ -623,6 +643,10 @@ export default function PraktikumPage() {
                 </div>
                 <div className="divide-y divide-[var(--border-default)]">
                   {filteredClasses.map((cls) => {
+                    const courseApproved = approvedCourseKeys.has(
+                      normalizeCourseKeyClient(cls.kodeMk, cls.mataKuliah)
+                    );
+                    const rowLocked = isLocked || courseApproved;
                     const dateLabel = cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari;
                     const assignedCount = (cls.asisten || []).length;
                     const underMin = assignedCount < (cls.minAsisten || 1);
@@ -683,7 +707,7 @@ export default function PraktikumPage() {
                           <button
                             type="button"
                             disabled={
-                              isLocked ||
+                              rowLocked ||
                               loading ||
                               Boolean(togglingId) ||
                               (!cls.isCompleted && (underMin || sessionStatus !== 'Menunggu Konfirmasi'))
@@ -741,7 +765,7 @@ export default function PraktikumPage() {
                           </button>
                           <button
                             type="button"
-                            disabled={isLocked || cls.isCompleted || loading}
+                            disabled={rowLocked || cls.isCompleted || loading}
                             onClick={() => openClassModal(cls)}
                             className="btn-ghost-blue w-9 px-0"
                             title={
@@ -755,7 +779,7 @@ export default function PraktikumPage() {
                           </button>
                           <button
                             type="button"
-                            disabled={isLocked || cls.isCompleted || loading}
+                            disabled={rowLocked || cls.isCompleted || loading}
                             onClick={() =>
                               setConfirmDelete({
                                 type: 'class',

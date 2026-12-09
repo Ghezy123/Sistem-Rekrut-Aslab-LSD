@@ -187,7 +187,7 @@ export default function PengesahanJadwalPage() {
   return (
     <DashboardLayout
       role="kepala"
-      title="Pengesahan Data Praktikum"
+      title="Verifikasi Data Praktikum"
       subtitle={selectedSemester?.nama ? `Semester ${selectedSemester.nama}` : undefined}
       switcherMode="semester"
     >

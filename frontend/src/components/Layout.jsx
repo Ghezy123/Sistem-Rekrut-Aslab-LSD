@@ -66,7 +66,7 @@ export const ROLE_META = {
     footer: 'Kepala Laboratorium',
     defaultRoute: '/kepala/pengesahan',
     menus: [
-      { to: '/kepala/pengesahan', label: 'Pengesahan', icon: ShieldCheck },
+      { to: '/kepala/pengesahan', label: 'Verifikasi', icon: ShieldCheck },
     ],
   },
   admin: {
@@ -873,7 +873,7 @@ export function DashboardLayout({
                       <option key={s.id} value={s.id}>
                         {s.nama}
                         {s.isApproved
-                          ? ' — Disahkan'
+                          ? ' — Disetujui'
                           : s.approvalStatus === 'Perlu Revisi'
                           ? ' — Revisi'
                           : ' — Aktif'}

@@ -753,7 +753,7 @@ export default function KelolaAkunPage() {
                             type="button"
                             onClick={() => setDeleteTarget(u)}
                             className="btn-danger-outline w-9 px-0"
-                            title="Hapus permanen (hanya jika tidak tercatat di arsip Disahkan)"
+                            title="Hapus permanen (hanya jika tidak tercatat di arsip Disetujui)"
                             aria-label={`Hapus ${u.nama}`}
                           >
                             <Trash2 className="h-3.5 w-3.5" />

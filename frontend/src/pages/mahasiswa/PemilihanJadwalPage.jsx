@@ -10,6 +10,7 @@ import {
   AlertPopupModal,
   RevisionBadge,
 } from '../../components/UI';
+import { normalizeCourseKeyClient } from '../../components/CourseDocsModal';
 import {
   useApp,
   HARI_OPTIONS,
@@ -35,10 +36,17 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
     mySchedules: personalKuliah,
     isCurrentUserAslab,
     classes,
+    courseApprovals,
     pengesahan,
     selectTeachingClass,
     cancelTeachingClass,
   } = useApp();
+
+  const approvedCourseKeys = new Set(
+    (courseApprovals || [])
+      .filter((a) => a.status === 'Disetujui')
+      .map((a) => a.courseKey)
+  );
 
   const isKoordinator = role === 'koordinator';
   const semesterView = isKoordinator ? selectedSemester : activeSemester;
@@ -263,7 +271,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
           <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-success-fg)]">
             <Lock className="h-4 w-4 shrink-0" />
             <span>
-              Jadwal disahkan{pengesahan.tanggal ? ` (${pengesahan.tanggal})` : ''} dan terkunci.
+              Jadwal semester ini sudah disetujui Kepala Lab{pengesahan.tanggal ? ` (${pengesahan.tanggal})` : ''} dan terkunci.
             </span>
           </div>
         )}
@@ -371,8 +379,12 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                         ]
                           .filter(Boolean)
                           .join(' · ');
+                        const courseApproved = approvedCourseKeys.has(
+                          normalizeCourseKeyClient(cls.kodeMk, cls.mataKuliah)
+                        );
                         const disabled =
                           pengesahan.status === 'Disahkan' ||
+                          courseApproved ||
                           Boolean(busyId) ||
                           isPicked ||
                           isHardBlock ||
@@ -380,6 +392,8 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                           isFull;
                         const btnTitle = isPicked
                           ? undefined
+                          : courseApproved
+                          ? 'Mata kuliah ini sudah disetujui Kepala Lab'
                           : cls.isCompleted
                           ? 'Pertemuan sudah dikonfirmasi selesai'
                           : isSelfLocked
@@ -567,6 +581,9 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                           onClick={() => handleSelect(cls, info)}
                           disabled={
                             pengesahan.status === 'Disahkan' ||
+                            approvedCourseKeys.has(
+                              normalizeCourseKeyClient(cls.kodeMk, cls.mataKuliah)
+                            ) ||
                             Boolean(busyId) ||
                             isPicked ||
                             isHardBlock ||
@@ -628,7 +645,12 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                         const effSks = mine?.sksAktual != null ? mine.sksAktual : clsSks;
                         const { hasStarted } = getRowTiming(cls);
                         const cancelDisabled =
-                          pengesahan.status === 'Disahkan' || Boolean(busyId) || hasStarted;
+                          pengesahan.status === 'Disahkan' ||
+                          approvedCourseKeys.has(
+                            normalizeCourseKeyClient(cls.kodeMk, cls.mataKuliah)
+                          ) ||
+                          Boolean(busyId) ||
+                          hasStarted;
                         return (
                           <div
                             key={cls.id}
