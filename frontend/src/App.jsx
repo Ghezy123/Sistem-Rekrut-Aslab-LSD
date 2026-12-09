@@ -17,7 +17,6 @@ import WawancaraPage from './pages/koordinator/WawancaraPage';
 import UpgradingPage from './pages/koordinator/UpgradingPage';
 import InputNilaiPage from './pages/koordinator/InputNilaiPage';
 import PengesahanJadwalPage from './pages/kepala/PengesahanJadwalPage';
-import RekapHonorariumPage from './pages/kepala/RekapHonorariumPage';
 import KelolaAkunPage from './pages/admin/KelolaAkunPage';
 
 function SplashLoader() {
@@ -165,14 +164,6 @@ function AppRoutes() {
           element={
             <RequireRole role="kepala">
               <PengesahanJadwalPage />
-            </RequireRole>
-          }
-        />
-        <Route
-          path="/kepala/rekap"
-          element={
-            <RequireRole role="kepala">
-              <RekapHonorariumPage />
             </RequireRole>
           }
         />

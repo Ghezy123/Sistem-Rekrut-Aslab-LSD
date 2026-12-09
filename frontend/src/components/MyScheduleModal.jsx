@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Plus, Trash2, AlertCircle, AlertTriangle } from 'lucide-react';
-import { Modal } from './UI';
+import { Plus, Trash2, AlertCircle, AlertTriangle, ScanText } from 'lucide-react';
+import { Modal, AlertPopupModal } from './UI';
 import { HARI_OPTIONS, isTimeOverlap, timeToMinutes, useApp } from '../context/AppContext';
 import { generateId } from '../utils/security';
 
@@ -13,7 +13,7 @@ const createEmptyRow = () => ({
 });
 
 export default function MyScheduleModal({ open, onClose }) {
-  const { currentUser, mySchedules, mySchedulesMeta, allApplicants, periods, saveMySchedules } =
+  const { currentUser, mySchedules, mySchedulesMeta, allApplicants, periods, saveMySchedules, scanKrsFile, showToast } =
     useApp();
 
   const [rows, setRows] = useState([]);
@@ -21,6 +21,7 @@ export default function MyScheduleModal({ open, onClose }) {
   const [conflicts, setConflicts] = useState([]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [scanningKrs, setScanningKrs] = useState(false);
   const wasOpenRef = useRef(false);
   const savingRef = useRef(false);
 
@@ -57,6 +58,34 @@ export default function MyScheduleModal({ open, onClose }) {
     }
     wasOpenRef.current = open;
   }, [open, mySchedules, hasUnapprovedApp]);
+
+  const handleScanKrs = async (file) => {
+    if (!file || saving || scanningKrs) return;
+    if (file.size > 10 * 1024 * 1024) {
+      return setError('Ukuran file KRS maksimal 10 MB.');
+    }
+    setScanningKrs(true);
+    setError('');
+    try {
+      const res = await scanKrsFile(file);
+      if (!res.ok) return setError(res.error);
+      if (!Array.isArray(res.schedules) || res.schedules.length === 0) {
+        return setError('Tidak ditemukan jadwal kuliah yang terbaca di file KRS. Silakan isi manual.');
+      }
+      setRows(
+        res.schedules.slice(0, 30).map((s) => ({
+          id: generateId('jk'),
+          mataKuliah: s.mataKuliah || '',
+          hari: HARI_OPTIONS.includes(s.hari) ? s.hari : 'Senin',
+          jamMulai: s.jamMulai || '08:00',
+          jamSelesai: s.jamSelesai || '10:00',
+        }))
+      );
+      showToast(`${res.schedules.length} mata kuliah dari KRS berhasil diisi.`);
+    } finally {
+      setScanningKrs(false);
+    }
+  };
 
   const addRow = () => {
     if (rows.length >= 30) return;
@@ -141,6 +170,7 @@ export default function MyScheduleModal({ open, onClose }) {
     : null;
 
   return (
+    <>
     <Modal open={open} onClose={saving ? () => {} : onClose} title="Jadwal Kuliah Saya" size="xl">
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         {error && (
@@ -165,15 +195,39 @@ export default function MyScheduleModal({ open, onClose }) {
                 </p>
               )}
             </div>
-            <button
-              type="button"
-              disabled={saving || rows.length >= 30}
-              onClick={addRow}
-              className="btn-action disabled:opacity-50"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Tambah Matkul
-            </button>
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="mys-scan-krs"
+                className={`btn-outline cursor-pointer ${
+                  saving || scanningKrs ? 'pointer-events-none opacity-60' : ''
+                }`}
+                title="Auto-isi jadwal dari file KRS (Gambar, PDF, atau Word .docx)"
+              >
+                <ScanText className="h-3.5 w-3.5" />
+                {scanningKrs ? 'Memindai…' : 'Scan KRS'}
+                <input
+                  id="mys-scan-krs"
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.webp,.pdf,.docx"
+                  disabled={saving || scanningKrs}
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) handleScanKrs(f);
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                disabled={saving || rows.length >= 30}
+                onClick={addRow}
+                className="btn-action disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Tambah Matkul
+              </button>
+            </div>
           </div>
 
           {rows.length === 0 ? (
@@ -311,5 +365,13 @@ export default function MyScheduleModal({ open, onClose }) {
         </div>
       </form>
     </Modal>
+    <AlertPopupModal
+      open={Boolean(error)}
+      onClose={() => setError('')}
+      title="Perhatian"
+      message={error}
+      tone="danger"
+    />
+    </>
   );
 }

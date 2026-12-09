@@ -126,6 +126,8 @@ export function AppProvider({ children }) {
   const [upgradingSchedules, setUpgradingSchedules] = useState([]);
   const [interviewers, setInterviewers] = useState([]);
   const [criteria, setCriteria] = useState([]);
+  const [courseDocuments, setCourseDocuments] = useState([]);
+  const [courseApprovals, setCourseApprovals] = useState([]);
   const [pengesahan, setPengesahan] = useState(EMPTY_APPROVAL);
   const [honorariumConfig, setHonorariumConfig] = useState({
     tarifPerSks: 50000,
@@ -185,6 +187,8 @@ export function AppProvider({ children }) {
     setUpgradingSchedules([]);
     setInterviewers([]);
     setCriteria([]);
+    setCourseDocuments([]);
+    setCourseApprovals([]);
     setPengesahan(EMPTY_APPROVAL);
     setHonorariumConfig({
       tarifPerSks: 50000,
@@ -227,6 +231,8 @@ export function AppProvider({ children }) {
       setUpgradingSchedules(state.upgradingSchedules || []);
       setInterviewers(state.interviewers || []);
       setCriteria(state.criteria || []);
+      setCourseDocuments(state.courseDocuments || []);
+      setCourseApprovals(state.courseApprovals || []);
       setPengesahan(state.pengesahan);
       setHonorariumConfig(state.honorariumConfig);
       setHasilDiumumkan(state.hasilDiumumkan);
@@ -729,9 +735,9 @@ export function AppProvider({ children }) {
     return api.fetchApplicationPdfBlob(applicationId, docType, fileMeta, currentUserRef.current);
   }, []);
 
-  const verifyBerkas = async (appId, statusBerkas, catatan = '') => {
+  const verifyBerkas = async (appId, statusBerkas, catatan = '', feedbackBerkas = undefined) => {
     try {
-      await api.verifyApplication(appId, statusBerkas, catatan, currentUser);
+      await api.verifyApplication(appId, statusBerkas, catatan, currentUser, feedbackBerkas);
       await refreshWorkspace();
       showToast(`Status berkas: ${statusBerkas}.`);
       return { ok: true };
@@ -740,6 +746,88 @@ export function AppProvider({ children }) {
       return { ok: false, error: err.message };
     }
   };
+
+  const saveApplicationFeedback = async (appId, payload) => {
+    try {
+      await api.saveApplicationFeedback(appId, payload);
+      await refreshWorkspace();
+      showToast('Feedback disimpan.');
+      return { ok: true };
+    } catch (err) {
+      showToast(err.message, 'error');
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const uploadCourseDocument = async (payload) => {
+    try {
+      await api.uploadCourseDocument(payload);
+      await refreshWorkspace();
+      showToast('Dokumen praktikum diunggah.');
+      return { ok: true };
+    } catch (err) {
+      showToast(err.message, 'error');
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const loadCourseDocumentBlob = useCallback(async (docId) => {
+    return api.loadCourseDocumentBlob(docId);
+  }, []);
+
+  const deleteCourseDocument = async (docId) => {
+    try {
+      await api.deleteCourseDocument(docId);
+      await refreshWorkspace();
+      showToast('Dokumen praktikum dihapus.');
+      return { ok: true };
+    } catch (err) {
+      showToast(err.message, 'error');
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const approveCourse = async (payload) => {
+    try {
+      await api.approveCourse(payload);
+      await refreshWorkspace();
+      showToast('Mata kuliah disetujui.');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const reviseCourse = async (payload) => {
+    try {
+      await api.reviseCourse(payload);
+      await refreshWorkspace();
+      showToast('Catatan revisi dikirim ke Koordinator Lab.');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const clearCourseRevision = async (payload) => {
+    try {
+      await api.clearCourseRevision(payload);
+      await refreshWorkspace();
+      showToast('Revisi mata kuliah dibatalkan.');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const scanKrsFile = useCallback(async (file) => {
+    try {
+      const schedules = await api.scanKrsFile(file);
+      return { ok: true, schedules };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Gagal memindai file KRS.' };
+    }
+  }, []);
 
   const setInterviewSchedule = async (appId, schedule) => {
     try {
@@ -1101,6 +1189,8 @@ export function AppProvider({ children }) {
         upgradingSchedules,
         interviewers,
         criteria,
+        courseDocuments,
+        courseApprovals,
         isCurrentUserAslab,
         hasilDiumumkan,
         pengesahan,
@@ -1151,6 +1241,14 @@ export function AppProvider({ children }) {
         submitPendaftaran,
         loadPdfBlob,
         verifyBerkas,
+        saveApplicationFeedback,
+        uploadCourseDocument,
+        loadCourseDocumentBlob,
+        deleteCourseDocument,
+        approveCourse,
+        reviseCourse,
+        clearCourseRevision,
+        scanKrsFile,
         setInterviewSchedule,
         setInterviewStatus,
         setUpgradingSchedule,

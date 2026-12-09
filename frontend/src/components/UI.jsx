@@ -234,7 +234,7 @@ export function LoadingSpinner({ label = 'Memuat…' }) {
   );
 }
 
-export function Modal({ open, onClose, title, size = 'md', children }) {
+export function Modal({ open, onClose, title, size = 'md', stacked = false, children }) {
   const titleId = useId();
   const prevFocusRef = useRef(null);
   const onCloseRef = useRef(onClose);
@@ -277,7 +277,7 @@ export function Modal({ open, onClose, title, size = 'md', children }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/45 p-3 backdrop-blur-[2px] sm:p-4"
+      className={`fixed inset-0 ${stacked ? 'z-[70]' : 'z-50'} flex items-center justify-center bg-[#0F172A]/45 p-3 backdrop-blur-[2px] sm:p-4`}
       onMouseDown={(e) => {
         backdropDownRef.current = e.target === e.currentTarget;
       }}
@@ -347,7 +347,7 @@ export function ConfirmModal({
   };
 
   return (
-    <Modal open={open} onClose={busy ? () => {} : onClose} title={title}>
+    <Modal open={open} onClose={busy ? () => {} : onClose} title={title} stacked>
       <p className="text-[13px] leading-relaxed text-[var(--ink-secondary)]">{message}</p>
       <div className="modal-footer mt-5">
         <button type="button" onClick={onClose} disabled={busy} className="btn-outline w-full sm:w-auto">
@@ -770,5 +770,48 @@ export function Toast({ toast }) {
         <span className="min-w-0 break-words">{toast.message}</span>
       </div>
     </div>
+  );
+}
+
+export function AlertPopupModal({
+  open,
+  onClose,
+  title = 'Peringatan',
+  message = '',
+  details = [],
+  tone = 'warning',
+  confirmLabel = 'Mengerti',
+}) {
+  const Icon = tone === 'danger' ? AlertCircle : AlertTriangle;
+  const boxCls =
+    tone === 'danger'
+      ? 'border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]'
+      : 'border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]';
+
+  return (
+    <Modal open={open} onClose={onClose} title={title} stacked>
+      <div className="space-y-3 text-xs">
+        {message && (
+          <div className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 font-semibold ${boxCls}`}>
+            <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 break-words leading-relaxed">{message}</span>
+          </div>
+        )}
+        {Array.isArray(details) && details.length > 0 && (
+          <ul className="max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3 text-[11px] text-[var(--ink-primary)]">
+            {details.map((d, i) => (
+              <li key={i} className="leading-relaxed">
+                • {typeof d === 'string' ? d : d?.detail || d?.label || ''}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="modal-footer">
+          <button type="button" onClick={onClose} className="btn-primary w-full sm:w-auto">
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </Modal>
   );
 }

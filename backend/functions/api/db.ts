@@ -21,6 +21,7 @@ import {
 
 export const STORAGE_BUCKET = 'berkas-pdf';
 export const AVATAR_BUCKET = 'avatars';
+export const PRAKTIKUM_DOCS_BUCKET = 'praktikum-docs';
 export const AVATAR_SIGNED_TTL_SECONDS = 3600;
 
 export const DEFAULT_APPROVAL = {
@@ -334,6 +335,7 @@ export function mapClass(row: any, avatarMap?: Map<string, string>): Record<stri
 export interface MapApplicationOptions {
   maskUnannounced?: boolean;
   isFinalizedPeriod?: boolean;
+  includeInternalFeedback?: boolean;
   liveSchedulesByUser?: Map<string, MappedSchedule[]>;
   avatarMap?: Map<string, string>;
 }
@@ -399,6 +401,12 @@ export function mapApplication(row: any, opts: MapApplicationOptions = {}): Reco
     periodeNama: p?.nama || '',
     statusBerkas: row.status_berkas,
     catatanBerkas: row.catatan_berkas || '',
+    ...(opts.includeInternalFeedback
+      ? {
+          feedbackBerkas: row.feedback_berkas || '',
+          feedbackWawancara: row.feedback_wawancara || '',
+        }
+      : {}),
     cvFile: {
       id: `${row.id}-cv`,
       name: row.cv_file_name,
@@ -503,7 +511,7 @@ export const CLASS_SELECT = `
 `;
 
 export const APPLICATION_SELECT = `
-  id, user_id, periode_id, status_berkas, catatan_berkas, initial_schedules,
+  id, user_id, periode_id, status_berkas, catatan_berkas, feedback_berkas, feedback_wawancara, initial_schedules,
   cv_file_name, cv_size_label, cv_uploaded_at,
   transkrip_file_name, transkrip_size_label, transkrip_uploaded_at,
   wawancara, upgrading, nilai_wawancara, nilai_latihan, nilai_tb,
@@ -933,4 +941,39 @@ export function collectApplicationAvatarPaths(rows: any[]): string[] {
     }
   }
   return paths;
+}
+
+// deno-lint-ignore no-explicit-any
+export function mapCourseDocument(row: any): Record<string, unknown> {
+  return {
+    id: row.id,
+    semesterId: row.semester_id,
+    courseKey: row.course_key,
+    kodeMk: row.kode_mk || '',
+    mataKuliah: row.mata_kuliah || '',
+    docType: row.doc_type,
+    fileName: row.file_name,
+    fileSize: row.file_size,
+    sizeLabel: row.size_label || '',
+    mimeType: row.mime_type || 'application/pdf',
+    uploadedByUserId: row.uploaded_by_user_id || null,
+    updatedAt: row.updated_at || row.created_at || null,
+  };
+}
+
+// deno-lint-ignore no-explicit-any
+export function mapCourseApproval(row: any): Record<string, unknown> {
+  return {
+    id: row.id,
+    semesterId: row.semester_id,
+    courseKey: row.course_key,
+    kodeMk: row.kode_mk || '',
+    mataKuliah: row.mata_kuliah || '',
+    status: row.status || 'Menunggu Verifikasi',
+    catatanRevisi: row.catatan_revisi || '',
+    approvedByUserId: row.approved_by_user_id || null,
+    approvedByName: row.approved_by_name || '',
+    approvedAt: row.approved_at || null,
+    updatedAt: row.updated_at || row.created_at || null,
+  };
 }

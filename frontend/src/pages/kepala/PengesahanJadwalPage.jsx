@@ -1,21 +1,30 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ShieldCheck,
-  Calendar,
+  CheckCircle2,
   RotateCcw,
-  AlertCircle,
-  Lock,
+  Calendar,
+  ChevronDown,
+  ChevronRight,
   Users,
+  FileText,
+  Download,
+  ExternalLink,
+  AlertTriangle,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import {
-  Avatar,
   StatusBadge,
   Modal,
   ConfirmModal,
+  AlertPopupModal,
   EmptyState,
   StatTile,
+  Avatar,
 } from '../../components/UI';
+import {
+  COURSE_DOC_SLOTS,
+  groupClassesByCourse,
+} from '../../components/CourseDocsModal';
 import { useApp, formatTimeDisplay } from '../../context/AppContext';
 import { formatIsoDateId } from '../../utils/security';
 
@@ -25,585 +34,544 @@ export default function PengesahanJadwalPage() {
     semesters,
     selectedSemester,
     selectedSemesterId,
+    selectSemester,
     loading,
-    pengesahan,
-    approveAllSchedules,
-    requestScheduleRevision,
-    clearScheduleRevision,
-    showToast,
+    courseDocuments,
+    courseApprovals,
+    loadCourseDocumentBlob,
+    approveCourse,
+    reviseCourse,
+    clearCourseRevision,
   } = useApp();
 
-  const [revModalOpen, setRevModalOpen] = useState(false);
-  const [confirmApproveOpen, setConfirmApproveOpen] = useState(false);
-  const [viewAssistantsClassId, setViewAssistantsClassId] = useState('');
-  const [revNote, setRevNote] = useState('');
-  const [revErr, setRevErr] = useState('');
-  const [savingRev, setSavingRev] = useState(false);
-  const [clearingRev, setClearingRev] = useState(false);
-  const savingRevRef = useRef(false);
-  const clearingRevRef = useRef(false);
+  const [expandedKeys, setExpandedKeys] = useState({});
+  const [assistantModalCls, setAssistantModalCls] = useState(null);
+  const [confirmApproveCourse, setConfirmApproveCourse] = useState(null);
+  const [reviseModalCourse, setReviseModalCourse] = useState(null);
+  const [reviseNote, setReviseNote] = useState('');
+  const [errPopup, setErrPopup] = useState('');
+  const [busyKey, setBusyKey] = useState('');
+  const busyRef = useRef(false);
 
   useEffect(() => {
-    setRevModalOpen(false);
-    setConfirmApproveOpen(false);
-    setViewAssistantsClassId('');
-    setRevNote('');
-    setRevErr('');
+    setExpandedKeys({});
+    setAssistantModalCls(null);
+    setConfirmApproveCourse(null);
+    setReviseModalCourse(null);
+    setReviseNote('');
+    setErrPopup('');
   }, [selectedSemesterId]);
 
-  const viewAssistantsClass = viewAssistantsClassId
-    ? classes.find((c) => c.id === viewAssistantsClassId) || null
-    : null;
+  const courses = useMemo(() => groupClassesByCourse(classes), [classes]);
 
-  const isApproved = pengesahan.status === 'Disahkan';
-  const hasRevision =
-    !isApproved && pengesahan.status === 'Perlu Revisi' && Boolean(pengesahan.catatanRevisi);
-  const underMinClasses = classes.filter((c) => (c.asisten || []).length < c.minAsisten);
-  const uncompletedClasses = classes.filter((c) => !c.isCompleted);
-  const readyClasses = classes.filter(
-    (c) => (c.asisten || []).length >= c.minAsisten && Boolean(c.isCompleted)
-  );
-  const notReadyCount = classes.length - readyClasses.length;
-  const allReady =
-    classes.length > 0 && underMinClasses.length === 0 && uncompletedClasses.length === 0;
-
-  const approveTitle = isApproved
-    ? 'Sudah disahkan'
-    : classes.length === 0
-    ? 'Belum ada jadwal praktikum'
-    : underMinClasses.length > 0 && uncompletedClasses.length > 0
-    ? `${underMinClasses.length} pertemuan kurang asisten & ${uncompletedClasses.length} belum dikonfirmasi selesai`
-    : underMinClasses.length > 0
-    ? `${underMinClasses.length} pertemuan belum memenuhi kuota minimal asisten`
-    : uncompletedClasses.length > 0
-    ? `${uncompletedClasses.length} pertemuan belum dikonfirmasi selesai oleh Koordinator Lab`
-    : 'Sahkan daftar asisten semester ini';
-
-  const getRowStatus = (cls, ok) => {
-    if (isApproved) return 'Disahkan';
-    if (!ok) return 'Kurang Kuota';
-    if (!cls.isCompleted) return 'Belum Selesai';
-    return 'Siap Disahkan';
-  };
-
-  const getRowStatusHint = (cls, ok, lack) => {
-    if (isApproved) return 'Jadwal semester sudah disahkan dan terkunci';
-    if (!ok) {
-      return `Kurang ${lack} asisten${
-        !cls.isCompleted ? ' · Belum dikonfirmasi selesai oleh Koordinator' : ''
-      }`;
+  const docsByCourseSlot = useMemo(() => {
+    const map = new Map();
+    for (const d of courseDocuments || []) {
+      map.set(`${d.courseKey}::${d.docType}`, d);
     }
-    if (!cls.isCompleted) return 'Menunggu konfirmasi selesai dari Koordinator Lab';
-    return 'Kuota terpenuhi dan sudah dikonfirmasi selesai';
+    return map;
+  }, [courseDocuments]);
+
+  const approvalByCourse = useMemo(() => {
+    const map = new Map();
+    for (const a of courseApprovals || []) {
+      map.set(a.courseKey, a);
+    }
+    return map;
+  }, [courseApprovals]);
+
+  const approvedCourseCount = courses.filter(
+    (c) => approvalByCourse.get(c.courseKey)?.status === 'Disetujui'
+  ).length;
+  const revisionCourseCount = courses.filter(
+    (c) => approvalByCourse.get(c.courseKey)?.status === 'Perlu Revisi'
+  ).length;
+  const pendingCourseCount = courses.length - approvedCourseCount;
+
+  const toggleExpand = (key) => {
+    setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const formatQuotaText = (count, cls) => {
-    const min = cls.minAsisten ?? 1;
-    const max = cls.maxAsisten;
-    if (max == null) return `${count} / min. ${min}`;
-    if (max === min) return `${count} / ${min}`;
-    return `${count} / ${min}–${max}`;
-  };
-
-  const handleApprove = async () => {
-    const res = await approveAllSchedules();
-    setConfirmApproveOpen(false);
-    if (!res.ok) showToast(res.error, 'error');
-  };
-
-  const closeRevModal = () => {
-    setRevModalOpen(false);
-    setRevNote('');
-    setRevErr('');
-  };
-
-  const handleSubmitRevision = async (e) => {
-    e.preventDefault();
-    if (savingRevRef.current || savingRev) return;
-    if (!revNote.trim()) return setRevErr('Catatan revisi wajib diisi.');
-    savingRevRef.current = true;
-    setSavingRev(true);
-    setRevErr('');
+  const handleOpenDoc = async (doc, mode = 'download') => {
+    if (!doc || busyRef.current) return;
+    busyRef.current = true;
+    setBusyKey(`doc:${doc.id}`);
     try {
-      const res = await requestScheduleRevision(revNote);
-      if (res.ok) {
-        closeRevModal();
+      const blob = await loadCourseDocumentBlob(doc.id);
+      const url = URL.createObjectURL(blob);
+      if (mode === 'preview' && doc.mimeType === 'application/pdf') {
+        window.open(url, '_blank', 'noopener,noreferrer');
+        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
       } else {
-        setRevErr(res.error);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = doc.fileName || 'dokumen';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch (err) {
+      setErrPopup(err?.message || 'Gagal membuka dokumen.');
+    } finally {
+      busyRef.current = false;
+      setBusyKey('');
+    }
+  };
+
+  const handleConfirmApprove = async () => {
+    if (!confirmApproveCourse || !selectedSemester || busyRef.current) return;
+    busyRef.current = true;
+    setBusyKey(`app:${confirmApproveCourse.courseKey}`);
+    try {
+      const res = await approveCourse({
+        semesterId: selectedSemester.id,
+        kodeMk: confirmApproveCourse.kodeMk,
+        mataKuliah: confirmApproveCourse.mataKuliah,
+      });
+      setConfirmApproveCourse(null);
+      if (!res?.ok) {
+        setErrPopup(res?.error || 'Gagal menyetujui mata kuliah.');
       }
     } finally {
-      savingRevRef.current = false;
-      setSavingRev(false);
+      busyRef.current = false;
+      setBusyKey('');
     }
   };
 
-  const handleClearRevision = async () => {
-    if (clearingRevRef.current || clearingRev || savingRev) return;
-    clearingRevRef.current = true;
-    setClearingRev(true);
-    setRevErr('');
+  const handleSubmitRevise = async (e) => {
+    e.preventDefault();
+    if (!reviseModalCourse || !selectedSemester || busyRef.current) return;
+    if (!reviseNote.trim()) {
+      setErrPopup('Masukkan catatan revisi terlebih dahulu.');
+      return;
+    }
+    busyRef.current = true;
+    setBusyKey(`rev:${reviseModalCourse.courseKey}`);
     try {
-      const res = await clearScheduleRevision();
-      if (!res.ok) {
-        setRevErr(res.error);
+      const res = await reviseCourse({
+        semesterId: selectedSemester.id,
+        kodeMk: reviseModalCourse.kodeMk,
+        mataKuliah: reviseModalCourse.mataKuliah,
+        catatanRevisi: reviseNote.trim(),
+      });
+      if (!res?.ok) {
+        setErrPopup(res?.error || 'Gagal mengirim revisi.');
         return;
       }
-      closeRevModal();
+      setReviseModalCourse(null);
+      setReviseNote('');
     } finally {
-      clearingRevRef.current = false;
-      setClearingRev(false);
+      busyRef.current = false;
+      setBusyKey('');
+    }
+  };
+
+  const handleClearRevision = async (course) => {
+    if (!selectedSemester || busyRef.current) return;
+    busyRef.current = true;
+    setBusyKey(`clr:${course.courseKey}`);
+    try {
+      const res = await clearCourseRevision({
+        semesterId: selectedSemester.id,
+        kodeMk: course.kodeMk,
+        mataKuliah: course.mataKuliah,
+      });
+      if (!res?.ok) setErrPopup(res?.error || 'Gagal membatalkan revisi.');
+    } finally {
+      busyRef.current = false;
+      setBusyKey('');
     }
   };
 
   return (
     <DashboardLayout
       role="kepala"
-      title="Pengesahan Jadwal"
-      subtitle={
-        semesters.length <= 1 && selectedSemester?.nama
-          ? `Semester ${selectedSemester.nama}`
-          : undefined
-      }
+      title="Pengesahan Data Praktikum"
+      subtitle={selectedSemester?.nama ? `Semester ${selectedSemester.nama}` : undefined}
       switcherMode="semester"
-      headerRight={
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={(classes.length === 0 && !hasRevision) || isApproved || loading}
-            onClick={() => {
-              setRevErr('');
-              setRevNote(hasRevision ? pengesahan.catatanRevisi : '');
-              setRevModalOpen(true);
-            }}
-            title={
-              hasRevision
-                ? 'Lihat, ubah, atau batalkan catatan revisi terkirim'
-                : 'Kembalikan daftar jadwal ke Koordinator untuk direvisi'
-            }
-            className={hasRevision ? 'btn-warn' : 'btn-danger-outline-lg'}
-          >
-            {hasRevision ? (
-              <span
-                className="h-2 w-2 shrink-0 rounded-full bg-[var(--status-warn-fg)]"
-                aria-hidden="true"
-              />
-            ) : (
-              <RotateCcw className="h-4 w-4" />
-            )}
-            Revisi
-          </button>
-          <button
-            type="button"
-            onClick={() => setConfirmApproveOpen(true)}
-            disabled={!allReady || isApproved || loading}
-            title={approveTitle}
-            className="btn-primary"
-          >
-            <ShieldCheck className="h-4 w-4" />
-            {isApproved ? 'Disahkan' : 'Sahkan'}
-          </button>
-        </div>
-      }
     >
       <div className="space-y-5">
-        {/* KPI Row — custom protruding icon tiles */}
-        <section className="grid gap-3.5 sm:grid-cols-3">
-          <StatTile
-            label={'Pertemuan\nDiajukan'}
-            value={classes.length}
-            icon="layers"
-            tone="blue"
-          />
-          <StatTile
-            label={'Siap\nDisahkan'}
-            value={readyClasses.length}
-            icon="check"
-            tone="green"
-          />
-          <StatTile
-            label={'Belum\nSiap'}
-            value={notReadyCount}
-            icon={notReadyCount > 0 ? 'alert' : 'check'}
-            tone={notReadyCount > 0 ? 'amber' : 'green'}
-          />
-        </section>
-
-        {isApproved && (
-          <div className="flex items-center gap-2.5 rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-xs font-semibold text-[var(--status-success-fg)]">
-            <Lock className="h-4 w-4 shrink-0" />
-            <span className="min-w-0 break-words">
-              Disahkan{pengesahan.disahkanOleh ? ` oleh ${pengesahan.disahkanOleh}` : ''}
-              {pengesahan.tanggal ? ` (${pengesahan.tanggal})` : ''}. Jadwal semester terkunci.
-            </span>
+        {semesters.length > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative w-full sm:w-auto sm:min-w-[240px]">
+              <Calendar
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
+                aria-hidden="true"
+              />
+              <select
+                aria-label="Pilih semester praktikum"
+                value={selectedSemester?.id || ''}
+                onChange={(e) => selectSemester(e.target.value)}
+                disabled={loading}
+                className="input-field w-full cursor-pointer appearance-none pl-9 pr-9 font-medium"
+              >
+                {semesters.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.nama}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
+                aria-hidden="true"
+              />
+            </div>
           </div>
         )}
 
-        {classes.length === 0 ? (
+        <section className="grid gap-3.5 sm:grid-cols-3">
+          <StatTile label={'Total\nMata Kuliah'} value={courses.length} icon="layers" tone="blue" />
+          <StatTile label={'Sudah\nDisetujui'} value={approvedCourseCount} icon="check" tone="green" />
+          <StatTile
+            label={revisionCourseCount > 0 ? 'Perlu\nRevisi' : 'Menunggu\nVerifikasi'}
+            value={revisionCourseCount > 0 ? revisionCourseCount : pendingCourseCount}
+            icon="alert"
+            tone="amber"
+          />
+        </section>
+
+        {courses.length === 0 ? (
           <EmptyState
-            title="Daftar penempatan belum tersedia"
-            description="Belum ada kelas yang diajukan."
+            title="Belum ada data praktikum"
+            description="Menunggu Koordinator Lab menambahkan jadwal pertemuan & dokumen praktikum."
           />
         ) : (
-          <>
-            {/* Desktop Table */}
-            <section className="card hidden overflow-x-auto lg:block">
-              <div className="min-w-[780px]">
-                <div className="table-head grid grid-cols-[minmax(220px,1.8fr)_minmax(54px,0.45fr)_minmax(156px,1.1fr)_minmax(140px,0.9fr)_minmax(132px,0.8fr)] items-center gap-3 px-6 py-3">
-                  <span>Mata Kuliah</span>
-                  <span className="text-center">Kelas</span>
-                  <span>Waktu</span>
-                  <span>Asisten</span>
-                  <span className="text-right">Status</span>
-                </div>
+          <div className="space-y-4">
+            {courses.map((course) => {
+              const approval = approvalByCourse.get(course.courseKey);
+              const isApproved = approval?.status === 'Disetujui';
+              const isRevision = approval?.status === 'Perlu Revisi';
+              const isExpanded = Boolean(expandedKeys[course.courseKey]);
 
-                <div className="divide-y divide-[var(--border-default)]">
-                  {classes.map((cls) => {
-                    const asisten = cls.asisten || [];
-                    const hasCustomSks = asisten.some((a) => Boolean(a.isCustomSks));
-                    const ok = asisten.length >= cls.minAsisten;
-                    const lack = cls.minAsisten - asisten.length;
-                    const metaText = [
-                      `${cls.sks || 2} SKS`,
-                      cls.semesterMatkul ? `Smt ${cls.semesterMatkul}` : '',
-                      cls.lokasi || '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ');
-                    return (
-                      <div
-                        key={cls.id}
-                        className="grid grid-cols-[minmax(220px,1.8fr)_minmax(54px,0.45fr)_minmax(156px,1.1fr)_minmax(140px,0.9fr)_minmax(132px,0.8fr)] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
-                      >
-                        <div className="min-w-0 leading-tight">
-                          <p
-                            title={cls.mataKuliah}
-                            className="truncate text-[13px] font-semibold text-[var(--ink-primary)]"
-                          >
-                            {cls.mataKuliah}
-                          </p>
-                          <p
-                            title={metaText}
-                            className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]"
-                          >
-                            {metaText}
-                          </p>
+              const completedCnt = course.classes.filter((c) => c.isCompleted).length;
+              const allCompleted = completedCnt === course.classes.length;
+              const underMinCnt = course.classes.filter(
+                (c) => (c.asisten || []).length < (c.minAsisten || 1)
+              ).length;
+              const docs = COURSE_DOC_SLOTS.map((slot) => ({
+                ...slot,
+                doc: docsByCourseSlot.get(`${course.courseKey}::${slot.key}`) || null,
+              }));
+              const uploadedCount = docs.filter((d) => Boolean(d.doc)).length;
+              const canApprove = !isApproved && uploadedCount === 3 && allCompleted && underMinCnt === 0;
+
+              return (
+                <section key={course.courseKey} className="card overflow-hidden">
+                  <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+                    <button
+                      type="button"
+                      onClick={() => toggleExpand(course.courseKey)}
+                      className="flex min-w-0 flex-1 items-start gap-3 text-left"
+                    >
+                      <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+                        {isExpanded ? (
+                          <ChevronDown className="h-4 w-4" />
+                        ) : (
+                          <ChevronRight className="h-4 w-4" />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-sm font-bold text-[var(--ink-primary)]">
+                            {course.kodeMk ? `${course.kodeMk} · ` : ''}
+                            {course.mataKuliah}
+                          </h2>
+                          <StatusBadge
+                            status={
+                              isApproved
+                                ? 'Disetujui'
+                                : isRevision
+                                ? 'Perlu Revisi'
+                                : 'Menunggu'
+                            }
+                            showDot
+                          />
                         </div>
-                        <div className="flex justify-center">
-                          <span className="tabular inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--bg-subtle)] text-xs font-bold text-[var(--ink-primary)]">
-                            {cls.kelas}
+                        <p className="tabular mt-1 text-xs text-[var(--ink-secondary)]">
+                          Kelas {course.classNames.join(', ') || '—'} · {course.classes.length} pertemuan ({completedCnt} selesai) ·{' '}
+                          <span className={uploadedCount === 3 ? 'font-semibold text-[#157347]' : 'font-semibold text-[#B45309]'}>
+                            {uploadedCount}/3 dokumen
                           </span>
-                        </div>
-                        <div className="min-w-0 leading-tight">
-                          <p className="tabular truncate text-xs font-semibold text-[var(--ink-primary)]">
-                            {cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari}
-                          </p>
-                          <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
-                            {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
-                          </p>
-                        </div>
-                        <div className="flex items-center">
-                          {asisten.length > 0 ? (
+                        </p>
+                      </div>
+                    </button>
+
+                    <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                      {!isApproved && (
+                        <>
+                          {isRevision ? (
                             <button
                               type="button"
-                              onClick={() => setViewAssistantsClassId(cls.id)}
-                              title={
-                                hasCustomSks
-                                  ? 'Lihat daftar asisten (ada penyesuaian SKS parsial)'
-                                  : 'Lihat daftar asisten pertemuan ini'
-                              }
-                              className="btn-action tabular"
+                              disabled={Boolean(busyKey) || loading}
+                              onClick={() => handleClearRevision(course)}
+                              className="btn-outline"
                             >
-                              <Users
-                                className="h-3.5 w-3.5 text-[var(--accent-primary)]"
-                                aria-hidden="true"
-                              />
-                              <span>{asisten.length} asisten</span>
-                              {hasCustomSks && (
-                                <span
-                                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-warn-fg)]"
-                                  aria-hidden="true"
-                                />
-                              )}
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              Batalkan Revisi
                             </button>
                           ) : (
-                            <span className="text-xs text-[var(--ink-muted)]">Belum ada</span>
+                            <button
+                              type="button"
+                              disabled={Boolean(busyKey) || loading}
+                              onClick={() => {
+                                setReviseNote('');
+                                setReviseModalCourse(course);
+                              }}
+                              className="btn-danger-outline-lg"
+                            >
+                              <AlertTriangle className="h-3.5 w-3.5" />
+                              Revisi
+                            </button>
                           )}
-                        </div>
-                        <div className="flex flex-col items-end gap-1">
-                          <span className="tabular text-xs font-bold text-[var(--ink-primary)]">
-                            {formatQuotaText(asisten.length, cls)}
-                          </span>
-                          <StatusBadge
-                            status={getRowStatus(cls, ok)}
-                            title={getRowStatusHint(cls, ok, lack)}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </section>
-
-            {/* Mobile & Tablet Cards */}
-            <section className="space-y-3 lg:hidden">
-              {classes.map((cls) => {
-                const asisten = cls.asisten || [];
-                const ok = asisten.length >= cls.minAsisten;
-                const lack = cls.minAsisten - asisten.length;
-                return (
-                  <div key={cls.id} className="card space-y-3 p-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
-                          {cls.mataKuliah}
-                        </p>
-                        <p className="tabular truncate text-xs text-[var(--ink-secondary)]">
-                          Kelas {cls.kelas} · {cls.sks || 2} SKS
-                          {cls.semesterMatkul ? ` · Smt ${cls.semesterMatkul}` : ''}
-                          {cls.lokasi ? ` · ${cls.lokasi}` : ''}
-                        </p>
-                      </div>
-                      <span className="tabular shrink-0 rounded-lg bg-[var(--bg-subtle)] px-2 py-1 text-xs font-bold text-[var(--ink-primary)]">
-                        {formatQuotaText(asisten.length, cls)}
-                      </span>
-                    </div>
-                    <p className="tabular flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)]">
-                      <Calendar className="h-3.5 w-3.5 shrink-0" />
-                      {cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari} ·{' '}
-                      {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
-                    </p>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <StatusBadge
-                          status={getRowStatus(cls, ok)}
-                          title={getRowStatusHint(cls, ok, lack)}
-                        />
-                        {!ok && (
-                          <span className="text-xs font-semibold text-[var(--status-danger-fg)]">
-                            Kurang {lack}
-                          </span>
-                        )}
-                      </div>
-                      {asisten.length > 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => setViewAssistantsClassId(cls.id)}
-                          className="btn-action tabular"
-                        >
-                          <Users
-                            className="h-3.5 w-3.5 text-[var(--accent-primary)]"
-                            aria-hidden="true"
-                          />
-                          <span>{asisten.length} asisten</span>
-                          {asisten.some((a) => Boolean(a.isCustomSks)) && (
-                            <span
-                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-warn-fg)]"
-                              aria-hidden="true"
-                            />
-                          )}
-                        </button>
-                      ) : (
-                        <span className="text-xs text-[var(--ink-muted)]">Belum ada asisten</span>
+                          <button
+                            type="button"
+                            disabled={Boolean(busyKey) || loading || !canApprove}
+                            onClick={() => setConfirmApproveCourse(course)}
+                            title={
+                              uploadedCount < 3
+                                ? 'Lengkapi 3 dokumen praktikum terlebih dahulu'
+                                : !allCompleted
+                                ? 'Semua pertemuan harus ditandai Selesai oleh Koordinator'
+                                : underMinCnt > 0
+                                ? 'Masih ada pertemuan di bawah kuota minimal asisten'
+                                : 'Konfirmasi & setujui data mata kuliah ini'
+                            }
+                            className="btn-primary"
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                            Setujui
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
-                );
-              })}
-            </section>
-          </>
+
+                  {isRevision && approval?.catatanRevisi && (
+                    <div className="mx-5 mb-4 flex items-start gap-2 rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--status-warn-fg)]">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span>
+                        <strong>Catatan Revisi:</strong> {approval.catatanRevisi}
+                      </span>
+                    </div>
+                  )}
+
+                  {isExpanded && (
+                    <div className="space-y-4 border-t border-[var(--border-default)] bg-[var(--bg-canvas)] p-5">
+                      {/* 3 Dokumen Praktikum */}
+                      <div>
+                        <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                          Dokumen Praktikum ({uploadedCount}/3)
+                        </p>
+                        <div className="grid gap-2 sm:grid-cols-3">
+                          {docs.map(({ key, label, doc }) => (
+                            <div
+                              key={key}
+                              className="flex flex-col justify-between rounded-xl border border-[var(--border-default)] bg-white p-3 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-semibold text-[var(--ink-primary)]">{label}</p>
+                                {doc ? (
+                                  <p className="mt-1 truncate text-[11px] text-[#157347]" title={doc.fileName}>
+                                    {doc.fileName} {doc.sizeLabel ? `· ${doc.sizeLabel}` : ''}
+                                  </p>
+                                ) : (
+                                  <p className="mt-1 text-[11px] text-[var(--ink-muted)]">Belum diunggah</p>
+                                )}
+                              </div>
+                              {doc && (
+                                <div className="mt-2.5 flex items-center gap-1.5">
+                                  {doc.mimeType === 'application/pdf' && (
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(busyKey)}
+                                      onClick={() => handleOpenDoc(doc, 'preview')}
+                                      className="btn-ghost-blue flex-1 px-2 py-1"
+                                    >
+                                      <ExternalLink className="h-3 w-3" />
+                                      Lihat
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(busyKey)}
+                                    onClick={() => handleOpenDoc(doc, 'download')}
+                                    className="btn-outline flex-1 px-2 py-1"
+                                  >
+                                    <Download className="h-3 w-3" />
+                                    Unduh
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Daftar Pertemuan (Kelas A, B, C, ...) */}
+                      <div>
+                        <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                          Daftar Pertemuan ({course.classes.length})
+                        </p>
+                        <div className="divide-y divide-[var(--border-default)] overflow-hidden rounded-xl border border-[var(--border-default)] bg-white">
+                          {course.classes.map((cls) => {
+                            const dateLabel = cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari;
+                            const count = (cls.asisten || []).length;
+                            return (
+                              <div
+                                key={cls.id}
+                                className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
+                              >
+                                <div className="flex min-w-0 items-center gap-3">
+                                  <span className="tabular inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-subtle)] font-bold text-[var(--ink-primary)]">
+                                    {cls.kelas}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p className="tabular font-semibold text-[var(--ink-primary)]">
+                                      {dateLabel} · {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
+                                    </p>
+                                    <p className="text-[11px] text-[var(--ink-secondary)]">
+                                      {cls.lokasi || 'Lab System Development'}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  <StatusBadge
+                                    status={cls.isCompleted ? 'Selesai' : 'Menunggu'}
+                                    showDot
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => setAssistantModalCls(cls)}
+                                    className="btn-outline px-2.5"
+                                  >
+                                    <Users className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                                    <span className="tabular">{count} asisten</span>
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+          </div>
         )}
       </div>
 
+      {/* Modal Kartu Asisten (Grid 2 Kolom + Foto Profil) */}
       <Modal
-        open={revModalOpen}
-        onClose={savingRev || clearingRev ? () => {} : closeRevModal}
-        title={hasRevision ? 'Catatan Revisi Terkirim' : 'Catatan Revisi'}
+        open={Boolean(assistantModalCls)}
+        onClose={() => setAssistantModalCls(null)}
+        size="lg"
+        title={
+          assistantModalCls
+            ? `Asisten · ${assistantModalCls.mataKuliah} Kelas ${assistantModalCls.kelas}`
+            : ''
+        }
       >
-        <form onSubmit={handleSubmitRevision} className="space-y-4" noValidate>
-          {revErr && (
-            <div
-              role="alert"
-              className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{revErr}</span>
+        {assistantModalCls && (
+          <div className="space-y-4 text-xs">
+            {(assistantModalCls.asisten || []).length === 0 ? (
+              <p className="py-4 text-center text-[var(--ink-secondary)]">
+                Belum ada asisten yang ditugaskan.
+              </p>
+            ) : (
+              <div className="grid max-h-[55vh] gap-2.5 overflow-y-auto sm:grid-cols-2">
+                {(assistantModalCls.asisten || []).map((a) => (
+                  <div
+                    key={a.id}
+                    className="flex items-center gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3.5 py-2.5"
+                  >
+                    <Avatar name={a.nama} src={a.avatarUrl} tone="blue" size="sm" />
+                    <div className="min-w-0 flex-1 leading-tight">
+                      <p className="truncate font-semibold text-[var(--ink-primary)]">{a.nama}</p>
+                      <p className="tabular mt-0.5 text-[11px] text-[var(--ink-secondary)]">{a.nim}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="modal-footer">
+              <button
+                type="button"
+                onClick={() => setAssistantModalCls(null)}
+                className="btn-outline w-full sm:w-auto"
+              >
+                Tutup
+              </button>
             </div>
-          )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal Konfirmasi Setujui per Mata Kuliah */}
+      <ConfirmModal
+        open={Boolean(confirmApproveCourse)}
+        onClose={() => setConfirmApproveCourse(null)}
+        onConfirm={handleConfirmApprove}
+        tone="primary"
+        title="Setujui Data Mata Kuliah"
+        message={`Setujui data praktikum dan 3 dokumen untuk "${confirmApproveCourse?.mataKuliah || ''}"? Setelah disetujui, dokumen mata kuliah ini terkunci.`}
+        confirmLabel="Ya, Setujui"
+      />
+
+      {/* Modal Revisi per Mata Kuliah */}
+      <Modal
+        open={Boolean(reviseModalCourse)}
+        onClose={() => {
+          if (busyKey) return;
+          setReviseModalCourse(null);
+        }}
+        title={`Revisi · ${reviseModalCourse?.mataKuliah || ''}`}
+      >
+        <form onSubmit={handleSubmitRevise} className="space-y-4">
+          <p className="text-xs text-[var(--ink-secondary)]">
+            Kirim catatan revisi dokumen/jadwal praktikum untuk Koordinator Lab.
+          </p>
           <div>
-            <label htmlFor="rev-note" className="mb-1.5 block text-xs font-semibold">
-              Catatan untuk Koordinator Lab
+            <label htmlFor="rev-course-note" className="mb-1.5 block text-xs font-semibold">
+              Catatan Revisi
             </label>
             <textarea
-              id="rev-note"
+              id="rev-course-note"
               rows={3}
-              maxLength={240}
-              disabled={savingRev || clearingRev}
-              value={revNote}
-              onChange={(e) => {
-                setRevNote(e.target.value);
-                if (revErr) setRevErr('');
-              }}
-              placeholder="Tulis catatan revisi singkat..."
+              maxLength={500}
+              disabled={Boolean(busyKey)}
+              value={reviseNote}
+              onChange={(e) => setReviseNote(e.target.value)}
+              placeholder="Contoh: Rekap absensi kelas B belum lengkap."
               className="input-field"
               required
             />
           </div>
-          <div
-            className={`modal-footer ${hasRevision ? 'sm:items-center sm:justify-between' : ''}`}
-          >
-            {hasRevision && (
-              <button
-                type="button"
-                disabled={savingRev || clearingRev}
-                onClick={handleClearRevision}
-                className="btn-danger-outline-lg w-full sm:w-auto"
-              >
-                {clearingRev ? 'Membatalkan…' : 'Batalkan Revisi'}
-              </button>
-            )}
-            <div className="flex flex-col-reverse gap-2 sm:flex-row">
-              <button
-                type="button"
-                disabled={savingRev || clearingRev}
-                onClick={closeRevModal}
-                className="btn-outline w-full sm:w-auto"
-              >
-                {hasRevision ? 'Tutup' : 'Batal'}
-              </button>
-              <button
-                type="submit"
-                disabled={
-                  savingRev ||
-                  clearingRev ||
-                  classes.length === 0 ||
-                  (hasRevision && revNote.trim() === pengesahan.catatanRevisi.trim())
-                }
-                title={
-                  hasRevision && revNote.trim() === pengesahan.catatanRevisi.trim()
-                    ? 'Ubah catatan terlebih dahulu untuk memperbarui'
-                    : undefined
-                }
-                className="btn-primary w-full sm:w-auto"
-              >
-                {savingRev ? 'Mengirim…' : hasRevision ? 'Perbarui' : 'Kirim Revisi'}
-              </button>
-            </div>
+          <div className="modal-footer">
+            <button
+              type="button"
+              disabled={Boolean(busyKey)}
+              onClick={() => setReviseModalCourse(null)}
+              className="btn-outline w-full sm:w-auto"
+            >
+              Batal
+            </button>
+            <button type="submit" disabled={Boolean(busyKey)} className="btn-danger-solid w-full sm:w-auto">
+              {busyKey ? 'Mengirim…' : 'Kirim Revisi'}
+            </button>
           </div>
         </form>
       </Modal>
 
-      <Modal
-        open={Boolean(viewAssistantsClass)}
-        onClose={() => setViewAssistantsClassId('')}
-        title="Daftar Asisten"
-        size="lg"
-      >
-        {viewAssistantsClass && (() => {
-          const list = viewAssistantsClass.asisten || [];
-          const clsSks = viewAssistantsClass.sks || 2;
-          const dateLabel = viewAssistantsClass.tanggal
-            ? formatIsoDateId(viewAssistantsClass.tanggal)
-            : viewAssistantsClass.hari;
-          return (
-            <div className="space-y-4">
-              <div className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3.5">
-                <div className="min-w-0 leading-tight">
-                  <p className="truncate text-[13px] font-bold text-[var(--ink-primary)]">
-                    {viewAssistantsClass.kodeMk ? `${viewAssistantsClass.kodeMk} · ` : ''}
-                    {viewAssistantsClass.mataKuliah} · Kelas {viewAssistantsClass.kelas}
-                  </p>
-                  <p className="tabular mt-1 text-xs text-[var(--ink-secondary)]">
-                    {dateLabel},{' '}
-                    {formatTimeDisplay(
-                      viewAssistantsClass.jamMulai,
-                      viewAssistantsClass.jamSelesai
-                    )}{' '}
-                    · {clsSks} SKS
-                    {viewAssistantsClass.semesterMatkul
-                      ? ` · Smt ${viewAssistantsClass.semesterMatkul}`
-                      : ''}
-                  </p>
-                </div>
-                <span className="tabular shrink-0 rounded-lg bg-white px-2.5 py-1 text-xs font-bold text-[var(--ink-primary)] shadow-surface">
-                  {formatQuotaText(list.length, viewAssistantsClass)}
-                </span>
-              </div>
-
-              {list.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-[var(--border-default)] px-4 py-6 text-center text-xs text-[var(--ink-secondary)]">
-                  Belum ada asisten terdaftar pada pertemuan ini.
-                </p>
-              ) : (
-                <div className="grid max-h-[60vh] grid-cols-1 gap-3 overflow-y-auto pr-0.5 sm:grid-cols-2">
-                  {list.map((a) => {
-                    const effSks = a.sksAktual != null ? a.sksAktual : clsSks;
-                    return (
-                      <div
-                        key={a.id}
-                        className="flex items-center gap-3 rounded-xl border border-[var(--border-default)] bg-white p-3.5 transition hover:border-[#CBD5E1] hover:bg-[var(--bg-canvas)]"
-                      >
-                        <Avatar name={a.nama} src={a.avatarUrl} tone="blue" size="xl" />
-                        <div className="min-w-0 flex-1 leading-tight">
-                          <div className="flex items-center gap-1.5">
-                            <p
-                              title={a.nama}
-                              className="truncate text-[13px] font-bold text-[var(--ink-primary)]"
-                            >
-                              {a.nama}
-                            </p>
-                            {a.role === 'koordinator' && (
-                              <span className="shrink-0 rounded-full bg-[var(--status-warn-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--status-warn-fg)]">
-                                Koor
-                              </span>
-                            )}
-                          </div>
-                          <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
-                            {a.nim}
-                          </p>
-                          <span
-                            title={
-                              a.isCustomSks
-                                ? `Hadir sebagian (${effSks} dari ${clsSks} SKS)`
-                                : `SKS penuh (${clsSks} SKS)`
-                            }
-                            className={`tabular mt-2 inline-flex h-6 items-center rounded-full px-2.5 text-[11px] font-semibold ${
-                              a.isCustomSks
-                                ? 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]'
-                                : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
-                            }`}
-                          >
-                            {a.isCustomSks ? `${effSks}/${clsSks} SKS` : `${effSks} SKS`}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  onClick={() => setViewAssistantsClassId('')}
-                  className="btn-outline w-full sm:w-auto"
-                >
-                  Tutup
-                </button>
-              </div>
-            </div>
-          );
-        })()}
-      </Modal>
-
-      <ConfirmModal
-        open={confirmApproveOpen}
-        onClose={() => setConfirmApproveOpen(false)}
-        onConfirm={handleApprove}
-        title="Sahkan Daftar Asisten"
-        message={`Sahkan daftar asisten semester ${selectedSemester?.nama || 'ini'}? Jadwal mengajar semester ini akan terkunci secara permanen.`}
-        confirmLabel="Ya, Sahkan"
-        tone="primary"
+      <AlertPopupModal
+        open={Boolean(errPopup)}
+        onClose={() => setErrPopup('')}
+        title="Perhatian"
+        message={errPopup}
+        tone="danger"
       />
     </DashboardLayout>
   );

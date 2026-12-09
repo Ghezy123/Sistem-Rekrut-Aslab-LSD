@@ -12,9 +12,10 @@ import {
   Plus,
   Eye,
   RefreshCw,
+  ScanText,
 } from 'lucide-react';
 import { PublicLayout } from '../components/Layout';
-import { StatusBadge } from '../components/UI';
+import { StatusBadge, AlertPopupModal } from '../components/UI';
 import PdfViewerModal from '../components/PdfViewerModal';
 import {
   useApp,
@@ -29,6 +30,7 @@ import {
   isValidHumanName,
   isValidUnandNim,
   isValidUnandStudentEmail,
+  validateApplicantNimSemester,
   validatePasswordStrength,
   validatePdfFile,
 } from '../utils/security';
@@ -36,9 +38,17 @@ import {
 const MAX_SCHEDULE_ROWS = 30;
 
 export default function PublicPendaftaranPage() {
-  const { publicPeriod, publicPeriodError, refreshPublicPeriod, submitPublicRegistration } = useApp();
+  const {
+    publicPeriod,
+    publicPeriodError,
+    refreshPublicPeriod,
+    submitPublicRegistration,
+    scanKrsFile,
+    showToast,
+  } = useApp();
   const submitLockRef = useRef(false);
   const uploadSeqRef = useRef({ cv: 0, transkrip: 0 });
+  const [scanningKrs, setScanningKrs] = useState(false);
 
   useEffect(() => {
     refreshPublicPeriod();
@@ -73,8 +83,12 @@ export default function PublicPendaftaranPage() {
   });
   const formLocked = !isPeriodOpen || submitting;
 
-  const nimErr = touched.nim && !isValidUnandNim(nim)
-    ? 'NIM wajib tepat 10 digit angka (contoh: 2311521001).'
+  const nimErr = touched.nim
+    ? !isValidUnandNim(nim)
+      ? 'NIM wajib tepat 10 digit angka (contoh: 2311521001).'
+      : publicPeriod
+      ? validateApplicantNimSemester(nim, publicPeriod.nama, publicPeriod.tanggalMulai)
+      : ''
     : '';
   const namaErr = touched.nama && !isValidHumanName(nama)
     ? 'Nama lengkap minimal 2 huruf dan tidak boleh mengandung angka.'
@@ -121,6 +135,34 @@ export default function PublicPendaftaranPage() {
       }
     }
     return '';
+  };
+
+  const handleScanKrs = async (file) => {
+    if (!file || formLocked || scanningKrs) return;
+    if (file.size > 10 * 1024 * 1024) {
+      return setFormError('Ukuran file KRS maksimal 10 MB.');
+    }
+    setScanningKrs(true);
+    setFormError('');
+    try {
+      const res = await scanKrsFile(file);
+      if (!res.ok) return setFormError(res.error);
+      if (!Array.isArray(res.schedules) || res.schedules.length === 0) {
+        return setFormError('Tidak ditemukan jadwal kuliah yang terbaca di file KRS. Silakan isi manual.');
+      }
+      setJadwalKuliah(
+        res.schedules.slice(0, MAX_SCHEDULE_ROWS).map((s) => ({
+          id: generateId('jk'),
+          mataKuliah: s.mataKuliah || '',
+          hari: HARI_OPTIONS.includes(s.hari) ? s.hari : 'Senin',
+          jamMulai: s.jamMulai || '08:00',
+          jamSelesai: s.jamSelesai || '10:00',
+        }))
+      );
+      showToast(`${res.schedules.length} mata kuliah dari KRS berhasil diisi. Periksa kembali jika perlu edit.`);
+    } finally {
+      setScanningKrs(false);
+    }
   };
 
   const handleAddRow = () => {
@@ -174,6 +216,8 @@ export default function PublicPendaftaranPage() {
       confirmPassword: true,
     });
     if (!isValidUnandNim(nim)) return setFormError('NIM mahasiswa wajib tepat 10 digit angka.');
+    const nimSemErr = validateApplicantNimSemester(nim, publicPeriod.nama, publicPeriod.tanggalMulai);
+    if (nimSemErr) return setFormError(nimSemErr);
     if (!isValidHumanName(nama)) {
       return setFormError('Nama lengkap minimal 2 huruf dan tidak boleh mengandung angka.');
     }
@@ -646,19 +690,43 @@ export default function PublicPendaftaranPage() {
 
                 {/* 02 Jadwal Kuliah */}
                 <section className="p-5 sm:p-6">
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-[15px] font-bold text-[var(--ink-primary)]">
                       02 · Jadwal Kuliah Aktif
                     </h2>
-                    <button
-                      type="button"
-                      onClick={handleAddRow}
-                      disabled={formLocked || jadwalKuliah.length >= MAX_SCHEDULE_ROWS}
-                      className="btn-ghost-blue"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Tambah
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <label
+                        htmlFor="pub-scan-krs"
+                        className={`btn-outline cursor-pointer ${
+                          formLocked || scanningKrs ? 'pointer-events-none opacity-60' : ''
+                        }`}
+                        title="Auto-isi jadwal dari file KRS (Gambar, PDF, atau Word .docx)"
+                      >
+                        <ScanText className="h-3.5 w-3.5" />
+                        {scanningKrs ? 'Memindai…' : 'Scan KRS'}
+                        <input
+                          id="pub-scan-krs"
+                          type="file"
+                          accept=".jpg,.jpeg,.png,.webp,.pdf,.docx"
+                          disabled={formLocked || scanningKrs}
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (f) handleScanKrs(f);
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleAddRow}
+                        disabled={formLocked || jadwalKuliah.length >= MAX_SCHEDULE_ROWS}
+                        className="btn-ghost-blue"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Tambah
+                      </button>
+                    </div>
                   </div>
 
                   {/* Desktop Table Rows */}
@@ -873,6 +941,14 @@ export default function PublicPendaftaranPage() {
         open={Boolean(previewDoc)}
         onClose={() => setPreviewDoc(null)}
         doc={previewDoc}
+      />
+
+      <AlertPopupModal
+        open={Boolean(formError)}
+        onClose={() => setFormError('')}
+        title="Periksa Pendaftaran"
+        message={formError}
+        tone="danger"
       />
     </PublicLayout>
   );

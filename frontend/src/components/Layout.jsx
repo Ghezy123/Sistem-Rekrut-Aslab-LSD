@@ -67,7 +67,6 @@ export const ROLE_META = {
     defaultRoute: '/kepala/pengesahan',
     menus: [
       { to: '/kepala/pengesahan', label: 'Pengesahan', icon: ShieldCheck },
-      { to: '/kepala/rekap', label: 'Honorarium', icon: Wallet },
     ],
   },
   admin: {

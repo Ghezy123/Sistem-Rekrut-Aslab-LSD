@@ -31,12 +31,15 @@ import {
   mapApproval,
   mapAuditLog,
   mapClass,
+  mapCourseApproval,
+  mapCourseDocument,
   mapCriterion,
   mapHonor,
   mapPeriod,
   mapSemester,
   mapUpgradingSchedule,
   mapUser,
+  PRAKTIKUM_DOCS_BUCKET,
   pushAudit,
   pushNotification,
   removeAvatarPaths,
@@ -84,6 +87,10 @@ import {
   isVirtualRoom,
   MAX_AVATAR_MULTIPART_BYTES,
   MAX_MULTIPART_BYTES,
+  MAX_OCR_FILE_BYTES,
+  MAX_OCR_MULTIPART_BYTES,
+  MAX_PRAKTIKUM_DOC_MULTIPART_BYTES,
+  normalizeCourseKey,
   normalizeRoomKey,
   parseAndValidateSchedules,
   parseScheduleArray,
@@ -96,8 +103,10 @@ import {
   timeToMinutes,
   toHeaderSafeFilename,
   VALID_DOC_TYPES,
+  validateApplicantNimSemester,
   validateIdentityByRole,
   validatePasswordStrength,
+  validatePraktikumDocFile,
   validateUploadedAvatar,
   validateUploadedPdf,
   verifyPasswordPbkdf2,
@@ -366,7 +375,7 @@ async function handleRequest(req: Request): Promise<Response> {
     await syncExpiredPeriods(db);
     const { data: periodRow, error: perErr } = await db
       .from('periods')
-      .select('id, status, tanggal_tutup, is_finalized')
+      .select('id, nama, tanggal_mulai, status, tanggal_tutup, is_finalized')
       .eq('id', periodeIdRaw)
       .maybeSingle();
     if (perErr) throwPgError(perErr);
@@ -378,6 +387,8 @@ async function handleRequest(req: Request): Promise<Response> {
     ) {
       throw new HttpError('Periode pendaftaran sedang ditutup.', 422);
     }
+    const nimSemErr = validateApplicantNimSemester(cleanNim, periodRow.nama, periodRow.tanggal_mulai);
+    if (nimSemErr) throw new HttpError(nimSemErr, 422);
 
     const [{ data: dupNim, error: e1 }, { data: dupEmail, error: e2 }] = await Promise.all([
       db.from('users').select('id').ilike('nim_nip', cleanNim).maybeSingle(),
@@ -1117,6 +1128,7 @@ async function handleRequest(req: Request): Promise<Response> {
       const { error: revErr } = await db.from('user_sessions').delete().eq('user_id', targetId);
       if (revErr) throwPgError(revErr);
       await removeUserFromUnapprovedClasses(db, targetId);
+      await cleanupUserFromUnfinalizedInterviews(db, targetId);
 
       await pushAudit(
         db,
@@ -1721,6 +1733,9 @@ async function handleRequest(req: Request): Promise<Response> {
     const { user: actor } = await requireAuth(req, ['koordinator']);
     const body = await readJsonBody(req);
     const clean = validateClassBody(body, { requireDate: true });
+    if (clean.tanggal && clean.tanggal < getTodayIsoWib()) {
+      throw new HttpError('Tanggal praktikum tidak boleh sebelum hari ini.', 400);
+    }
     const rawSid = body.semesterId ?? body.periodeId;
     const targetSid = await resolveSemesterId(
       db,
@@ -1759,6 +1774,17 @@ async function handleRequest(req: Request): Promise<Response> {
     const classId = assertUuidParam(classIdMatch[1], 'ID jadwal');
     const body = await readJsonBody(req);
     const clean = validateClassBody(body, { requireDate: false });
+    if (clean.tanggal) {
+      const { data: prevCls } = await db
+        .from('classes')
+        .select('tanggal')
+        .eq('id', classId)
+        .maybeSingle();
+      const prevTgl = prevCls?.tanggal ? String(prevCls.tanggal).slice(0, 10) : '';
+      if (clean.tanggal !== prevTgl && clean.tanggal < getTodayIsoWib()) {
+        throw new HttpError('Tanggal praktikum tidak boleh diubah ke tanggal yang sudah lewat.', 400);
+      }
+    }
 
     const { data: updatedId, error } = await db.rpc('save_class_atomic', {
       p_id: classId,
@@ -2626,23 +2652,20 @@ async function handleRequest(req: Request): Promise<Response> {
   }
 
   if (method === 'GET' && path === '/applications') {
-    await requireAuth(req, ['koordinator', 'kepala']);
+    const { user: actor } = await requireAuth(req, ['koordinator', 'kepala']);
     const requestedPid = url.searchParams.get('periodeId');
     const targetPid = await resolvePeriodId(db, requestedPid);
     if (!targetPid) return jsonResponse(origin, []);
 
     const finalized = await isPeriodFinalized(db, targetPid);
-    const query = db
+    const { data, error } = await db
       .from('applications')
       .select(APPLICATION_SELECT)
       .eq('periode_id', targetPid)
       .eq('users.role', 'mahasiswa')
+      .eq('users.status', 'Aktif')
       .order('created_at', { ascending: false })
       .limit(500);
-
-    const { data, error } = finalized
-      ? await query.in('users.status', ['Aktif', 'Nonaktif'])
-      : await query.eq('users.status', 'Aktif');
     if (error) throwPgError(error);
 
     const rows = data || [];
@@ -2660,6 +2683,7 @@ async function handleRequest(req: Request): Promise<Response> {
       rows.map((row) =>
         mapApplication(row, {
           isFinalizedPeriod: finalized,
+          includeInternalFeedback: actor.role === 'koordinator',
           liveSchedulesByUser: liveMap,
           avatarMap,
         })
@@ -2696,7 +2720,7 @@ async function handleRequest(req: Request): Promise<Response> {
     await syncExpiredPeriods(db);
     const { data: periodRow, error: perErr } = await db
       .from('periods')
-      .select('id, status, tanggal_tutup, is_finalized')
+      .select('id, nama, tanggal_mulai, status, tanggal_tutup, is_finalized')
       .eq('id', periodeIdRaw)
       .maybeSingle();
     if (perErr) throwPgError(perErr);
@@ -2708,6 +2732,8 @@ async function handleRequest(req: Request): Promise<Response> {
     ) {
       throw new HttpError('Periode pendaftaran sedang ditutup.', 422);
     }
+    const nimSemErr = validateApplicantNimSemester(actor.nimNip, periodRow.nama, periodRow.tanggal_mulai);
+    if (nimSemErr) throw new HttpError(nimSemErr, 422);
 
     const { data: dupApp, error: dupErr } = await db
       .from('applications')
@@ -2877,7 +2903,7 @@ async function handleRequest(req: Request): Promise<Response> {
   }
 
   const appActionMatch = path.match(
-    /^\/applications\/([^/]+)\/(verify|interview-schedule|interview-status|upgrading-schedule|interview-confirm|grades)$/
+    /^\/applications\/([^/]+)\/(verify|interview-schedule|interview-status|upgrading-schedule|interview-confirm|grades|feedback)$/
   );
   if (appActionMatch && method === 'PATCH') {
     const appId = assertUuidParam(appActionMatch[1], 'ID pendaftaran');
@@ -2954,7 +2980,7 @@ async function handleRequest(req: Request): Promise<Response> {
     const { data: prev, error: prevErr } = await db
       .from('applications')
       .select(
-        'id, user_id, periode_id, status_berkas, catatan_berkas, wawancara, upgrading, status_kelulusan, last_announced_status, diumumkan, users!inner ( nama, role, status )'
+        'id, user_id, periode_id, status_berkas, catatan_berkas, feedback_berkas, feedback_wawancara, wawancara, upgrading, status_kelulusan, last_announced_status, diumumkan, users!inner ( nama, role, status )'
       )
       .eq('id', appId)
       .maybeSingle();
@@ -2989,10 +3015,21 @@ async function handleRequest(req: Request): Promise<Response> {
         throw new HttpError('Verifikasi berkas terkunci karena periode OR ini sudah selesai.', 422);
       }
       const cleanNote = statusBerkas === 'Terverifikasi' ? '' : sanitizeText(body.catatanBerkas || '', 200);
+      const hasFeedbackField = Object.prototype.hasOwnProperty.call(body, 'feedbackBerkas');
+      const cleanFeedback = hasFeedbackField
+        ? sanitizeText(body.feedbackBerkas || '', 500)
+        : prev.feedback_berkas || '';
 
       // Idempotent no-op guard (prevents duplicate notifications/audit rows)
-      if (prev.status_berkas === statusBerkas && (prev.catatan_berkas || '') === cleanNote) {
-        return jsonResponse(origin, await fetchApplicationById(db, appId));
+      if (
+        prev.status_berkas === statusBerkas &&
+        (prev.catatan_berkas || '') === cleanNote &&
+        (prev.feedback_berkas || '') === cleanFeedback
+      ) {
+        return jsonResponse(
+          origin,
+          await fetchApplicationById(db, appId, { includeInternalFeedback: true })
+        );
       }
 
       let nextKelulusan = prev.status_kelulusan;
@@ -3023,6 +3060,7 @@ async function handleRequest(req: Request): Promise<Response> {
         .update({
           status_berkas: statusBerkas,
           catatan_berkas: cleanNote,
+          feedback_berkas: cleanFeedback,
           status_kelulusan: nextKelulusan,
           last_announced_status: nextLastAnnounced,
           diumumkan: nextDiumumkan,
@@ -3049,7 +3087,34 @@ async function handleRequest(req: Request): Promise<Response> {
         'Status Berkas Diperbarui',
         `Berkas Anda berstatus: ${statusBerkas}.`
       );
-      return jsonResponse(origin, await fetchApplicationById(db, appId));
+      return jsonResponse(
+        origin,
+        await fetchApplicationById(db, appId, { includeInternalFeedback: true })
+      );
+    }
+
+    if (action === 'feedback') {
+      if (finalized) {
+        throw new HttpError('Feedback terkunci karena periode OR ini sudah selesai.', 422);
+      }
+      const updates: Record<string, unknown> = {};
+      if (Object.prototype.hasOwnProperty.call(body, 'feedbackBerkas')) {
+        updates.feedback_berkas = sanitizeText(body.feedbackBerkas || '', 500);
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'feedbackWawancara')) {
+        updates.feedback_wawancara = sanitizeText(body.feedbackWawancara || '', 500);
+      }
+      if (Object.keys(updates).length > 0) {
+        const { error: fbErr } = await db
+          .from('applications')
+          .update(updates)
+          .eq('id', appId);
+        if (fbErr) throwPgError(fbErr);
+      }
+      return jsonResponse(
+        origin,
+        await fetchApplicationById(db, appId, { includeInternalFeedback: true })
+      );
     }
 
     if (action === 'interview-schedule') {
@@ -3194,9 +3259,14 @@ async function handleRequest(req: Request): Promise<Response> {
         wawancara.rescheduleReason = prevW.rescheduleReason;
       }
 
+      const hasIvFeedback = Object.prototype.hasOwnProperty.call(body, 'feedbackWawancara');
+      const ivFeedbackVal = hasIvFeedback
+        ? sanitizeText(body.feedbackWawancara || '', 500)
+        : prev.feedback_wawancara || '';
+
       const { error: updErr } = await db
         .from('applications')
-        .update({ wawancara })
+        .update({ wawancara, feedback_wawancara: ivFeedbackVal })
         .eq('id', appId);
       if (updErr) throwPgError(updErr);
 
@@ -3754,6 +3824,451 @@ async function handleRequest(req: Request): Promise<Response> {
       .limit(200);
     if (error) throwPgError(error);
     return jsonResponse(origin, (data || []).map(mapAuditLog));
+  }
+
+  // ============================================================================
+  // COURSE DOCUMENTS (3 docs per Mata Kuliah per Semester) & PER-COURSE APPROVAL
+  // ============================================================================
+  if (method === 'GET' && path === '/course-documents') {
+    await requireAuth(req, ['koordinator', 'kepala']);
+    const requestedSid = url.searchParams.get('semesterId');
+    const targetSid = await resolveSemesterId(db, requestedSid);
+    if (!targetSid) return jsonResponse(origin, []);
+
+    const { data, error } = await db
+      .from('course_documents')
+      .select(
+        'id, semester_id, course_key, kode_mk, mata_kuliah, doc_type, file_name, file_size, size_label, mime_type, uploaded_by_user_id, created_at, updated_at'
+      )
+      .eq('semester_id', targetSid)
+      .order('mata_kuliah', { ascending: true });
+    if (error) throwPgError(error);
+    return jsonResponse(origin, (data || []).map(mapCourseDocument));
+  }
+
+  if (method === 'POST' && path === '/course-documents') {
+    const { user: actor } = await requireAuth(req, ['koordinator']);
+    const fd = await parseMultipartForm(
+      req,
+      MAX_PRAKTIKUM_DOC_MULTIPART_BYTES,
+      'Ukuran file dokumen praktikum maksimal 20 MB.'
+    );
+    const requestedSid = String(fd.get('semesterId') || '').trim();
+    const targetSid = await resolveSemesterId(db, requestedSid || null);
+    if (!targetSid) {
+      throw new HttpError('Semester praktikum tidak ditemukan.', 404);
+    }
+
+    const kodeMk = sanitizeText(fd.get('kodeMk') || '', 24);
+    const mataKuliah = sanitizeText(fd.get('mataKuliah') || '', 80);
+    const docType = String(fd.get('docType') || '').trim();
+    if (!mataKuliah) throw new HttpError('Nama mata kuliah wajib diisi.', 400);
+    if (!['laporan', 'absensi', 'modul'].includes(docType)) {
+      throw new HttpError('Jenis dokumen harus laporan, absensi, atau modul.', 400);
+    }
+
+    const courseKey = normalizeCourseKey(kodeMk, mataKuliah);
+
+    const { data: approvalRow } = await db
+      .from('course_approvals')
+      .select('status')
+      .eq('semester_id', targetSid)
+      .eq('course_key', courseKey)
+      .maybeSingle();
+    if (approvalRow?.status === 'Disetujui') {
+      throw new HttpError('Mata kuliah ini sudah disetujui Kepala Lab dan terkunci.', 422);
+    }
+
+    const fileEntry = fd.get('file');
+    if (!(fileEntry instanceof File)) {
+      throw new HttpError('File dokumen wajib diunggah.', 400);
+    }
+    const bytes = new Uint8Array(await fileEntry.arrayBuffer());
+    const valid = validatePraktikumDocFile(fileEntry.name || 'dokumen.pdf', bytes);
+    if (!valid.ok) {
+      throw new HttpError(valid.error, 400);
+    }
+
+    const safeName = sanitizeText(fileEntry.name || `dokumen.${valid.ext}`, 160);
+    const sizeLabel =
+      bytes.byteLength >= 1024 * 1024
+        ? `${(bytes.byteLength / (1024 * 1024)).toFixed(2)} MB`
+        : `${Math.max(1, Math.round(bytes.byteLength / 1024))} KB`;
+
+    const storagePath = `${targetSid}/${crypto.randomUUID()}.${valid.ext}`;
+    const { error: upErr } = await db.storage
+      .from(PRAKTIKUM_DOCS_BUCKET)
+      .upload(storagePath, bytes, {
+        contentType: valid.mime,
+        upsert: false,
+        cacheControl: '0',
+      });
+    if (upErr) throw new HttpError('Gagal mengunggah dokumen praktikum.', 500);
+
+    const { data: prevDoc } = await db
+      .from('course_documents')
+      .select('id, storage_path')
+      .eq('semester_id', targetSid)
+      .eq('course_key', courseKey)
+      .eq('doc_type', docType)
+      .maybeSingle();
+
+    const { data: savedRow, error: saveErr } = await db
+      .from('course_documents')
+      .upsert(
+        {
+          semester_id: targetSid,
+          course_key: courseKey,
+          kode_mk: kodeMk,
+          mata_kuliah: mataKuliah,
+          doc_type: docType,
+          storage_path: storagePath,
+          file_name: safeName,
+          file_size: bytes.byteLength,
+          size_label: sizeLabel,
+          mime_type: valid.mime,
+          uploaded_by_user_id: actor.id,
+        },
+        { onConflict: 'semester_id,course_key,doc_type' }
+      )
+      .select(
+        'id, semester_id, course_key, kode_mk, mata_kuliah, doc_type, file_name, file_size, size_label, mime_type, uploaded_by_user_id, created_at, updated_at'
+      )
+      .single();
+    if (saveErr) {
+      await db.storage.from(PRAKTIKUM_DOCS_BUCKET).remove([storagePath]).catch(() => {});
+      throwPgError(saveErr);
+    }
+
+    if (prevDoc?.storage_path && prevDoc.storage_path !== storagePath) {
+      await db.storage.from(PRAKTIKUM_DOCS_BUCKET).remove([prevDoc.storage_path]).catch(() => {});
+    }
+
+    await pushAudit(
+      db,
+      actor,
+      'Unggah Dokumen Praktikum',
+      `${mataKuliah} (${docType})`,
+      safeName
+    );
+    return jsonResponse(origin, mapCourseDocument(savedRow), 201);
+  }
+
+  const courseDocFileMatch = path.match(/^\/course-documents\/([^/]+)\/file$/);
+  if (courseDocFileMatch && method === 'GET') {
+    await requireAuth(req, ['koordinator', 'kepala']);
+    const docId = assertUuidParam(courseDocFileMatch[1], 'ID dokumen');
+    const { data: docRow, error: docErr } = await db
+      .from('course_documents')
+      .select('id, storage_path, file_name, mime_type')
+      .eq('id', docId)
+      .maybeSingle();
+    if (docErr) throwPgError(docErr);
+    if (!docRow) throw new HttpError('Dokumen praktikum tidak ditemukan.', 404);
+
+    const { data: blob, error: dlErr } = await db.storage
+      .from(PRAKTIKUM_DOCS_BUCKET)
+      .download(docRow.storage_path);
+    if (dlErr || !blob) throw new HttpError('Gagal mengunduh file dokumen.', 404);
+
+    const fileBytes = new Uint8Array(await blob.arrayBuffer());
+    const safeFilename = toHeaderSafeFilename(docRow.file_name || 'dokumen');
+    const headers = new Headers(buildCorsAndSecurityHeaders(origin));
+    headers.set('Content-Type', docRow.mime_type || 'application/octet-stream');
+    headers.set(
+      'Content-Disposition',
+      docRow.mime_type === 'application/pdf'
+        ? `inline; filename="${safeFilename}"`
+        : `attachment; filename="${safeFilename}"`
+    );
+    headers.set('Content-Security-Policy', "default-src 'none'; sandbox");
+    return new Response(fileBytes, { status: 200, headers });
+  }
+
+  const courseDocIdMatch = path.match(/^\/course-documents\/([^/]+)$/);
+  if (courseDocIdMatch && method === 'DELETE') {
+    const { user: actor } = await requireAuth(req, ['koordinator']);
+    const docId = assertUuidParam(courseDocIdMatch[1], 'ID dokumen');
+    const { data: docRow, error: docErr } = await db
+      .from('course_documents')
+      .select('id, semester_id, course_key, mata_kuliah, doc_type, storage_path, file_name')
+      .eq('id', docId)
+      .maybeSingle();
+    if (docErr) throwPgError(docErr);
+    if (!docRow) throw new HttpError('Dokumen praktikum tidak ditemukan.', 404);
+
+    const { data: approvalRow } = await db
+      .from('course_approvals')
+      .select('status')
+      .eq('semester_id', docRow.semester_id)
+      .eq('course_key', docRow.course_key)
+      .maybeSingle();
+    if (approvalRow?.status === 'Disetujui') {
+      throw new HttpError('Mata kuliah sudah disetujui Kepala Lab dan terkunci.', 422);
+    }
+
+    const { error: delErr } = await db.from('course_documents').delete().eq('id', docId);
+    if (delErr) throwPgError(delErr);
+    await db.storage.from(PRAKTIKUM_DOCS_BUCKET).remove([docRow.storage_path]).catch(() => {});
+    await pushAudit(
+      db,
+      actor,
+      'Hapus Dokumen Praktikum',
+      `${docRow.mata_kuliah} (${docRow.doc_type}): ${docRow.file_name}`,
+      'Dihapus'
+    );
+    return jsonResponse(origin, { ok: true });
+  }
+
+  if (method === 'GET' && path === '/course-approvals') {
+    await requireAuth(req, ['koordinator', 'kepala']);
+    const requestedSid = url.searchParams.get('semesterId');
+    const targetSid = await resolveSemesterId(db, requestedSid);
+    if (!targetSid) return jsonResponse(origin, []);
+
+    const { data, error } = await db
+      .from('course_approvals')
+      .select(
+        'id, semester_id, course_key, kode_mk, mata_kuliah, status, catatan_revisi, approved_by_user_id, approved_by_name, approved_at, created_at, updated_at'
+      )
+      .eq('semester_id', targetSid)
+      .order('mata_kuliah', { ascending: true });
+    if (error) throwPgError(error);
+    return jsonResponse(origin, (data || []).map(mapCourseApproval));
+  }
+
+  if (method === 'POST' && path === '/course-approvals/approve') {
+    const { user: actor } = await requireAuth(req, ['kepala']);
+    const body = await readJsonBody(req);
+    const targetSid = await resolveSemesterId(db, body.semesterId ? String(body.semesterId) : null);
+    if (!targetSid) throw new HttpError('Semester praktikum tidak ditemukan.', 404);
+
+    const kodeMk = sanitizeText(body.kodeMk || '', 24);
+    const mataKuliah = sanitizeText(body.mataKuliah || '', 80);
+    if (!mataKuliah) throw new HttpError('Mata kuliah wajib diisi.', 400);
+    const courseKey = normalizeCourseKey(kodeMk, mataKuliah);
+
+    // 1. Check all classes in this course (within semester)
+    const { data: clsRows, error: clsErr } = await db
+      .from('classes')
+      .select('id, kode_mk, mata_kuliah, min_asisten, is_completed, class_assistants ( user_id )')
+      .eq('semester_id', targetSid);
+    if (clsErr) throwPgError(clsErr);
+
+    const matchingClasses = (clsRows || []).filter(
+      (c) => normalizeCourseKey(c.kode_mk, c.mata_kuliah) === courseKey
+    );
+    if (matchingClasses.length === 0) {
+      throw new HttpError(`Tidak ada pertemuan untuk mata kuliah ${mataKuliah}.`, 422);
+    }
+
+    const uncompleted = matchingClasses.filter((c) => !c.is_completed).length;
+    if (uncompleted > 0) {
+      throw new HttpError(
+        `${uncompleted} pertemuan pada mata kuliah ${mataKuliah} belum ditandai Selesai oleh Koordinator Lab.`,
+        422
+      );
+    }
+
+    const underMin = matchingClasses.filter((c) => {
+      const cnt = Array.isArray(c.class_assistants) ? c.class_assistants.length : 0;
+      return cnt < (Number(c.min_asisten) || 1);
+    }).length;
+    if (underMin > 0) {
+      throw new HttpError(
+        `${underMin} pertemuan pada mata kuliah ${mataKuliah} belum memenuhi kuota minimal asisten.`,
+        422
+      );
+    }
+
+    // 2. Check all 3 documents uploaded
+    const { data: docRows, error: docErr } = await db
+      .from('course_documents')
+      .select('doc_type')
+      .eq('semester_id', targetSid)
+      .eq('course_key', courseKey);
+    if (docErr) throwPgError(docErr);
+    const docTypes = new Set((docRows || []).map((d) => d.doc_type));
+    const missing = ['laporan', 'absensi', 'modul'].filter((t) => !docTypes.has(t));
+    if (missing.length > 0) {
+      throw new HttpError(
+        `3 dokumen praktikum wajib lengkap sebelum disetujui (kurang: ${missing.join(', ')}).`,
+        422
+      );
+    }
+
+    const { data: savedRow, error: saveErr } = await db
+      .from('course_approvals')
+      .upsert(
+        {
+          semester_id: targetSid,
+          course_key: courseKey,
+          kode_mk: kodeMk,
+          mata_kuliah: mataKuliah,
+          status: 'Disetujui',
+          catatan_revisi: '',
+          approved_by_user_id: actor.id,
+          approved_by_name: actor.nama,
+          approved_at: new Date().toISOString(),
+        },
+        { onConflict: 'semester_id,course_key' }
+      )
+      .select(
+        'id, semester_id, course_key, kode_mk, mata_kuliah, status, catatan_revisi, approved_by_user_id, approved_by_name, approved_at, created_at, updated_at'
+      )
+      .single();
+    if (saveErr) throwPgError(saveErr);
+
+    await pushAudit(db, actor, 'Verifikasi Mata Kuliah', mataKuliah, 'Disetujui');
+    await pushNotification(
+      db,
+      null,
+      'koordinator',
+      `Mata Kuliah Disetujui`,
+      `${mataKuliah} telah diverifikasi & disetujui oleh Kepala Lab.`
+    );
+    return jsonResponse(origin, mapCourseApproval(savedRow));
+  }
+
+  if (method === 'POST' && path === '/course-approvals/revise') {
+    const { user: actor } = await requireAuth(req, ['kepala']);
+    const body = await readJsonBody(req);
+    const targetSid = await resolveSemesterId(db, body.semesterId ? String(body.semesterId) : null);
+    if (!targetSid) throw new HttpError('Semester praktikum tidak ditemukan.', 404);
+
+    const kodeMk = sanitizeText(body.kodeMk || '', 24);
+    const mataKuliah = sanitizeText(body.mataKuliah || '', 80);
+    const catatan = sanitizeText(body.catatanRevisi || '', 500);
+    if (!mataKuliah) throw new HttpError('Mata kuliah wajib diisi.', 400);
+    if (!catatan) throw new HttpError('Catatan revisi wajib diisi.', 400);
+    const courseKey = normalizeCourseKey(kodeMk, mataKuliah);
+
+    const { data: prev } = await db
+      .from('course_approvals')
+      .select('status')
+      .eq('semester_id', targetSid)
+      .eq('course_key', courseKey)
+      .maybeSingle();
+    if (prev?.status === 'Disetujui') {
+      throw new HttpError('Mata kuliah sudah disetujui Kepala Lab.', 422);
+    }
+
+    const { data: savedRow, error: saveErr } = await db
+      .from('course_approvals')
+      .upsert(
+        {
+          semester_id: targetSid,
+          course_key: courseKey,
+          kode_mk: kodeMk,
+          mata_kuliah: mataKuliah,
+          status: 'Perlu Revisi',
+          catatan_revisi: catatan,
+          approved_by_user_id: null,
+          approved_by_name: '',
+          approved_at: null,
+        },
+        { onConflict: 'semester_id,course_key' }
+      )
+      .select(
+        'id, semester_id, course_key, kode_mk, mata_kuliah, status, catatan_revisi, approved_by_user_id, approved_by_name, approved_at, created_at, updated_at'
+      )
+      .single();
+    if (saveErr) throwPgError(saveErr);
+
+    await pushAudit(db, actor, 'Revisi Mata Kuliah', mataKuliah, `Perlu Revisi: ${catatan}`);
+    await pushNotification(
+      db,
+      null,
+      'koordinator',
+      `Revisi ${mataKuliah}`,
+      `Kepala Lab meminta revisi ${mataKuliah}: ${catatan}`
+    );
+    return jsonResponse(origin, mapCourseApproval(savedRow));
+  }
+
+  if (method === 'POST' && path === '/course-approvals/clear-revision') {
+    const { user: actor } = await requireAuth(req, ['kepala']);
+    const body = await readJsonBody(req);
+    const targetSid = await resolveSemesterId(db, body.semesterId ? String(body.semesterId) : null);
+    if (!targetSid) throw new HttpError('Semester praktikum tidak ditemukan.', 404);
+
+    const kodeMk = sanitizeText(body.kodeMk || '', 24);
+    const mataKuliah = sanitizeText(body.mataKuliah || '', 80);
+    const courseKey = normalizeCourseKey(kodeMk, mataKuliah);
+
+    const { data: savedRow, error: saveErr } = await db
+      .from('course_approvals')
+      .update({ status: 'Menunggu Verifikasi', catatan_revisi: '' })
+      .eq('semester_id', targetSid)
+      .eq('course_key', courseKey)
+      .eq('status', 'Perlu Revisi')
+      .select(
+        'id, semester_id, course_key, kode_mk, mata_kuliah, status, catatan_revisi, approved_by_user_id, approved_by_name, approved_at, created_at, updated_at'
+      )
+      .maybeSingle();
+    if (saveErr) throwPgError(saveErr);
+    if (savedRow) {
+      await pushAudit(db, actor, 'Batalkan Revisi Mata Kuliah', mataKuliah, 'Menunggu Verifikasi');
+      return jsonResponse(origin, mapCourseApproval(savedRow));
+    }
+    return jsonResponse(origin, { ok: true });
+  }
+
+  // ============================================================================
+  // OCR KRS (Gemini Vision / Multimodal API — Gambar, PDF, Word .docx)
+  // ============================================================================
+  if (method === 'POST' && path === '/ocr/krs') {
+    const ip = getClientIp(req);
+    await enforceRateLimit(db, `ocr:ip:${ip}`, 10, 60, 'Terlalu banyak permintaan scan KRS. Coba lagi sebentar.');
+
+    const geminiKey = Deno.env.get('GEMINI_API_KEY') || '';
+    if (!geminiKey) {
+      throw new HttpError('Layanan OCR KRS belum dikonfigurasi (GEMINI_API_KEY belum dipasang).', 503);
+    }
+
+    const fd = await parseMultipartForm(
+      req,
+      MAX_OCR_MULTIPART_BYTES,
+      'Ukuran file KRS maksimal 10 MB.'
+    );
+    const fileEntry = fd.get('file');
+    if (!(fileEntry instanceof File)) {
+      throw new HttpError('Pilih file KRS (Gambar, PDF, atau Word .docx).', 400);
+    }
+    const bytes = new Uint8Array(await fileEntry.arrayBuffer());
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_OCR_FILE_BYTES) {
+      throw new HttpError('Ukuran file KRS harus antara 1 byte hingga 10 MB.', 400);
+    }
+
+    const fileName = (fileEntry.name || '').toLowerCase();
+    const mimeRaw = (fileEntry.type || '').toLowerCase();
+    const isPdf = fileName.endsWith('.pdf') || mimeRaw === 'application/pdf';
+    const isDocx =
+      fileName.endsWith('.docx') ||
+      mimeRaw === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    const isJpeg = fileName.endsWith('.jpg') || fileName.endsWith('.jpeg') || mimeRaw === 'image/jpeg';
+    const isPng = fileName.endsWith('.png') || mimeRaw === 'image/png';
+    const isWebp = fileName.endsWith('.webp') || mimeRaw === 'image/webp';
+
+    if (!isPdf && !isDocx && !isJpeg && !isPng && !isWebp) {
+      throw new HttpError('Format file KRS harus JPG, PNG, WebP, PDF, atau Word (.docx).', 400);
+    }
+
+    const schedules = await parseKrsWithGemini(geminiKey, bytes, {
+      isPdf,
+      isDocx,
+      mimeType: isPdf
+        ? 'application/pdf'
+        : isJpeg
+        ? 'image/jpeg'
+        : isPng
+        ? 'image/png'
+        : isWebp
+        ? 'image/webp'
+        : 'application/octet-stream',
+    });
+
+    return jsonResponse(origin, { schedules });
   }
 
   throw new HttpError('Endpoint tidak ditemukan.', 404);
@@ -4435,3 +4950,178 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse(origin, { message: 'Terjadi kesalahan internal server.' }, 500);
   }
 });
+
+async function cleanupUserFromUnfinalizedInterviews(
+  db: ReturnType<typeof getAdminClient>,
+  targetUserId: string
+): Promise<void> {
+  const { data: periodsRows } = await db
+    .from('periods')
+    .select('id')
+    .eq('is_finalized', false);
+  const openPeriodIds = (periodsRows || []).map((p) => p.id);
+  if (openPeriodIds.length === 0) return;
+
+  const { data: appRows } = await db
+    .from('applications')
+    .select('id, wawancara')
+    .in('periode_id', openPeriodIds)
+    .not('wawancara', 'is', null);
+
+  for (const row of appRows || []) {
+    const w = row.wawancara as Record<string, unknown> | null;
+    if (!w || !Array.isArray(w.pewawancaraIds)) continue;
+    const ids = w.pewawancaraIds.map(String);
+    if (!ids.includes(targetUserId)) continue;
+
+    const nextIds = ids.filter((id) => id !== targetUserId);
+    let nextNames = '';
+    if (nextIds.length > 0) {
+      const { data: remUsers } = await db
+        .from('users')
+        .select('id, nama')
+        .in('id', nextIds)
+        .eq('status', 'Aktif');
+      const byId = new Map((remUsers || []).map((u) => [u.id, u.nama]));
+      nextNames = nextIds.map((id) => byId.get(id)).filter(Boolean).join(', ');
+    }
+    const nextW = {
+      ...w,
+      pewawancaraIds: nextIds,
+      pewawancara: nextNames,
+    };
+    await db.from('applications').update({ wawancara: nextW }).eq('id', row.id);
+  }
+}
+
+async function extractDocxTextFromZipBytes(zipBytes: Uint8Array): Promise<string> {
+  const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
+  let offset = 0;
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+
+  while (offset + 30 <= zipBytes.length) {
+    const sig = view.getUint32(offset, true);
+    if (sig !== 0x04034b50) break;
+    const compression = view.getUint16(offset + 8, true);
+    const compSize = view.getUint32(offset + 18, true);
+    const nameLen = view.getUint16(offset + 26, true);
+    const extraLen = view.getUint16(offset + 28, true);
+    const dataStart = offset + 30 + nameLen + extraLen;
+    if (dataStart + compSize > zipBytes.length) break;
+
+    const fileName = decoder.decode(zipBytes.subarray(offset + 30, offset + 30 + nameLen));
+    if (fileName === 'word/document.xml') {
+      const payload = zipBytes.subarray(dataStart, dataStart + compSize);
+      let xmlText = '';
+      if (compression === 0) {
+        xmlText = decoder.decode(payload);
+      } else if (compression === 8) {
+        const ds = new DecompressionStream('deflate-raw');
+        const writer = ds.writable.getWriter();
+        await writer.write(payload);
+        await writer.close();
+        const outBuf = await new Response(ds.readable).arrayBuffer();
+        xmlText = decoder.decode(outBuf);
+      }
+      return xmlText
+        .replace(/<\/w:tr>/g, '\n')
+        .replace(/<\/w:tc>/g, ' | ')
+        .replace(/<\/w:p>/g, '\n')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+\n/g, '\n')
+        .replace(/[ \t]{2,}/g, ' ')
+        .trim()
+        .slice(0, 30000);
+    }
+    offset = dataStart + compSize;
+  }
+  throw new HttpError('Gagal membaca isi dokumen Word (.docx). Pastikan file tidak korup.', 400);
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function parseKrsWithGemini(
+  apiKey: string,
+  bytes: Uint8Array,
+  meta: { isPdf: boolean; isDocx: boolean; mimeType: string }
+): Promise<Array<{ mataKuliah: string; hari: string; jamMulai: string; jamSelesai: string }>> {
+  const prompt = [
+    'Ekstrak seluruh daftar jadwal kuliah dari dokumen KRS ini ke dalam JSON array.',
+    'Setiap objek wajib memiliki field persis:',
+    '- "mataKuliah": string (nama mata kuliah, tanpa kode/sks berlebih jika tidak perlu, maks 80 karakter)',
+    '- "hari": salah satu dari ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"]',
+    '- "jamMulai": format "HH:MM" 24-jam (mis. "08:00")',
+    '- "jamSelesai": format "HH:MM" 24-jam (mis. "10:30")',
+    'Abaikan baris tanpa jam/hari kuliah yang jelas. Balas HANYA dengan JSON array valid tanpa markdown.',
+  ].join('\n');
+
+  const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+  if (meta.isDocx) {
+    const docxText = await extractDocxTextFromZipBytes(bytes);
+    parts.push({ text: `Isi dokumen KRS:\n${docxText}` });
+  } else {
+    parts.push({
+      inline_data: {
+        mime_type: meta.mimeType,
+        data: uint8ToBase64(bytes),
+      },
+    });
+  }
+
+  const resp = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.1,
+        },
+      }),
+    }
+  );
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    console.error('[GEMINI_OCR_ERR]', resp.status, errText.slice(0, 300));
+    throw new HttpError('Gagal memproses scan KRS melalui layanan OCR.', 502);
+  }
+
+  const payload = await resp.json();
+  const rawText = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new HttpError('Hasil OCR tidak dapat dibaca. Coba unggah gambar/PDF yang lebih jelas.', 422);
+  }
+  if (!Array.isArray(parsed)) return [];
+
+  const validDays = new Set(['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu']);
+  const out: Array<{ mataKuliah: string; hari: string; jamMulai: string; jamSelesai: string }> = [];
+  for (const item of parsed.slice(0, 30)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const mk = sanitizeText(obj.mataKuliah || '', 80);
+    const hariRaw = String(obj.hari || '').trim();
+    const hari = validDays.has(hariRaw) ? hariRaw : 'Senin';
+    const jm = String(obj.jamMulai || '').trim().slice(0, 5);
+    const js = String(obj.jamSelesai || '').trim().slice(0, 5);
+    if (!mk) continue;
+    if (!isValidTime24(jm) || !isValidTime24(js) || timeToMinutes(jm) >= timeToMinutes(js)) {
+      out.push({ mataKuliah: mk, hari, jamMulai: '08:00', jamSelesai: '10:00' });
+    } else {
+      out.push({ mataKuliah: mk, hari, jamMulai: jm, jamSelesai: js });
+    }
+  }
+  return out;
+}

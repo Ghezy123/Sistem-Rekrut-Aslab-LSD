@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Trash2, Upload, FileText, AlertCircle, CheckCircle2, Plus, Eye } from 'lucide-react';
-import { Modal } from './UI';
+import { Trash2, Upload, FileText, AlertCircle, CheckCircle2, Plus, Eye, ScanText } from 'lucide-react';
+import { Modal, AlertPopupModal } from './UI';
 import {
   useApp,
   HARI_OPTIONS,
   timeToMinutes,
   isTimeOverlap,
 } from '../context/AppContext';
-import { generateId, validatePdfFile } from '../utils/security';
+import { generateId, validateApplicantNimSemester, validatePdfFile } from '../utils/security';
 
 const MAX_SCHEDULE_ROWS = 30;
 
@@ -16,9 +16,10 @@ const MAX_SCHEDULE_ROWS = 30;
  * Avoids orphan registration tabs/routes after Opsi B moved initial registration to /daftar.
  */
 export default function ReapplyModal({ open, onClose, onPreviewDoc, isFirstTime = false }) {
-  const { activePeriod, submitPendaftaran } = useApp();
+  const { currentUser, activePeriod, submitPendaftaran, scanKrsFile, showToast } = useApp();
   const lockRef = useRef(false);
   const uploadSeqRef = useRef({ cv: 0, transkrip: 0 });
+  const [scanningKrs, setScanningKrs] = useState(false);
 
   const [jadwalKuliah, setJadwalKuliah] = useState(() => [
     { id: generateId('jk'), mataKuliah: '', hari: 'Senin', jamMulai: '08:00', jamSelesai: '10:00' },
@@ -38,6 +39,34 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc, isFirstTime 
       setError('');
     }
   }, [open]);
+
+  const handleScanKrs = async (file) => {
+    if (!file || submitting || scanningKrs) return;
+    if (file.size > 10 * 1024 * 1024) {
+      return setError('Ukuran file KRS maksimal 10 MB.');
+    }
+    setScanningKrs(true);
+    setError('');
+    try {
+      const res = await scanKrsFile(file);
+      if (!res.ok) return setError(res.error);
+      if (!Array.isArray(res.schedules) || res.schedules.length === 0) {
+        return setError('Tidak ditemukan jadwal kuliah yang terbaca di file KRS. Silakan isi manual.');
+      }
+      setJadwalKuliah(
+        res.schedules.slice(0, MAX_SCHEDULE_ROWS).map((s) => ({
+          id: generateId('jk'),
+          mataKuliah: s.mataKuliah || '',
+          hari: HARI_OPTIONS.includes(s.hari) ? s.hari : 'Senin',
+          jamMulai: s.jamMulai || '08:00',
+          jamSelesai: s.jamSelesai || '10:00',
+        }))
+      );
+      showToast(`${res.schedules.length} mata kuliah dari KRS berhasil diisi.`);
+    } finally {
+      setScanningKrs(false);
+    }
+  };
 
   const handleAddRow = () => {
     if (jadwalKuliah.length >= MAX_SCHEDULE_ROWS) return;
@@ -70,6 +99,13 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc, isFirstTime 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (lockRef.current || submitting || !activePeriod) return;
+
+    const nimSemErr = validateApplicantNimSemester(
+      currentUser?.nimNip,
+      activePeriod.nama,
+      activePeriod.tanggalMulai
+    );
+    if (nimSemErr) return setError(nimSemErr);
 
     // Pass 1: validate every row format & bounds before checking pairwise overlaps
     for (let i = 0; i < jadwalKuliah.length; i += 1) {
@@ -197,6 +233,7 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc, isFirstTime 
   };
 
   return (
+    <>
     <Modal
       open={open}
       onClose={submitting ? () => {} : onClose}
@@ -215,17 +252,41 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc, isFirstTime 
         )}
 
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-bold text-[var(--ink-primary)]">Jadwal Kuliah Aktif</p>
-            <button
-              type="button"
-              onClick={handleAddRow}
-              disabled={submitting || jadwalKuliah.length >= MAX_SCHEDULE_ROWS}
-              className="btn-ghost-blue disabled:opacity-50"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Tambah
-            </button>
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="reapply-scan-krs"
+                className={`btn-outline cursor-pointer ${
+                  submitting || scanningKrs ? 'pointer-events-none opacity-60' : ''
+                }`}
+                title="Auto-isi jadwal dari file KRS (Gambar, PDF, atau Word .docx)"
+              >
+                <ScanText className="h-3.5 w-3.5" />
+                {scanningKrs ? 'Memindai…' : 'Scan KRS'}
+                <input
+                  id="reapply-scan-krs"
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.webp,.pdf,.docx"
+                  disabled={submitting || scanningKrs}
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) handleScanKrs(f);
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={handleAddRow}
+                disabled={submitting || jadwalKuliah.length >= MAX_SCHEDULE_ROWS}
+                className="btn-ghost-blue disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Tambah
+              </button>
+            </div>
           </div>
 
           <div className="space-y-2.5">
@@ -307,5 +368,13 @@ export default function ReapplyModal({ open, onClose, onPreviewDoc, isFirstTime 
         </div>
       </form>
     </Modal>
+    <AlertPopupModal
+      open={Boolean(error)}
+      onClose={() => setError('')}
+      title="Perhatian"
+      message={error}
+      tone="danger"
+    />
+    </>
   );
 }

@@ -7,9 +7,10 @@ import {
   SlidersHorizontal,
   Calculator,
   ChevronDown,
+  MessageSquare,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
-import { StatusBadge, Avatar, EmptyState, ConfirmModal } from '../../components/UI';
+import { StatusBadge, Avatar, EmptyState, ConfirmModal, Modal } from '../../components/UI';
 import CriteriaModal from '../../components/CriteriaModal';
 import SawDetailModal from '../../components/SawDetailModal';
 import { useApp } from '../../context/AppContext';
@@ -52,6 +53,7 @@ export default function InputNilaiPage() {
   const [sawDetailOpen, setSawDetailOpen] = useState(false);
   const [confirmAnnounce, setConfirmAnnounce] = useState(false);
   const [demoteTarget, setDemoteTarget] = useState(null); // { app, nextStatus }
+  const [feedbackView, setFeedbackView] = useState(null);
   const [busyToolbar, setBusyToolbar] = useState(false);
 
   // Local draft map `${appId}:${criterionId}` -> string for lag-free decimal editing
@@ -544,19 +546,32 @@ export default function InputNilaiPage() {
                               criteria.length > 5 ? 'shadow-[inset_-1px_0_0_0_var(--border-default)]' : ''
                             }`}
                           >
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              <Avatar name={a.nama} src={a.avatarUrl} tone="blue" size="sm" />
-                              <div className="min-w-0 leading-tight">
-                                <p
-                                  title={a.nama}
-                                  className="truncate text-[13px] font-semibold text-[var(--ink-primary)]"
-                                >
-                                  {a.nama}
-                                </p>
-                                <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
-                                  {a.nim}
-                                </p>
+                            <div className="flex min-w-0 items-center justify-between gap-2">
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <Avatar name={a.nama} src={a.avatarUrl} tone="blue" size="sm" />
+                                <div className="min-w-0 leading-tight">
+                                  <p
+                                    title={a.nama}
+                                    className="truncate text-[13px] font-semibold text-[var(--ink-primary)]"
+                                  >
+                                    {a.nama}
+                                  </p>
+                                  <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                                    {a.nim}
+                                  </p>
+                                </div>
                               </div>
+                              {(a.feedbackBerkas || a.feedbackWawancara) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setFeedbackView(a)}
+                                  title="Lihat catatan internal berkas & wawancara"
+                                  className="focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)] hover:bg-[#DCEAFE]"
+                                  aria-label={`Catatan internal ${a.nama}`}
+                                >
+                                  <MessageSquare className="h-3.5 w-3.5" />
+                                </button>
+                              )}
                             </div>
                           </td>
                           <td className="whitespace-nowrap px-2.5 py-3">
@@ -822,6 +837,42 @@ export default function InputNilaiPage() {
         message={`Ubah status "${demoteTarget?.app?.nama || ''}" ke "${demoteTarget?.nextStatus || 'Belum ditetapkan'}"? Pengumuman dan jadwal mengajar pada semester yang belum disahkan akan direset.`}
         confirmLabel="Ya, Ubah Status"
       />
+
+      <Modal
+        open={Boolean(feedbackView)}
+        onClose={() => setFeedbackView(null)}
+        title={`Catatan Internal · ${feedbackView?.nama || ''}`}
+      >
+        {feedbackView && (
+          <div className="space-y-3 text-xs">
+            <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                Catatan Berkas
+              </p>
+              <p className="mt-1.5 whitespace-pre-wrap leading-relaxed text-[var(--ink-primary)]">
+                {feedbackView.feedbackBerkas || 'Tidak ada catatan berkas.'}
+              </p>
+            </div>
+            <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                Catatan Wawancara
+              </p>
+              <p className="mt-1.5 whitespace-pre-wrap leading-relaxed text-[var(--ink-primary)]">
+                {feedbackView.feedbackWawancara || 'Tidak ada catatan wawancara.'}
+              </p>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                onClick={() => setFeedbackView(null)}
+                className="btn-outline w-full sm:w-auto"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </DashboardLayout>
   );
 }

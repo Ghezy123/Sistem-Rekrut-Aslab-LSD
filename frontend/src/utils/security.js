@@ -316,6 +316,25 @@ export function computeStudentSemester(nim, semesterNama) {
   return (tahunAwal - tahunMasuk) * 2 + offset;
 }
 
+export function validateApplicantNimSemester(nim, periodNama, periodStartDate) {
+  const tahunMasuk = getCohortYearFromNim(nim);
+  if (tahunMasuk === null) return '';
+
+  let sem = computeStudentSemester(nim, periodNama);
+  if (sem === null && typeof periodStartDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(periodStartDate)) {
+    const yr = Number(periodStartDate.slice(0, 4));
+    const mo = Number(periodStartDate.slice(5, 7));
+    const tahunAwal = mo >= 8 ? yr : yr - 1;
+    const offset = mo >= 8 || mo === 1 ? 1 : 2;
+    sem = (tahunAwal - tahunMasuk) * 2 + offset;
+  }
+
+  if (sem !== null && (sem < 3 || sem > 5)) {
+    return `Pendaftaran hanya dibuka untuk mahasiswa semester 3 hingga 5 (NIM Anda terdeteksi semester ${sem}).`;
+  }
+  return '';
+}
+
 export function getIndonesianDayFromIso(isoDate) {
   if (!isValidIsoDate(isoDate)) return '';
   const [y, m, d] = isoDate.split('-').map(Number);

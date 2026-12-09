@@ -900,3 +900,108 @@ export async function readJsonBody(req: Request): Promise<Record<string, unknown
     throw new HttpError('Format JSON tidak valid.', 400);
   }
 }
+
+export const MAX_PRAKTIKUM_DOC_BYTES = 20 * 1024 * 1024;
+export const MAX_PRAKTIKUM_DOC_MULTIPART_BYTES = 21 * 1024 * 1024;
+export const MAX_OCR_FILE_BYTES = 10 * 1024 * 1024;
+export const MAX_OCR_MULTIPART_BYTES = 11 * 1024 * 1024;
+
+export function normalizeCourseKey(kodeMk: unknown, mataKuliah: unknown): string {
+  const kode = sanitizeText(kodeMk || '', 24).toLowerCase().replace(/\s+/g, ' ');
+  const mk = sanitizeText(mataKuliah || '', 80).toLowerCase().replace(/\s+/g, ' ');
+  return `${kode}::${mk}`;
+}
+
+export function validateApplicantNimSemester(
+  nim: string,
+  periodNama: unknown,
+  periodStartDate: unknown
+): string {
+  const tahunMasuk = getCohortYearFromNim(nim);
+  if (tahunMasuk === null) return '';
+
+  let sem = computeStudentSemester(nim, periodNama);
+  if (sem === null && typeof periodStartDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(periodStartDate)) {
+    const yr = Number(periodStartDate.slice(0, 4));
+    const mo = Number(periodStartDate.slice(5, 7));
+    const tahunAwal = mo >= 8 ? yr : yr - 1;
+    const offset = mo >= 8 || mo === 1 ? 1 : 2;
+    sem = (tahunAwal - tahunMasuk) * 2 + offset;
+  }
+
+  if (sem !== null && (sem < 3 || sem > 5)) {
+    return `Pendaftaran hanya dibuka untuk mahasiswa semester 3 hingga 5 (NIM Anda terdeteksi semester ${sem}).`;
+  }
+  return '';
+}
+
+export function validatePraktikumDocFile(
+  fileName: string,
+  bytes: Uint8Array
+): { ok: true; ext: string; mime: string } | { ok: false; error: string } {
+  if (!bytes || bytes.byteLength === 0) {
+    return { ok: false, error: 'File dokumen kosong.' };
+  }
+  if (bytes.byteLength > MAX_PRAKTIKUM_DOC_BYTES) {
+    return { ok: false, error: 'Ukuran dokumen melebihi batas maksimum 20 MB.' };
+  }
+  const cleanName = sanitizeText(fileName || 'dokumen', 160);
+  if (DANGEROUS_DOUBLE_EXT_RE.test(cleanName)) {
+    return { ok: false, error: 'Nama file mengandung ekstensi berbahaya.' };
+  }
+  const lower = cleanName.toLowerCase();
+
+  // PDF: %PDF-1.x / 2.x + %%EOF
+  if (lower.endsWith('.pdf')) {
+    if (!hasValidPdfBytes(bytes)) {
+      return { ok: false, error: 'Isi file bukan dokumen PDF yang valid.' };
+    }
+    return { ok: true, ext: 'pdf', mime: 'application/pdf' };
+  }
+
+  // DOCX / ZIP: PK\x03\x04
+  const isPkZip =
+    bytes.length >= 4 &&
+    bytes[0] === 0x50 &&
+    bytes[1] === 0x4b &&
+    bytes[2] === 0x03 &&
+    bytes[3] === 0x04;
+
+  if (lower.endsWith('.docx')) {
+    if (!isPkZip) {
+      return { ok: false, error: 'Isi file bukan dokumen Word (.docx) yang valid.' };
+    }
+    return {
+      ok: true,
+      ext: 'docx',
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    };
+  }
+  if (lower.endsWith('.zip')) {
+    if (!isPkZip) {
+      return { ok: false, error: 'Isi file bukan arsip ZIP yang valid.' };
+    }
+    return { ok: true, ext: 'zip', mime: 'application/zip' };
+  }
+
+  // Legacy Word .doc: OLE2 compound header D0 CF 11 E0 A1 B1 1A E1
+  if (lower.endsWith('.doc')) {
+    const isOle2 =
+      bytes.length >= 8 &&
+      bytes[0] === 0xd0 &&
+      bytes[1] === 0xcf &&
+      bytes[2] === 0x11 &&
+      bytes[3] === 0xe0 &&
+      bytes[4] === 0xa1 &&
+      bytes[5] === 0xb1 &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0xe1;
+    if (!isOle2) {
+      return { ok: false, error: 'Isi file bukan dokumen Word (.doc) yang valid.' };
+    }
+    return { ok: true, ext: 'doc', mime: 'application/msword' };
+  }
+
+  return { ok: false, error: 'Format file harus PDF, Word (.doc/.docx), atau ZIP.' };
+}
+

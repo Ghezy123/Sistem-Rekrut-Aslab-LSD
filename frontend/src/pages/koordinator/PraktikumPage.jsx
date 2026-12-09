@@ -11,13 +11,16 @@ import {
   Lock,
   RotateCcw,
   Users,
+  FileText,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import ClassAssistantsModal from '../../components/ClassAssistantsModal';
+import CourseDocsModal from '../../components/CourseDocsModal';
 import {
   StatusBadge,
   Modal,
   ConfirmModal,
+  AlertPopupModal,
   QuotaProgressBar,
   EmptyState,
   RevisionBadge,
@@ -135,6 +138,7 @@ export default function PraktikumPage() {
 
   const [confirmDelete, setConfirmDelete] = useState(null); // { type: 'class'|'semester', id, label }
   const [manageClassId, setManageClassId] = useState('');
+  const [docsModalOpen, setDocsModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [togglingId, setTogglingId] = useState('');
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -301,6 +305,11 @@ export default function PraktikumPage() {
     }
     if (cleanTanggal && !isValidIsoDate(cleanTanggal)) {
       return setClassErr('Format tanggal praktikum tidak valid.');
+    }
+    const todayWib = getTodayIsoWib();
+    const editingSameDate = classForm.id && classes.find((c) => c.id === classForm.id)?.tanggal === cleanTanggal;
+    if (cleanTanggal && !editingSameDate && cleanTanggal < todayWib) {
+      return setClassErr(`Tanggal praktikum tidak boleh sebelum hari ini (${todayWib}).`);
     }
     const startMin = timeToMinutes(classForm.jamMulai);
     const endMin = timeToMinutes(classForm.jamSelesai);
@@ -538,22 +547,36 @@ export default function PraktikumPage() {
               className="input-field pl-10"
             />
           </div>
-          <button
-            type="button"
-            disabled={isLocked || !selectedSemester || loading}
-            onClick={() => openClassModal(null)}
-            className="btn-primary w-full sm:w-auto"
-            title={
-              !selectedSemester
-                ? 'Mulai semester praktikum terlebih dahulu'
-                : isLocked
-                ? 'Terkunci karena jadwal semester sudah disahkan'
-                : 'Tambah pertemuan praktikum'
-            }
-          >
-            <Plus className="h-4 w-4" />
-            Jadwal Baru
-          </button>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+            {classes.length > 0 && (
+              <button
+                type="button"
+                disabled={loading || !selectedSemester}
+                onClick={() => setDocsModalOpen(true)}
+                className="btn-outline w-full sm:w-auto"
+                title="Unggah 3 dokumen per mata kuliah untuk verifikasi Kepala Lab"
+              >
+                <FileText className="h-4 w-4" />
+                Dokumen Matkul
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={isLocked || !selectedSemester || loading}
+              onClick={() => openClassModal(null)}
+              className="btn-primary w-full sm:w-auto"
+              title={
+                !selectedSemester
+                  ? 'Mulai semester praktikum terlebih dahulu'
+                  : isLocked
+                  ? 'Terkunci karena jadwal semester sudah disahkan'
+                  : 'Tambah pertemuan praktikum'
+              }
+            >
+              <Plus className="h-4 w-4" />
+              Jadwal Baru
+            </button>
+          </div>
         </div>
 
         {/* Practicum Sessions List */}
@@ -663,13 +686,13 @@ export default function PraktikumPage() {
                               isLocked ||
                               loading ||
                               Boolean(togglingId) ||
-                              (!cls.isCompleted && underMin)
+                              (!cls.isCompleted && (underMin || sessionStatus !== 'Menunggu Konfirmasi'))
                             }
                             onClick={() => handleToggleCompleted(cls)}
                             className={`${
                               cls.isCompleted
                                 ? 'btn-warn-sm'
-                                : underMin
+                                : underMin || sessionStatus !== 'Menunggu Konfirmasi'
                                 ? 'btn-action'
                                 : 'btn-ghost-blue'
                             } w-9 px-0`}
@@ -678,6 +701,8 @@ export default function PraktikumPage() {
                                 ? 'Terkunci karena jadwal semester sudah disahkan'
                                 : cls.isCompleted
                                 ? 'Buka kembali status selesai'
+                                : sessionStatus !== 'Menunggu Konfirmasi'
+                                ? 'Pertemuan belum selesai dilaksanakan (WIB)'
                                 : underMin
                                 ? `Penuhi minimal ${cls.minAsisten} asisten terlebih dahulu`
                                 : 'Konfirmasi pertemuan selesai'
@@ -801,13 +826,13 @@ export default function PraktikumPage() {
                             isLocked ||
                             loading ||
                             Boolean(togglingId) ||
-                            (!cls.isCompleted && underMin)
+                            (!cls.isCompleted && (underMin || sessionStatus !== 'Menunggu Konfirmasi'))
                           }
                           onClick={() => handleToggleCompleted(cls)}
                           className={`${
                             cls.isCompleted
                               ? 'btn-warn-sm'
-                              : underMin
+                              : underMin || sessionStatus !== 'Menunggu Konfirmasi'
                               ? 'btn-action'
                               : 'btn-ghost-blue'
                           } w-9 px-0`}
@@ -816,6 +841,8 @@ export default function PraktikumPage() {
                               ? 'Terkunci'
                               : cls.isCompleted
                               ? 'Buka kembali status selesai'
+                              : sessionStatus !== 'Menunggu Konfirmasi'
+                              ? 'Pertemuan belum selesai dilaksanakan (WIB)'
                               : underMin
                               ? `Minimal ${cls.minAsisten} asisten terlebih dahulu`
                               : 'Konfirmasi pertemuan selesai'
@@ -987,6 +1014,7 @@ export default function PraktikumPage() {
               <input
                 id="m-cls-tgl"
                 type="date"
+                min={getTodayIsoWib()}
                 disabled={saving}
                 value={classForm.tanggal}
                 onChange={(e) => {
@@ -1303,6 +1331,22 @@ export default function PraktikumPage() {
         onClose={() => setManageClassId('')}
         cls={managedClass}
         isLocked={isLocked}
+      />
+
+      <CourseDocsModal
+        open={docsModalOpen}
+        onClose={() => setDocsModalOpen(false)}
+      />
+
+      <AlertPopupModal
+        open={Boolean(classErr || semesterErr)}
+        onClose={() => {
+          setClassErr('');
+          setSemesterErr('');
+        }}
+        title="Perhatian"
+        message={classErr || semesterErr}
+        tone="danger"
       />
 
       <ConfirmModal

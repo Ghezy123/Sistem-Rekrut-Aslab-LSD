@@ -7,6 +7,7 @@ import {
   QuotaProgressBar,
   EmptyState,
   ConfirmModal,
+  AlertPopupModal,
   RevisionBadge,
 } from '../../components/UI';
 import {
@@ -716,6 +717,14 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
         }
         confirmLabel="Tetap Ambil"
         tone="primary"
+      />
+
+      <AlertPopupModal
+        open={Boolean(alert)}
+        onClose={() => setAlert('')}
+        title="Tidak Dapat Mengambil Jadwal"
+        message={alert}
+        tone="danger"
       />
     </DashboardLayout>
   );

@@ -8,9 +8,10 @@ import {
   AlertTriangle,
   Lock,
   BookOpen,
+  MessageSquare,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
-import { StatusBadge, Modal, Avatar, EmptyState } from '../../components/UI';
+import { StatusBadge, Modal, AlertPopupModal, Avatar, EmptyState } from '../../components/UI';
 import PdfViewerModal from '../../components/PdfViewerModal';
 import ScheduleCompareModal, {
   getEarliestUpgradingMs,
@@ -26,6 +27,7 @@ export default function VerifikasiBerkasPage() {
     selectedPeriodId,
     loading,
     verifyBerkas,
+    saveApplicationFeedback,
   } = useApp();
 
   const [previewDoc, setPreviewDoc] = useState(null);
@@ -38,9 +40,15 @@ export default function VerifikasiBerkasPage() {
 
   const [rejectModal, setRejectModal] = useState(null);
   const [rejectNote, setRejectNote] = useState('');
+  const [rejectFeedback, setRejectFeedback] = useState('');
   const [rejectErr, setRejectErr] = useState('');
   const [savingReject, setSavingReject] = useState(false);
   const savingRejectRef = useRef(false);
+
+  const [feedbackModal, setFeedbackModal] = useState(null);
+  const [feedbackText, setFeedbackText] = useState('');
+  const [savingFeedback, setSavingFeedback] = useState(false);
+  const savingFeedbackRef = useRef(false);
 
   useEffect(() => {
     setQuery('');
@@ -48,6 +56,9 @@ export default function VerifikasiBerkasPage() {
     setCompareModal(null);
     setRejectModal(null);
     setRejectNote('');
+    setRejectFeedback('');
+    setFeedbackModal(null);
+    setFeedbackText('');
     setRejectErr('');
   }, [selectedPeriodId]);
 
@@ -87,10 +98,11 @@ export default function VerifikasiBerkasPage() {
     setSavingReject(true);
     setRejectErr('');
     try {
-      const res = await verifyBerkas(rejectModal.id, 'Tidak Lolos', rejectNote);
+      const res = await verifyBerkas(rejectModal.id, 'Tidak Lolos', rejectNote, rejectFeedback);
       if (res.ok) {
         setRejectModal(null);
         setRejectNote('');
+        setRejectFeedback('');
         setRejectErr('');
       } else {
         setRejectErr(res.error || 'Gagal menolak berkas.');
@@ -98,6 +110,25 @@ export default function VerifikasiBerkasPage() {
     } finally {
       savingRejectRef.current = false;
       setSavingReject(false);
+    }
+  };
+
+  const handleSaveFeedback = async (e) => {
+    e.preventDefault();
+    if (!feedbackModal || savingFeedbackRef.current || savingFeedback) return;
+    savingFeedbackRef.current = true;
+    setSavingFeedback(true);
+    try {
+      const res = await saveApplicationFeedback(feedbackModal.id, {
+        feedbackBerkas: feedbackText.trim(),
+      });
+      if (res?.ok) {
+        setFeedbackModal(null);
+        setFeedbackText('');
+      }
+    } finally {
+      savingFeedbackRef.current = false;
+      setSavingFeedback(false);
     }
   };
 
@@ -271,8 +302,30 @@ export default function VerifikasiBerkasPage() {
                             type="button"
                             disabled={isPeriodLocked || loading || Boolean(busyId)}
                             onClick={() => {
+                              setFeedbackText(item.feedbackBerkas || '');
+                              setFeedbackModal(item);
+                            }}
+                            title={
+                              item.feedbackBerkas
+                                ? `Catatan internal: ${item.feedbackBerkas}`
+                                : 'Tambah catatan internal berkas'
+                            }
+                            className={`btn-outline px-2.5 ${
+                              item.feedbackBerkas
+                                ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                                : ''
+                            }`}
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            Catatan
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isPeriodLocked || loading || Boolean(busyId)}
+                            onClick={() => {
                               setRejectErr('');
                               setRejectNote(item.catatanBerkas || '');
+                              setRejectFeedback(item.feedbackBerkas || '');
                               setRejectModal(item);
                             }}
                             title={isPeriodLocked ? 'Jadwal asisten sudah disahkan' : 'Tolak berkas'}
@@ -458,12 +511,27 @@ export default function VerifikasiBerkasPage() {
             </label>
             <textarea
               id="rej-note"
-              rows={3}
+              rows={2}
               maxLength={200}
               disabled={savingReject}
               value={rejectNote}
               onChange={(e) => setRejectNote(e.target.value)}
               placeholder="Contoh: Transkrip belum terbaru."
+              className="input-field"
+            />
+          </div>
+          <div>
+            <label htmlFor="rej-fb" className="mb-1.5 block text-xs font-semibold">
+              Feedback Internal Koordinator (Opsional)
+            </label>
+            <textarea
+              id="rej-fb"
+              rows={2}
+              maxLength={500}
+              disabled={savingReject}
+              value={rejectFeedback}
+              onChange={(e) => setRejectFeedback(e.target.value)}
+              placeholder="Catatan khusus internal (tidak ditampilkan ke mahasiswa)."
               className="input-field"
             />
           </div>
@@ -489,6 +557,61 @@ export default function VerifikasiBerkasPage() {
           </div>
         </form>
       </Modal>
+
+      <Modal
+        open={Boolean(feedbackModal)}
+        onClose={() => {
+          if (savingFeedback) return;
+          setFeedbackModal(null);
+        }}
+        title={`Feedback Berkas · ${feedbackModal?.nama || ''}`}
+      >
+        <form onSubmit={handleSaveFeedback} className="space-y-4">
+          <p className="text-xs text-[var(--ink-secondary)]">
+            Catatan internal untuk pertimbangan seleksi &amp; kelulusan (tidak tampil ke mahasiswa).
+          </p>
+          <div>
+            <label htmlFor="fb-berkas-text" className="mb-1.5 block text-xs font-semibold">
+              Catatan / Feedback Internal
+            </label>
+            <textarea
+              id="fb-berkas-text"
+              rows={3}
+              maxLength={500}
+              disabled={savingFeedback}
+              value={feedbackText}
+              onChange={(e) => setFeedbackText(e.target.value)}
+              placeholder="Contoh: CV rapi, pengalaman organisasi relevan, nilai praktikum bagus."
+              className="input-field"
+            />
+          </div>
+          <div className="modal-footer">
+            <button
+              type="button"
+              disabled={savingFeedback}
+              onClick={() => setFeedbackModal(null)}
+              className="btn-outline w-full sm:w-auto"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={savingFeedback}
+              className="btn-primary w-full sm:w-auto"
+            >
+              {savingFeedback ? 'Menyimpan…' : 'Simpan Catatan'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <AlertPopupModal
+        open={Boolean(rejectErr)}
+        onClose={() => setRejectErr('')}
+        title="Gagal Menolak Berkas"
+        message={rejectErr}
+        tone="danger"
+      />
     </DashboardLayout>
   );
 }

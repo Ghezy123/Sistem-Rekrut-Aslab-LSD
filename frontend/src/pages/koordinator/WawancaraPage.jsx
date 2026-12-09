@@ -9,9 +9,17 @@ import {
   BookOpen,
   CheckCircle2,
   Users,
+  MessageSquare,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
-import { StatusBadge, Modal, Avatar, EmptyState } from '../../components/UI';
+import {
+  StatusBadge,
+  Modal,
+  ConfirmModal,
+  AlertPopupModal,
+  Avatar,
+  EmptyState,
+} from '../../components/UI';
 import ScheduleCompareModal, {
   getEarliestUpgradingMs,
   isModifiedAfterUpgrading,
@@ -57,6 +65,7 @@ export default function WawancaraPage() {
     loading,
     setInterviewSchedule,
     setInterviewStatus,
+    saveApplicationFeedback,
   } = useApp();
 
   const [query, setQuery] = useState('');
@@ -71,11 +80,18 @@ export default function WawancaraPage() {
     jamSelesai: '10:00',
     ruang: 'Lab System Development',
     pewawancaraIds: [],
+    feedbackWawancara: '',
   });
   const [ivConflicts, setIvConflicts] = useState([]);
+  const [confirmConflictOpen, setConfirmConflictOpen] = useState(false);
   const [ivErr, setIvErr] = useState('');
   const [savingIv, setSavingIv] = useState(false);
   const savingIvRef = useRef(false);
+
+  const [feedbackModal, setFeedbackModal] = useState(null);
+  const [feedbackText, setFeedbackText] = useState('');
+  const [savingFeedback, setSavingFeedback] = useState(false);
+  const savingFeedbackRef = useRef(false);
 
   const [compareModal, setCompareModal] = useState(null);
 
@@ -87,7 +103,10 @@ export default function WawancaraPage() {
     setFilter('Semua');
     setIvModal(null);
     setIvConflicts([]);
+    setConfirmConflictOpen(false);
     setIvErr('');
+    setFeedbackModal(null);
+    setFeedbackText('');
     setCompareModal(null);
   }, [selectedPeriodId]);
 
@@ -132,12 +151,14 @@ export default function WawancaraPage() {
       : [];
     setIvErr('');
     setIvConflicts([]);
+    setConfirmConflictOpen(false);
     setIvForm({
       tanggal: isValidIsoDate(existing?.tanggal) ? existing.tanggal : todayWib,
       jamMulai,
       jamSelesai,
       ruang: existing?.ruang || 'Lab System Development',
       pewawancaraIds: existingIds,
+      feedbackWawancara: app.feedbackWawancara || '',
     });
     setIvModal(app);
   };
@@ -154,6 +175,39 @@ export default function WawancaraPage() {
     });
     setIvConflicts([]);
     if (ivErr) setIvErr('');
+  };
+
+  const submitInterviewPayload = async (forceConfirm = false) => {
+    if (!ivModal || savingIvRef.current || savingIv) return;
+    savingIvRef.current = true;
+    setSavingIv(true);
+    setIvErr('');
+    try {
+      const res = await setInterviewSchedule(ivModal.id, {
+        tanggal: ivForm.tanggal,
+        jamMulai: ivForm.jamMulai,
+        jamSelesai: ivForm.jamSelesai,
+        ruang: ivForm.ruang.trim(),
+        pewawancaraIds: ivForm.pewawancaraIds,
+        feedbackWawancara: ivForm.feedbackWawancara.trim(),
+        confirmConflict: forceConfirm,
+      });
+      if (!res.ok) {
+        if (res.code === 'OVERRIDE_REASON_REQUIRED' && Array.isArray(res.details)) {
+          setIvConflicts(res.details);
+          setConfirmConflictOpen(true);
+          return;
+        }
+        setIvErr(res.error);
+        return;
+      }
+      setConfirmConflictOpen(false);
+      setIvModal(null);
+      setIvConflicts([]);
+    } finally {
+      savingIvRef.current = false;
+      setSavingIv(false);
+    }
   };
 
   const handleSaveInterview = async (e) => {
@@ -174,30 +228,25 @@ export default function WawancaraPage() {
     if (ivForm.pewawancaraIds.length === 0) {
       return setIvErr('Pilih minimal 1 pewawancara dari daftar Koordinator/Asisten Lab.');
     }
+    await submitInterviewPayload(false);
+  };
 
-    savingIvRef.current = true;
-    setSavingIv(true);
-    setIvErr('');
+  const handleSaveFeedback = async (e) => {
+    e.preventDefault();
+    if (!feedbackModal || savingFeedbackRef.current || savingFeedback) return;
+    savingFeedbackRef.current = true;
+    setSavingFeedback(true);
     try {
-      const res = await setInterviewSchedule(ivModal.id, {
-        tanggal: ivForm.tanggal,
-        jamMulai: ivForm.jamMulai,
-        jamSelesai: ivForm.jamSelesai,
-        ruang: ivForm.ruang.trim(),
-        pewawancaraIds: ivForm.pewawancaraIds,
-        confirmConflict: ivConflicts.length > 0,
+      const res = await saveApplicationFeedback(feedbackModal.id, {
+        feedbackWawancara: feedbackText.trim(),
       });
-      if (!res.ok) {
-        if (res.code === 'OVERRIDE_REASON_REQUIRED' && Array.isArray(res.details)) {
-          setIvConflicts(res.details);
-        }
-        return setIvErr(res.error);
+      if (res?.ok) {
+        setFeedbackModal(null);
+        setFeedbackText('');
       }
-      setIvModal(null);
-      setIvConflicts([]);
     } finally {
-      savingIvRef.current = false;
-      setSavingIv(false);
+      savingFeedbackRef.current = false;
+      setSavingFeedback(false);
     }
   };
 
@@ -384,6 +433,27 @@ export default function WawancaraPage() {
                               </button>
                               <button
                                 type="button"
+                                disabled={isPeriodLocked || loading}
+                                onClick={() => {
+                                  setFeedbackText(item.feedbackWawancara || '');
+                                  setFeedbackModal(item);
+                                }}
+                                title={
+                                  item.feedbackWawancara
+                                    ? `Catatan internal: ${item.feedbackWawancara}`
+                                    : 'Tambah catatan internal wawancara'
+                                }
+                                className={`btn-outline w-9 px-0 ${
+                                  item.feedbackWawancara
+                                    ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                                    : ''
+                                }`}
+                                aria-label={`Catatan wawancara ${item.nama}`}
+                              >
+                                <MessageSquare className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
                                 disabled={schedDisabled}
                                 onClick={() => openInterviewModal(item)}
                                 className="btn-action"
@@ -520,16 +590,6 @@ export default function WawancaraPage() {
         title={`Jadwal Wawancara · ${ivModal?.nama || ''}`}
       >
         <form onSubmit={handleSaveInterview} className="space-y-4" noValidate>
-          {ivErr && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
-            >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{ivErr}</span>
-            </div>
-          )}
-
           <div>
             <label htmlFor="iv-tgl" className="mb-1.5 block text-xs font-semibold">
               Tanggal
@@ -672,6 +732,22 @@ export default function WawancaraPage() {
             </div>
           )}
 
+          <div>
+            <label htmlFor="iv-fb" className="mb-1.5 block text-xs font-semibold">
+              Catatan / Feedback Internal Koordinator (Opsional)
+            </label>
+            <textarea
+              id="iv-fb"
+              rows={2}
+              maxLength={500}
+              disabled={savingIv}
+              value={ivForm.feedbackWawancara}
+              onChange={(e) => setIvForm({ ...ivForm, feedbackWawancara: e.target.value })}
+              placeholder="Catatan internal hasil wawancara (tidak tampil ke mahasiswa)."
+              className="input-field"
+            />
+          </div>
+
           <div className="modal-footer">
             <button
               type="button"
@@ -682,11 +758,79 @@ export default function WawancaraPage() {
               Batal
             </button>
             <button type="submit" disabled={savingIv} className="btn-primary w-full sm:w-auto">
-              {savingIv
-                ? 'Menyimpan…'
-                : ivConflicts.length > 0
-                ? 'Tetap Simpan'
-                : 'Simpan Jadwal'}
+              {savingIv ? 'Menyimpan…' : 'Simpan Jadwal'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmModal
+        open={confirmConflictOpen}
+        onClose={() => setConfirmConflictOpen(false)}
+        onConfirm={() => submitInterviewPayload(true)}
+        tone="warning"
+        title="Jadwal Wawancara Bentrok"
+        message={
+          <div className="space-y-2.5">
+            <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">
+              Ditemukan {ivConflicts.length} bentrok jadwal pada slot yang dipilih. Tetap jadwalkan wawancara ini?
+            </p>
+            <ul className="max-h-40 space-y-1 overflow-y-auto rounded-xl border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] p-3 text-[11px] text-[var(--status-warn-fg)]">
+              {ivConflicts.map((c, idx) => (
+                <li key={idx}>• {c.detail || c.label}</li>
+              ))}
+            </ul>
+          </div>
+        }
+        confirmLabel="Tetap Jadwalkan"
+      />
+
+      <AlertPopupModal
+        open={Boolean(ivErr)}
+        onClose={() => setIvErr('')}
+        title="Perhatian"
+        message={ivErr}
+        tone="danger"
+      />
+
+      <Modal
+        open={Boolean(feedbackModal)}
+        onClose={() => {
+          if (savingFeedback) return;
+          setFeedbackModal(null);
+        }}
+        title={`Feedback Wawancara · ${feedbackModal?.nama || ''}`}
+      >
+        <form onSubmit={handleSaveFeedback} className="space-y-4">
+          <p className="text-xs text-[var(--ink-secondary)]">
+            Catatan internal hasil wawancara sebagai pertimbangan kelulusan (tidak tampil ke mahasiswa).
+          </p>
+          <div>
+            <label htmlFor="fb-iv-text" className="mb-1.5 block text-xs font-semibold">
+              Catatan / Feedback Internal
+            </label>
+            <textarea
+              id="fb-iv-text"
+              rows={3}
+              maxLength={500}
+              disabled={savingFeedback}
+              value={feedbackText}
+              onChange={(e) => setFeedbackText(e.target.value)}
+              placeholder="Contoh: Komunikasi baik, penguasaan materi kuat."
+              className="input-field"
+            />
+          </div>
+          <div className="modal-footer">
+            <button
+              type="button"
+              disabled={savingFeedback}
+              onClick={() => setFeedbackModal(null)}
+              className="btn-outline w-full sm:w-auto"
+            >
+              Batal
+            </button>
+            <button type="submit" disabled={savingFeedback} className="btn-primary w-full sm:w-auto">
+              {savingFeedback ? 'Menyimpan…' : 'Simpan Catatan'}
             </button>
           </div>
         </form>

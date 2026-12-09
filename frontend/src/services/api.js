@@ -1029,6 +1029,8 @@ export const api = {
         upgradingRes,
         interviewersRes,
         criteriaRes,
+        courseDocsRes,
+        courseApprovalsRes,
       ] = await Promise.all([
         http.get('/periods'),
         http.get('/semesters'),
@@ -1057,6 +1059,12 @@ export const api = {
         actor.role === 'koordinator' ? http.get('/interviewers').catch(() => []) : Promise.resolve([]),
         ['koordinator', 'kepala'].includes(actor.role)
           ? http.get(`/criteria${pQs}`).catch(() => [])
+          : Promise.resolve([]),
+        ['koordinator', 'kepala'].includes(actor.role)
+          ? http.get(`/course-documents${sQs}`).catch(() => [])
+          : Promise.resolve([]),
+        ['koordinator', 'kepala'].includes(actor.role)
+          ? http.get(`/course-approvals${sQs}`).catch(() => [])
           : Promise.resolve([]),
       ]);
 
@@ -1098,6 +1106,8 @@ export const api = {
       const rawUpgrading = unwrap(upgradingRes);
       const rawInterviewers = unwrap(interviewersRes);
       const rawCriteria = unwrap(criteriaRes);
+      const rawCourseDocs = unwrap(courseDocsRes);
+      const rawCourseApprovals = unwrap(courseApprovalsRes);
 
       return {
         resolvedPeriodId,
@@ -1122,6 +1132,8 @@ export const api = {
           resolvedPeriodId && Array.isArray(rawCriteria)
             ? rawCriteria.filter((c) => !c.periodeId || c.periodeId === resolvedPeriodId)
             : [],
+        courseDocuments: Array.isArray(rawCourseDocs) ? rawCourseDocs : [],
+        courseApprovals: Array.isArray(rawCourseApprovals) ? rawCourseApprovals : [],
         pengesahan:
           rawApproval && typeof rawApproval === 'object'
             ? { ...DEFAULT_APPROVAL, ...rawApproval }
@@ -2363,16 +2375,18 @@ export const api = {
   },
 
   /* ---------------- KOORDINATOR: VERIFY & SCHEDULE (FR-06, P2) ---------------- */
-  async verifyApplication(appId, statusBerkas, catatanBerkas = '', actor) {
+  async verifyApplication(appId, statusBerkas, catatanBerkas = '', actor, feedbackBerkas = undefined) {
     if (!ALLOWED_BERKAS_STATUS_INPUT.includes(statusBerkas)) {
       throw new Error('Status verifikasi harus Terverifikasi atau Tidak Lolos.');
     }
     const cleanNote = statusBerkas === 'Terverifikasi' ? '' : sanitizeText(catatanBerkas, 200);
+    const cleanFeedback = feedbackBerkas !== undefined ? sanitizeText(feedbackBerkas, 500) : undefined;
 
     if (IS_REMOTE_API) {
       const res = await http.patch(`/applications/${enc(appId)}/verify`, {
         statusBerkas,
         catatanBerkas: cleanNote,
+        ...(cleanFeedback !== undefined ? { feedbackBerkas: cleanFeedback } : {}),
       });
       return res?.data ?? res;
     }
@@ -2448,6 +2462,9 @@ export const api = {
         ? schedule.pewawancaraIds.filter(Boolean)
         : [],
       confirmConflict: schedule?.confirmConflict === true ? true : undefined,
+      ...(schedule?.feedbackWawancara !== undefined
+        ? { feedbackWawancara: sanitizeText(schedule.feedbackWawancara, 500) }
+        : {}),
       status:
         schedule?.status === 'Lolos'
           ? 'Lolos'
@@ -3563,5 +3580,90 @@ export const api = {
       n.targetUserId === realActor.id || n.targetRole === realActor.role ? { ...n, read: true } : n
     );
     writeLocalDb(db);
+  },
+
+  /* ---------------- INTERNAL FEEDBACK, COURSE DOCS & APPROVALS, OCR KRS ---------------- */
+  async saveApplicationFeedback(appId, { feedbackBerkas, feedbackWawancara }) {
+    if (IS_REMOTE_API) {
+      const res = await http.patch(`/applications/${enc(appId)}/feedback`, {
+        ...(feedbackBerkas !== undefined ? { feedbackBerkas: sanitizeText(feedbackBerkas, 500) } : {}),
+        ...(feedbackWawancara !== undefined
+          ? { feedbackWawancara: sanitizeText(feedbackWawancara, 500) }
+          : {}),
+      });
+      return res?.data ?? res;
+    }
+    throw new Error('Fitur ini memerlukan server backend aktif.');
+  },
+
+  async uploadCourseDocument({ semesterId, kodeMk, mataKuliah, docType, file }) {
+    if (IS_REMOTE_API) {
+      const fd = new FormData();
+      if (semesterId) fd.append('semesterId', semesterId);
+      fd.append('kodeMk', kodeMk || '');
+      fd.append('mataKuliah', mataKuliah || '');
+      fd.append('docType', docType);
+      fd.append('file', file);
+      const res = await http.post('/course-documents', fd, { timeout: 60000 });
+      return res?.data ?? res;
+    }
+    throw new Error('Fitur upload dokumen praktikum memerlukan server backend aktif.');
+  },
+
+  async loadCourseDocumentBlob(docId) {
+    if (IS_REMOTE_API) {
+      return http.blob(`/course-documents/${enc(docId)}/file`, { timeout: 60000 });
+    }
+    throw new Error('Fitur ini memerlukan server backend aktif.');
+  },
+
+  async deleteCourseDocument(docId) {
+    if (IS_REMOTE_API) {
+      return http.delete(`/course-documents/${enc(docId)}`);
+    }
+    throw new Error('Fitur ini memerlukan server backend aktif.');
+  },
+
+  async approveCourse({ semesterId, kodeMk, mataKuliah }) {
+    if (IS_REMOTE_API) {
+      const res = await http.post('/course-approvals/approve', { semesterId, kodeMk, mataKuliah });
+      return res?.data ?? res;
+    }
+    throw new Error('Fitur ini memerlukan server backend aktif.');
+  },
+
+  async reviseCourse({ semesterId, kodeMk, mataKuliah, catatanRevisi }) {
+    if (IS_REMOTE_API) {
+      const res = await http.post('/course-approvals/revise', {
+        semesterId,
+        kodeMk,
+        mataKuliah,
+        catatanRevisi: sanitizeText(catatanRevisi, 500),
+      });
+      return res?.data ?? res;
+    }
+    throw new Error('Fitur ini memerlukan server backend aktif.');
+  },
+
+  async clearCourseRevision({ semesterId, kodeMk, mataKuliah }) {
+    if (IS_REMOTE_API) {
+      const res = await http.post('/course-approvals/clear-revision', {
+        semesterId,
+        kodeMk,
+        mataKuliah,
+      });
+      return res?.data ?? res;
+    }
+    throw new Error('Fitur ini memerlukan server backend aktif.');
+  },
+
+  async scanKrsFile(file) {
+    if (IS_REMOTE_API) {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await http.post('/ocr/krs', fd, { omitAuth: true, timeout: 45000 });
+      return res?.schedules ?? res?.data?.schedules ?? [];
+    }
+    throw new Error('Fitur Scan KRS OCR memerlukan server backend aktif.');
   },
 };
