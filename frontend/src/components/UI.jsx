@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   AlertCircle,
   Shield,
-  Loader2,
   ChevronRight,
   CalendarDays,
 } from 'lucide-react';
@@ -221,15 +220,6 @@ export function EmptyState({ title, description, action }) {
         </p>
       )}
       {action && <div className="mt-4">{action}</div>}
-    </div>
-  );
-}
-
-export function LoadingSpinner({ label = 'Memuat…' }) {
-  return (
-    <div className="flex min-h-[200px] items-center justify-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
-      <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-primary)]" />
-      <span>{label}</span>
     </div>
   );
 }

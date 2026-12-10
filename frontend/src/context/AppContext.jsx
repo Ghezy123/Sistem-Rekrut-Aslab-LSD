@@ -13,12 +13,6 @@ export function formatTimeDisplay(start, end) {
   return `${fmt(start)}–${fmt(end)}`;
 }
 
-export function durationHours(start, end) {
-  const diff = timeToMinutes(end) - timeToMinutes(start);
-  if (Number.isNaN(diff) || diff <= 0) return 0;
-  return diff / 60;
-}
-
 export function formatHours(value) {
   const num = Number(value) || 0;
   return new Intl.NumberFormat('id-ID', {
@@ -129,12 +123,6 @@ export function AppProvider({ children }) {
   const [courseDocuments, setCourseDocuments] = useState([]);
   const [courseApprovals, setCourseApprovals] = useState([]);
   const [pengesahan, setPengesahan] = useState(EMPTY_APPROVAL);
-  const [honorariumConfig, setHonorariumConfig] = useState({
-    tarifPerSks: 50000,
-    tarifPerPertemuan: 50000,
-    tarifPerJam: 50000,
-    pertemuanPerSemester: 1,
-  });
   const [hasilDiumumkan, setHasilDiumumkan] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
@@ -190,12 +178,6 @@ export function AppProvider({ children }) {
     setCourseDocuments([]);
     setCourseApprovals([]);
     setPengesahan(EMPTY_APPROVAL);
-    setHonorariumConfig({
-      tarifPerSks: 50000,
-      tarifPerPertemuan: 50000,
-      tarifPerJam: 50000,
-      pertemuanPerSemester: 1,
-    });
     setHasilDiumumkan(false);
     setNotifications([]);
     setAuditLogs([]);
@@ -234,7 +216,6 @@ export function AppProvider({ children }) {
       setCourseDocuments(state.courseDocuments || []);
       setCourseApprovals(state.courseApprovals || []);
       setPengesahan(state.pengesahan);
-      setHonorariumConfig(state.honorariumConfig);
       setHasilDiumumkan(state.hasilDiumumkan);
       setNotifications(state.notifications);
       setAuditLogs(state.auditLogs);
@@ -698,27 +679,6 @@ export function AppProvider({ children }) {
     }
   };
 
-  const updateClassAssistantSks = async (classId, userId, sksAktual) => {
-    try {
-      const updated = await api.updateClassAssistantSks(
-        classId,
-        userId,
-        sksAktual,
-        currentUserRef.current
-      );
-      if (updated?.id) {
-        setClasses((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-      }
-      await refreshWorkspace();
-      showToast('SKS asisten diperbarui.');
-      return { ok: true, data: updated };
-    } catch (err) {
-      const msg = err?.message || 'Gagal memperbarui SKS asisten.';
-      showToast(msg, 'error');
-      return { ok: false, error: msg };
-    }
-  };
-
   /* ---------------- APPLICATIONS & REAL PDF FILES ---------------- */
   const submitPendaftaran = async (payload) => {
     try {
@@ -1092,56 +1052,6 @@ export function AppProvider({ children }) {
     }
   };
 
-  /* ---------------- APPROVAL & HONORARIUM (PER SEMESTER) ---------------- */
-  const approveAllSchedules = async () => {
-    try {
-      await api.approveSchedules(currentUser, selectedSemesterIdRef.current);
-      await refreshWorkspace();
-      showToast('Daftar asisten semester resmi disahkan.');
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: err?.message || 'Gagal mengesahkan jadwal.' };
-    }
-  };
-
-  const requestScheduleRevision = async (catatan) => {
-    try {
-      await api.reviseSchedules(catatan, currentUser, selectedSemesterIdRef.current);
-      await refreshWorkspace();
-      showToast('Daftar dikembalikan untuk revisi.', 'warning');
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: err.message };
-    }
-  };
-
-  const clearScheduleRevision = async () => {
-    try {
-      await api.clearRevision(currentUser, selectedSemesterIdRef.current);
-      await refreshWorkspace();
-      showToast('Catatan revisi dibatalkan.');
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: err?.message || 'Gagal membatalkan revisi.' };
-    }
-  };
-
-  const updateTarifHonorarium = async (tarifPerSks) => {
-    try {
-      await api.updateHonorariumConfig(
-        { tarifPerSks },
-        currentUser,
-        selectedSemesterIdRef.current
-      );
-      await refreshWorkspace();
-      showToast('Tarif honorarium diperbarui.');
-      return { ok: true };
-    } catch (err) {
-      showToast(err.message, 'error');
-      return { ok: false, error: err.message };
-    }
-  };
-
   const markNotificationsRead = async () => {
     if (!currentUser || unreadNotifCount === 0 || markingNotifRef.current) return;
     const targetIds = new Set(notifications.filter((n) => !n.read).map((n) => n.id));
@@ -1161,7 +1071,6 @@ export function AppProvider({ children }) {
   return (
     <AppContext.Provider
       value={{
-        isRemoteApi: api.isRemote,
         initializing,
         loading,
         syncError,
@@ -1194,19 +1103,6 @@ export function AppProvider({ children }) {
         isCurrentUserAslab,
         hasilDiumumkan,
         pengesahan,
-        tarifPerSks:
-          honorariumConfig.tarifPerSks ??
-          honorariumConfig.tarifPerPertemuan ??
-          honorariumConfig.tarifPerJam,
-        tarifPerPertemuan:
-          honorariumConfig.tarifPerSks ??
-          honorariumConfig.tarifPerPertemuan ??
-          honorariumConfig.tarifPerJam,
-        tarifPerJam:
-          honorariumConfig.tarifPerSks ??
-          honorariumConfig.tarifPerPertemuan ??
-          honorariumConfig.tarifPerJam,
-        pertemuanPerSemester: honorariumConfig.pertemuanPerSemester ?? 1,
         notifications,
         unreadNotifCount,
         markNotificationsRead,
@@ -1237,7 +1133,6 @@ export function AppProvider({ children }) {
         saveClass,
         deleteClass,
         setClassCompleted,
-        updateClassAssistantSks,
         submitPendaftaran,
         loadPdfBlob,
         verifyBerkas,
@@ -1264,10 +1159,6 @@ export function AppProvider({ children }) {
         getClassCandidates,
         assignClassAssistant,
         removeClassAssistant,
-        approveAllSchedules,
-        requestScheduleRevision,
-        clearScheduleRevision,
-        updateTarifHonorarium,
       }}
     >
       {children}

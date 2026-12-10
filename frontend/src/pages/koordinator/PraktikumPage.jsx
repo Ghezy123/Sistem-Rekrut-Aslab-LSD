@@ -965,15 +965,7 @@ export default function PraktikumPage() {
         title={classForm.id ? 'Edit Jadwal Praktikum' : 'Tambah Jadwal Praktikum'}
       >
         <form onSubmit={handleSaveClass} className="space-y-4" noValidate>
-          {classErr && (
-            <div
-              role="alert"
-              className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{classErr}</span>
-            </div>
-          )}
+          {classErr ? null : null}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-[110px_1fr_76px]">
             <div>
               <label htmlFor="m-cls-kode" className="mb-1.5 block text-xs font-semibold">
@@ -1224,15 +1216,7 @@ export default function PraktikumPage() {
         title={semesterForm.id ? 'Edit Semester' : 'Mulai Semester Baru'}
       >
         <form onSubmit={handleSaveSemester} className="space-y-4" noValidate>
-          {semesterErr && (
-            <div
-              role="alert"
-              className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{semesterErr}</span>
-            </div>
-          )}
+          {semesterErr ? null : null}
 
           {semesterForm.useCustomName ? (
             <div>

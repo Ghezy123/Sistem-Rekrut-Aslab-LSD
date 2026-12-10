@@ -11,12 +11,6 @@
 
 export const MAX_CRITERIA = 10;
 
-export const DEFAULT_CRITERIA_TEMPLATE = [
-  { kode: 'C1', nama: 'Wawancara', tipe: 'benefit', bobot: 34, nilaiMaks: 100, urutan: 1 },
-  { kode: 'C2', nama: 'Latihan', tipe: 'benefit', bobot: 33, nilaiMaks: 100, urutan: 2 },
-  { kode: 'C3', nama: 'Tugas Besar', tipe: 'benefit', bobot: 33, nilaiMaks: 100, urutan: 3 },
-];
-
 export function distributeEqualWeights(count) {
   const n = Math.max(1, Math.min(MAX_CRITERIA, Math.floor(Number(count) || 1)));
   const base = Math.floor(100 / n);

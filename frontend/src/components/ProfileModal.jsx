@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Camera, Loader2, Trash2 } from 'lucide-react';
-import { Avatar, Modal } from './UI';
+import { Camera, Loader2, Trash2 } from 'lucide-react';
+import { AlertPopupModal, Avatar, Modal } from './UI';
 import AvatarCropModal from './AvatarCropModal';
 import { useApp } from '../context/AppContext';
 import {
@@ -157,15 +157,7 @@ export default function ProfileModal({ open, onClose }) {
     <>
       <Modal open={open} onClose={anyBusy ? () => {} : onClose} title="Pengaturan Akun">
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-          {error && (
-            <div
-              role="alert"
-              className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
+          {error ? null : null}
 
           {/* Foto Profil */}
           <div className="flex flex-wrap items-center gap-3.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3.5">
@@ -340,6 +332,14 @@ export default function ProfileModal({ open, onClose }) {
         busy={avatarBusy}
         onClose={() => !avatarBusy && setCropFile(null)}
         onConfirm={handleConfirmCrop}
+      />
+
+      <AlertPopupModal
+        open={Boolean(error)}
+        onClose={() => setError('')}
+        title="Perhatian"
+        message={error}
+        tone="danger"
       />
     </>
   );

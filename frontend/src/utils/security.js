@@ -17,8 +17,6 @@ export const VALID_DOC_TYPES = ['cv', 'transkrip'];
 
 const HUMAN_NAME_RE = /^(?=(?:.*[\p{L}]){2,})[\p{L}\s.,'-]{2,80}$/u;
 const UNAND_NIM_RE = /^\d{10}$/;
-const VIRTUAL_ROOM_RE =
-  /\b(online|zoom|google\s*meet|gmeet|discord|ms\s*teams|teams|daring|virtual|meet\.google)\b/i;
 
 const WINDOWS_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\s*\.|\s*$)/i;
 
@@ -367,15 +365,6 @@ export function formatShortDateId(isoDate) {
   }).format(dt);
 }
 
-export function isVirtualRoom(room) {
-  return typeof room === 'string' && VIRTUAL_ROOM_RE.test(room.trim());
-}
-
-export function formatJamRangeWib(jamMulai, jamSelesai) {
-  if (!jamMulai || !jamSelesai) return '';
-  return `${jamMulai.replace(':', '.')}–${jamSelesai.replace(':', '.')} WIB`;
-}
-
 export function isValidRole(role) {
   return VALID_ROLES.includes(role);
 }
@@ -614,7 +603,7 @@ export function downloadCsvFile(filename, csvLines) {
 export const ROLE_PERMISSIONS = {
   mahasiswa: ['pendaftaran:submit', 'wawancara:confirm', 'jadwal:select'],
   koordinator: ['master:manage', 'berkas:verify', 'nilai:manage', 'jadwal:select'],
-  kepala: ['pengesahan:manage', 'honorarium:manage', 'audit:read'],
+  kepala: ['pengesahan:manage', 'audit:read'],
   admin: ['users:manage', 'audit:read'],
 };
 

@@ -13,7 +13,6 @@ import {
   collectClassAvatarPaths,
   computeAslabIds,
   DEFAULT_APPROVAL,
-  DEFAULT_HONOR,
   enforceRateLimit,
   fetchActiveSemesterIds,
   fetchApplicationById,
@@ -34,7 +33,6 @@ import {
   mapCourseApproval,
   mapCourseDocument,
   mapCriterion,
-  mapHonor,
   mapPeriod,
   mapSemester,
   mapUpgradingSchedule,
@@ -1381,6 +1379,7 @@ async function handleRequest(req: Request): Promise<Response> {
     if (delErr) throwPgError(delErr);
     if (!deleted || deleted.length === 0) throw new HttpError('Akun tidak ditemukan.', 404);
 
+    await cleanupUserFromUnfinalizedInterviews(db, targetId);
     await pushAudit(db, actor, 'Hapus Akun', `${target.nama} (${target.role})`, 'Dihapus');
     await Promise.all([removeStoragePaths(db, paths), removeAvatarPaths(db, [target.avatar_path])]);
     return noContentResponse(origin);
@@ -1903,7 +1902,7 @@ async function handleRequest(req: Request): Promise<Response> {
         db
           .from('classes')
           .select(
-            'id, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, sks, class_assistants ( user_id, assigned_at, sks_aktual, users ( id, nim_nip, nama, role, status, avatar_path ) )'
+            'id, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, sks, class_assistants ( user_id, assigned_at, users ( id, nim_nip, nama, role, status, avatar_path ) )'
           )
           .eq('semester_id', cls.semester_id)
           .limit(300),
@@ -1948,8 +1947,6 @@ async function handleRequest(req: Request): Promise<Response> {
         const u = Array.isArray(ca.users) ? ca.users[0] : ca.users;
         const uid = String(ca.user_id || u?.id || '');
         if (!uid) continue;
-        const hasOv = ca.sks_aktual !== null && ca.sks_aktual !== undefined;
-        const effSks = hasOv ? Math.max(1, Math.min(pcSks, Number(ca.sks_aktual) || pcSks)) : pcSks;
         const entry = loadMap.get(uid) || {
           classCount: 0,
           totalSks: 0,
@@ -1957,15 +1954,13 @@ async function handleRequest(req: Request): Promise<Response> {
           otherClasses: [],
         };
         entry.classCount += 1;
-        entry.totalSks += effSks;
+        entry.totalSks += pcSks;
         entry.totalMinutes += dur;
         if (pc.id === cls.id) {
           assignedIdSet.add(uid);
           if (u) {
             currentAssignedRaw.push({
               assigned_at: ca.assigned_at || '',
-              sksAktual: effSks,
-              isCustomSks: hasOv && effSks !== clsSks,
               u,
             });
           }
@@ -2044,10 +2039,10 @@ async function handleRequest(req: Request): Promise<Response> {
       return { scheduleCount: list.length, hasKuliahConflict: hits.length > 0, detail };
     };
 
-    const assigned = currentAssignedRaw.map(({ u, sksAktual, isCustomSks }) => {
+    const assigned = currentAssignedRaw.map(({ u }) => {
       const load = loadMap.get(u.id) || {
         classCount: 1,
-        totalSks: sksAktual,
+        totalSks: clsSks,
         totalMinutes: 0,
         otherClasses: [],
       };
@@ -2065,8 +2060,6 @@ async function handleRequest(req: Request): Promise<Response> {
         role: u.role || 'mahasiswa',
         roleLabel: u.role === 'koordinator' ? 'Koordinator Lab' : 'Asisten Lab',
         status: u.status || 'Aktif',
-        sksAktual,
-        isCustomSks,
         classCount: load.classCount,
         totalSks: load.totalSks,
         totalMinutes: load.totalMinutes,
@@ -2182,30 +2175,6 @@ async function handleRequest(req: Request): Promise<Response> {
     });
     if (error) throwPgError(error);
     return jsonResponse(origin, await fetchClassById(db, updatedClassId), 201);
-  }
-
-  const classAssistantSksMatch = path.match(/^\/classes\/([^/]+)\/assistants\/([^/]+)\/sks$/);
-  if (classAssistantSksMatch && method === 'PATCH') {
-    const { user: actor } = await requireAuth(req, ['koordinator']);
-    const classId = assertUuidParam(classAssistantSksMatch[1], 'ID jadwal');
-    await assertClassCourseNotApproved(db, classId);
-    const targetUserId = assertUuidParam(classAssistantSksMatch[2], 'ID asisten');
-    const body = await readJsonBody(req);
-    const rawSks = body.sksAktual;
-    const sksAktual =
-      rawSks === null || rawSks === undefined || rawSks === ''
-        ? null
-        : parseStrictInt(rawSks, 1, 6, 'SKS aktual harus bilangan bulat antara 1 hingga 6.');
-    const { data: updatedClassId, error } = await db.rpc('update_class_assistant_sks', {
-      p_class_id: classId,
-      p_user_id: targetUserId,
-      p_sks_aktual: sksAktual,
-      p_actor_id: actor.id,
-      p_actor_name: actor.nama,
-      p_actor_role: actor.role,
-    });
-    if (error) throwPgError(error);
-    return jsonResponse(origin, await fetchClassById(db, updatedClassId));
   }
 
   const classAssistantUserMatch = path.match(/^\/classes\/([^/]+)\/assistants\/([^/]+)$/);
@@ -3620,7 +3589,7 @@ async function handleRequest(req: Request): Promise<Response> {
     return noContentResponse(origin);
   }
 
-  /* 6. APPROVALS & HONORARIUM (SEMESTER-SCOPED) */
+  /* 6. APPROVALS (SEMESTER-SCOPED) */
   if (method === 'GET' && path === '/approvals/current') {
     const { user: actor } = await requireAuth(req);
     const requestedSid = url.searchParams.get('semesterId') ?? url.searchParams.get('periodeId');
@@ -3638,143 +3607,6 @@ async function handleRequest(req: Request): Promise<Response> {
       return jsonResponse(origin, { ...mapped, status: 'Menunggu Pengesahan', catatanRevisi: '' });
     }
     return jsonResponse(origin, mapped);
-  }
-
-  if (method === 'POST' && path === '/approvals/approve') {
-    const { user: actor } = await requireAuth(req, ['kepala']);
-    const body = await readJsonBody(req);
-    const rawSid = body.semesterId ?? body.periodeId;
-    const targetSid = await resolveSemesterId(
-      db,
-      rawSid === undefined || rawSid === null ? null : String(rawSid)
-    );
-    if (!targetSid) throw new HttpError('Belum ada semester praktikum.', 422);
-
-    const { data, error } = await db.rpc('approve_semester_schedules', {
-      p_semester_id: targetSid,
-      p_actor_id: actor.id,
-      p_actor_name: actor.nama,
-      p_actor_role: actor.role,
-      p_tanggal: formatDateId(),
-    });
-    if (error) throwPgError(error);
-    return jsonResponse(origin, data);
-  }
-
-  if (method === 'POST' && path === '/approvals/revise') {
-    const { user: actor } = await requireAuth(req, ['kepala']);
-    const body = await readJsonBody(req);
-    const clean = sanitizeText(body.catatan, 240);
-    if (!clean) throw new HttpError('Catatan revisi wajib diisi.', 400);
-
-    const rawSid = body.semesterId ?? body.periodeId;
-    const targetSid = await resolveSemesterId(
-      db,
-      rawSid === undefined || rawSid === null ? null : String(rawSid)
-    );
-    if (!targetSid) throw new HttpError('Belum ada semester praktikum.', 422);
-
-    // Atomic RPC + trg_guard_approved_period_immutable (eliminates C-01 TOCTOU race!)
-    const { data, error } = await db.rpc('revise_semester_schedules', {
-      p_semester_id: targetSid,
-      p_catatan: clean,
-      p_actor_id: actor.id,
-      p_actor_name: actor.nama,
-      p_actor_role: actor.role,
-    });
-    if (error) throwPgError(error);
-    return jsonResponse(origin, data);
-  }
-
-  if (method === 'POST' && path === '/approvals/clear-revision') {
-    const { user: actor } = await requireAuth(req, ['kepala']);
-    const body = await readJsonBody(req);
-    const rawSid = body.semesterId ?? body.periodeId;
-    const targetSid = await resolveSemesterId(
-      db,
-      rawSid === undefined || rawSid === null ? null : String(rawSid)
-    );
-    if (!targetSid) throw new HttpError('Belum ada semester praktikum.', 422);
-
-    const { data, error } = await db.rpc('clear_semester_revision', {
-      p_semester_id: targetSid,
-      p_actor_id: actor.id,
-      p_actor_name: actor.nama,
-      p_actor_role: actor.role,
-    });
-    if (error) throwPgError(error);
-    return jsonResponse(origin, data);
-  }
-
-  if (method === 'GET' && path === '/honorarium/config') {
-    await requireAuth(req, ['kepala']);
-    const requestedSid = url.searchParams.get('semesterId') ?? url.searchParams.get('periodeId');
-    const targetSid = await resolveSemesterId(db, requestedSid);
-    if (!targetSid) return jsonResponse(origin, { ...DEFAULT_HONOR });
-
-    const { data, error } = await db
-      .from('honorarium_configs')
-      .select('tarif_per_sks, pertemuan_per_semester')
-      .eq('semester_id', targetSid)
-      .maybeSingle();
-    if (error) throwPgError(error);
-    return jsonResponse(origin, mapHonor(data));
-  }
-
-  if (method === 'PUT' && path === '/honorarium/tariff') {
-    const { user: actor } = await requireAuth(req, ['kepala']);
-    const body = await readJsonBody(req);
-    const rawTarif = body.tarifPerSks ?? body.tarifPerPertemuan ?? body.tarifPerJam;
-    const numTarif = parseStrictInt(
-      rawTarif,
-      1,
-      10_000_000,
-      'Tarif per SKS harus bilangan bulat Rp 1 hingga Rp 10.000.000.'
-    );
-
-    const rawSid = body.semesterId ?? body.periodeId;
-    const targetSid = await resolveSemesterId(
-      db,
-      rawSid === undefined || rawSid === null ? null : String(rawSid)
-    );
-    if (!targetSid) throw new HttpError('Belum ada semester praktikum.', 422);
-    if (!(await isSemesterApproved(db, targetSid))) {
-      throw new HttpError(
-        'Sahkan daftar asisten semester ini terlebih dahulu sebelum mengatur honorarium.',
-        422
-      );
-    }
-
-    const { data: prev, error: prevErr } = await db
-      .from('honorarium_configs')
-      .select('tarif_per_sks')
-      .eq('semester_id', targetSid)
-      .maybeSingle();
-    if (prevErr) throwPgError(prevErr);
-
-    const { data: saved, error } = await db
-      .from('honorarium_configs')
-      .upsert(
-        {
-          semester_id: targetSid,
-          tarif_per_sks: numTarif,
-          pertemuan_per_semester: 1,
-        },
-        { onConflict: 'semester_id' }
-      )
-      .select('tarif_per_sks, pertemuan_per_semester')
-      .single();
-    if (error || !saved) throwPgError(error);
-
-    const prevTarif = prev?.tarif_per_sks ?? DEFAULT_HONOR.tarifPerSks;
-    await pushAudit(
-      db,
-      actor,
-      'Ubah Tarif Honor',
-      `Rp ${prevTarif}/SKS`,
-      `Rp ${numTarif}/SKS`
-    );
-    return jsonResponse(origin, mapHonor(saved));
   }
 
   /* 7. NOTIFICATIONS & AUDIT LOGS */

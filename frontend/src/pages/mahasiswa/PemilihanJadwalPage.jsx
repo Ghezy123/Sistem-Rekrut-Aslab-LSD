@@ -88,11 +88,10 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
   const myTeachingClasses = classes.filter((c) =>
     (c.asisten || []).some((a) => a.id === currentUser?.id)
   );
-  const totalSks = myTeachingClasses.reduce((sum, c) => {
-    const mine = (c.asisten || []).find((a) => a.id === currentUser?.id);
-    const eff = mine?.sksAktual != null ? Number(mine.sksAktual) : Number(c.sks) || 2;
-    return sum + eff;
-  }, 0);
+  const totalSks = myTeachingClasses.reduce(
+    (sum, c) => sum + (Number(c.sks) || 2),
+    0
+  );
   const myStudentSemester = computeStudentSemester(currentUser?.nimNip, semesterView?.nama);
 
   const getRowTiming = (cls) => {
@@ -640,9 +639,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                       </p>
                     ) : (
                       myTeachingClasses.map((cls) => {
-                        const mine = (cls.asisten || []).find((a) => a.id === currentUser?.id);
                         const clsSks = cls.sks || 2;
-                        const effSks = mine?.sksAktual != null ? mine.sksAktual : clsSks;
                         const { hasStarted } = getRowTiming(cls);
                         const cancelDisabled =
                           pengesahan.status === 'Disahkan' ||
@@ -664,14 +661,8 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                                 >
                                   {cls.mataKuliah} · {cls.kelas}
                                 </p>
-                                <span
-                                  className={`tabular rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                                    mine?.isCustomSks
-                                      ? 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]'
-                                      : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
-                                  }`}
-                                >
-                                  {mine?.isCustomSks ? `${effSks}/${clsSks}` : effSks} SKS
+                                <span className="tabular rounded-full bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
+                                  {clsSks} SKS
                                 </span>
                               </div>
                               <p

@@ -4,7 +4,6 @@ import {
   Plus,
   Pencil,
   Trash2,
-  AlertCircle,
   Calendar,
   Lock,
   CheckCircle2,
@@ -19,6 +18,7 @@ import { DashboardLayout } from '../../components/Layout';
 import {
   Modal,
   ConfirmModal,
+  AlertPopupModal,
   EmptyState,
   StatTile,
 } from '../../components/UI';
@@ -402,15 +402,7 @@ export default function DashboardMasterPage() {
         title={periodForm.id ? 'Edit Periode OR' : 'Periode OR Baru'}
       >
         <form onSubmit={handleSavePeriod} className="space-y-4" noValidate>
-          {periodErr && (
-            <div
-              role="alert"
-              className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{periodErr}</span>
-            </div>
-          )}
+          {periodErr ? null : null}
           <div>
             <label htmlFor="m-per-nama" className="mb-1.5 block text-xs font-semibold">
               Nama Periode
@@ -557,6 +549,14 @@ export default function DashboardMasterPage() {
         onConfirm={handleConfirmDelete}
         title="Konfirmasi Hapus"
         message={`Hapus "${confirmDelete?.label || ''}"? Tindakan ini tidak dapat dibatalkan.`}
+      />
+
+      <AlertPopupModal
+        open={Boolean(periodErr)}
+        onClose={() => setPeriodErr('')}
+        title="Perhatian"
+        message={periodErr}
+        tone="danger"
       />
     </DashboardLayout>
   );

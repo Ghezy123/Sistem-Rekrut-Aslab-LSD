@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import {
   Search,
   Calendar,
-  AlertCircle,
   AlertTriangle,
   Lock,
   BookOpen,

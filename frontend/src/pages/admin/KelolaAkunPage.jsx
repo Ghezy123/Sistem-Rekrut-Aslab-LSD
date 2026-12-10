@@ -1,6 +1,5 @@
 import React, { useRef, useState } from 'react';
 import {
-  AlertCircle,
   Plus,
   Search,
   Pencil,
@@ -12,7 +11,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
-import { StatusBadge, Modal, ConfirmModal, Avatar, EmptyState } from '../../components/UI';
+import { StatusBadge, Modal, ConfirmModal, AlertPopupModal, Avatar, EmptyState } from '../../components/UI';
 import { useApp } from '../../context/AppContext';
 import {
   isValidEmail,
@@ -822,15 +821,7 @@ export default function KelolaAkunPage() {
         title="Tambah Akun Baru"
       >
         <form onSubmit={handleSubmitAdd} className="space-y-4" noValidate>
-          {addError && (
-            <div
-              role="alert"
-              className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{addError}</span>
-            </div>
-          )}
+          {addError ? null : null}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
@@ -986,15 +977,7 @@ export default function KelolaAkunPage() {
       >
         {editing && (
           <form onSubmit={handleSaveEdit} className="space-y-4" noValidate>
-            {editError && (
-              <div
-                role="alert"
-                className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{editError}</span>
-              </div>
-            )}
+            {editError ? null : null}
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="edit-nim" className="mb-1.5 block text-xs font-semibold">
@@ -1115,15 +1098,7 @@ export default function KelolaAkunPage() {
         title={`Reset Password · ${resetTarget?.nama || ''}`}
       >
         <form onSubmit={handleConfirmReset} className="space-y-4" noValidate>
-          {resetError && (
-            <div
-              role="alert"
-              className="flex items-center gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger-fg)]"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{resetError}</span>
-            </div>
-          )}
+          {resetError ? null : null}
           <div>
             <label htmlFor="rst-pass" className="mb-1.5 block text-xs font-semibold">
               Password Baru
@@ -1199,6 +1174,18 @@ export default function KelolaAkunPage() {
         title="Tolak & Hapus Pendaftar"
         message={`Tolak dan hapus pendaftaran "${rejectTarget?.nama || ''}" (${rejectTarget?.nimNip || ''})?`}
         confirmLabel="Tolak & Hapus"
+      />
+
+      <AlertPopupModal
+        open={Boolean(addError || editError || resetError)}
+        onClose={() => {
+          setAddError('');
+          setEditError('');
+          setResetError('');
+        }}
+        title="Perhatian"
+        message={addError || editError || resetError}
+        tone="danger"
       />
     </DashboardLayout>
   );

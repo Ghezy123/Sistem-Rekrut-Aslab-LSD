@@ -1,6 +1,6 @@
 # RekrutAslab
 
-Sistem informasi berbasis web untuk mengelola **Open Recruitment (OR)**, **penjadwalan praktikum**, dan **rekap honorarium asisten** di **Laboratory of System Development (LSD)** — Fakultas Teknologi Informasi, Universitas Andalas.
+Sistem informasi berbasis web untuk mengelola **Open Recruitment (OR)**, **penjadwalan praktikum**, dan **verifikasi dokumen praktikum asisten** di **Laboratory of System Development (LSD)** — Fakultas Teknologi Informasi, Universitas Andalas.
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Vercel-000000?style=flat&logo=vercel)](https://sistem-rekrut-aslab-lsd.vercel.app)
 [![React](https://img.shields.io/badge/React-18.3-61DAFB?style=flat&logo=react&logoColor=000)](https://react.dev)
@@ -16,8 +16,8 @@ Sistem informasi berbasis web untuk mengelola **Open Recruitment (OR)**, **penja
 
 **RekrutAslab** memisahkan dua siklus operasional lab secara independen (*decoupled*):
 
-1. **Siklus Open Recruitment (OR)** — dikelola per **Periode OR** (`periods`), mencakup pendaftaran publik, aktivasi akun, verifikasi berkas PDF, penjadwalan wawancara, upgrading massal, penilaian berbasis **SPK SAW dinamis**, dan pengumuman kelulusan.
-2. **Siklus Praktikum & Honorarium** — dikelola per **Semester Praktikum** (`semesters`), mencakup sesi praktikum bertanggal, pemilihan/penugasan asisten dengan deteksi bentrok & aturan angkatan NIM, konfirmasi pertemuan selesai, koreksi SKS aktual, pengesahan Kepala Lab, dan rekap honorarium per SKS.
+1. **Siklus Open Recruitment (OR)** — dikelola per **Periode OR** (`periods`), mencakup pendaftaran publik (validasi NIM semester 3–5), unggah berkas PDF & Scan KRS (OCR), aktivasi akun, verifikasi berkas & catatan internal, penjadwalan wawancara multi-pewawancara, upgrading massal, penilaian berbasis **SPK SAW dinamis**, dan pengumuman kelulusan.
+2. **Siklus Praktikum** — dikelola per **Semester Praktikum** (`semesters`), mencakup sesi praktikum bertanggal (dengan batas tanggal & jam selesai WIB), pemilihan/penugasan asisten dengan deteksi bentrok & aturan angkatan NIM, konfirmasi pertemuan selesai, unggah **3 dokumen praktikum per mata kuliah** oleh Koordinator Lab, serta **verifikasi & revisi per mata kuliah** oleh Kepala Lab.
 
 ---
 
@@ -25,19 +25,22 @@ Sistem informasi berbasis web untuk mengelola **Open Recruitment (OR)**, **penja
 
 ```mermaid
 graph LR
-    Client["Browser React + Vite"] -->|REST API + Bearer Token| API["Supabase Edge Function api v14"]
-    API -->|Service Role Atomic RPC| DB["PostgreSQL 17 - 18 Tabel 3NF"]
+    Client["Browser React + Vite"] -->|REST API + Bearer Token| API["Supabase Edge Function api"]
+    API -->|Service Role Atomic RPC| DB["PostgreSQL 17 · 3NF + RLS"]
     API -->|Stream PDF Anti-IDOR| PDF["Private Bucket berkas-pdf"]
+    API -->|Stream Dokumen 20 MB| DOC["Private Bucket praktikum-docs"]
     API -->|Upload dan Batch Sign| AV["Private Bucket avatars"]
+    API -->|OCR KRS| GEM["Gemini API"]
     Client -->|Signed URL 1 Jam via CDN| AV
 ```
 
 | Lapisan | Teknologi |
 |---|---|
 | **Frontend** | React 18, React Router v6, Vite 5, Tailwind CSS 3, Lucide React |
-| **Backend API** | Supabase Edge Function (`api`, Deno TypeScript, 57 endpoint REST) |
-| **Database** | PostgreSQL 17 — 18 tabel ternormalisasi (3NF), RPC atomik, trigger pengunci arsip |
-| **Storage** | Supabase Storage privat (`berkas-pdf` maks. 5 MB & `avatars` maks. 2 MB) |
+| **Backend API** | Supabase Edge Function (`api`, Deno TypeScript, REST API) |
+| **Database** | PostgreSQL 17 — 18 migrasi SQL (3NF), RPC atomik, trigger pengunci arsip |
+| **Storage** | Supabase Storage privat (`berkas-pdf` 5 MB, `avatars` 2 MB, & `praktikum-docs` 20 MB) |
+| **OCR KRS** | Google Gemini API (`gemini-2.5-flash`) di Edge Function untuk ekstraksi jadwal PDF/Gambar/DOCX |
 | **Deployment** | Frontend di **Vercel** (`Root Directory: frontend`), Backend di **Supabase** (`ap-southeast-1`) |
 | **Fallback Dev** | *Dual-mode adapter* (`localStorage` + `IndexedDB`) jika `VITE_API_BASE_URL` dikosongkan |
 
@@ -47,54 +50,54 @@ graph LR
 
 ### Publik (Pra-Login)
 - Landing page & informasi status periode OR aktif (`/`).
-- Pendaftaran mandiri pendaftar baru (`/daftar`) dengan validasi NIM UNAND (10 digit angka) & email `@student.unand.ac.id`.
-- Unggah **CV** & **Transkrip Nilai** berformat PDF asli (maks. 5 MB) serta input jadwal kuliah (KRS).
+- Pendaftaran mandiri pendaftar baru (`/daftar`) dengan validasi NIM UNAND (10 digit angka, khusus mahasiswa **semester 3–5** pada periode aktif) & email `@student.unand.ac.id`.
+- Unggah **CV** & **Transkrip Nilai** berformat PDF asli (maks. 5 MB), serta input jadwal kuliah (KRS) secara manual maupun otomatis via **Scan KRS (OCR)** (PDF / gambar JPG-PNG-WebP / DOCX) yang tetap dapat disunting.
 
 ### Mahasiswa / Asisten Lab
-- **Status Seleksi (`/mahasiswa/status`):** Pantau progres berkas, jadwal & konfirmasi wawancara (*Hadir* / *Reschedule*), jadwal upgrading massal, hasil kelulusan, riwayat lintas periode, pratinjau berkas PDF, dan daftar ulang saat periode baru dibuka.
+- **Status Seleksi (`/mahasiswa/status`):** Pantau progres berkas, jadwal & konfirmasi wawancara (*Hadir* / *Reschedule*), jadwal upgrading massal, hasil kelulusan, riwayat lintas periode, pratinjau berkas PDF, dan daftar ulang saat periode baru dibuka (mendukung Scan KRS OCR).
 - **Pemilihan Jadwal Mengajar (`/mahasiswa/jadwal`):** Khusus Aslab aktif (lulus OR atau ditambahkan langsung oleh Admin). Dilengkapi validasi bentrok praktikum, peringatan bentrok kuliah (konfirmasi 1 klik), aturan semester berbasis 2 digit awal NIM, kuota `min–max`, dan *auto-lock* otomatis saat sesi dimulai (WIB).
-- **Jadwal Kuliah Saya:** Ubah jadwal kuliah pribadi kapan saja dengan deteksi bentrok otomatis terhadap agenda lab aktif.
+- **Jadwal Kuliah Saya:** Ubah jadwal kuliah pribadi kapan saja (manual atau Scan KRS OCR) dengan deteksi bentrok otomatis terhadap agenda lab aktif.
 
 ### Koordinator Lab
 - **Periode OR (`/koordinator/dashboard`):** Buat, ubah, perpanjang *deadline*, *auto-close* otomatis saat melewati tanggal tutup (WIB), dan tandai periode selesai (*terkunci permanen*).
-- **Verifikasi Berkas (`/koordinator/verifikasi`):** Pratinjau PDF CV & Transkrip langsung di modal, bandingkan jadwal kuliah awal vs aktif, dan setujui/tolak berkas dengan catatan.
-- **Wawancara (`/koordinator/wawancara`):** Penjadwalan wawancara multi-pewawancara dengan **deteksi bentrok 7 arah** (kuliah peserta, kuliah pewawancara, jadwal mengajar, wawancara lain, ruangan, upgrading, dan praktikum).
+- **Verifikasi Berkas (`/koordinator/verifikasi`):** Pratinjau PDF CV & Transkrip langsung di modal, bandingkan jadwal kuliah awal vs aktif, tambahkan **catatan/feedback internal** (tersembunyi dari mahasiswa), dan setujui/tolak berkas.
+- **Wawancara (`/koordinator/wawancara`):** Penjadwalan wawancara multi-pewawancara dengan **deteksi bentrok 7 arah** (kuliah peserta, kuliah pewawancara, jadwal mengajar, wawancara lain, ruangan, upgrading, dan praktikum), opsi tetap menjadwalkan saat peserta bentrok via konfirmasi popup berlapis, serta **catatan/feedback internal** wawancara.
 - **Upgrading (`/koordinator/upgrading`):** Terbitkan sesi upgrading massal per periode beserta *preview* bentrok peserta.
 - **Rekap Nilai & SPK SAW (`/koordinator/nilai`):**
-  - Kriteria & bobot dinamis (**1–10 kriteria**, tipe *Benefit* / *Cost*, total bobot wajib `100%`, nilai maksimum fleksibel & mendukung desimal).
+  - Kriteria & bobot dinamis (**1–10 kriteria**, tipe *Benefit* / *Cost*, total bobot wajib `100%`, nilai maksimum fleksibel & mendukung desimal), lengkap dengan akses cepat baca catatan internal berkas/wawancara.
   - Tabel dengan kolom `Mahasiswa` *sticky* untuk banyak kriteria.
   - Modal detail **Perhitungan SAW** (*Peringkat*, *Matriks Nilai X*, *Normalisasi R*, pembagi `max/min`, skor akhir `V`).
   - Penetapan status kelulusan, pengumuman hasil ke peserta, dan ekspor CSV.
-- **Jadwal Praktikum (`/koordinator/praktikum`):** Kelola semester & sesi praktikum bertanggal (kuota `min–max` 1–50, bobot 1–6 SKS, semester mata kuliah), atur/ganti asisten (*backup* hari H), sesuaikan **SKS aktual** asisten (jika hadir sebagian), dan tandai pertemuan selesai.
+- **Jadwal Praktikum (`/koordinator/praktikum`):** Kelola semester & sesi praktikum bertanggal (menonaktifkan pemilihan tanggal lampau, kuota `min–max` 1–50, bobot 1–6 SKS tetap sesuai mata kuliah, semester mata kuliah), atur/ganti asisten (*backup* hari H), konfirmasi pertemuan selesai (hanya setelah jam selesai WIB terlewati), dan unggah **3 dokumen wajib per mata kuliah** (*Laporan Data Praktikum*, *Rekap Absensi Praktikan*, *Kumpulan Modul Praktikum* — maks. 20 MB berformat PDF/DOCX/ZIP).
 - **Jadwal Mengajar (`/koordinator/jadwal`):** Koordinator dapat memilih jadwal mengajar praktikum dan mengelola jadwal kuliah pribadinya.
 
 ### Kepala Laboratorium
-- **Pengesahan Jadwal (`/kepala/pengesahan`):** Tinjau daftar pertemuan per semester, lihat daftar asisten dalam modal **grid kartu 2 kolom** lengkap dengan foto profil & status SKS, kirim/ubah/batalkan catatan revisi ke Koordinator, serta sahkan & kunci jadwal semester.
-- **Rekap Honorarium (`/kepala/rekap`):** Atur tarif per SKS, hitung honorarium otomatis (`Σ SKS aktual × tarif/SKS`), **Cetak PDF** dengan kop surat lab, dan ekspor **CSV**.
-- **Audit Log:** Riwayat perubahan data penting sistem (*read-only*).
+- **Verifikasi Jadwal & Dokumen (`/kepala/pengesahan`):** Tinjau jadwal semester yang dikelompokkan **per mata kuliah** (gabungan kelas A/B/C dalam satu grup), cek daftar pertemuan & modal kartu asisten (dengan foto profil), pratinjau/unduh 3 dokumen praktikum dari Koordinator Lab, kirim/ubah/batalkan catatan revisi per mata kuliah, serta setujui mata kuliah (semester otomatis disahkan & terkunci setelah seluruh mata kuliah disetujui).
+- **Audit Log:** Riwayat perubahan data penting sistem (*read-only*) dengan filter rentang tanggal, pemisahan per hari, dan indikator log baru.
 
 ### Admin
 - **Manajemen Akun (`/admin/akun`):** Tab *Akun Aktif*, *Menunggu Aktivasi* (`Pending`), dan *Nonaktif*.
-- Aktivasi atau tolak pendaftar publik (menolak/menghapus akun otomatis membersihkan file PDF & foto profil di Storage).
-- Tambah akun, edit identitas/peran, reset password, serta nonaktifkan/aktifkan kembali akun tanpa merusak arsip semester yang sudah disahkan.
-- **Audit Log:** Pemantauan seluruh aktivitas sensitif.
+- Aktivasi atau tolak pendaftar publik (menolak/menghapus akun otomatis membersihkan file PDF & foto profil di Storage serta mencabut dari daftar pewawancara/kelas aktif).
+- Tambah akun, edit identitas/peran, reset password, serta nonaktifkan/aktifkan kembali akun tanpa merusak arsip periode selesai maupun mata kuliah yang sudah disetujui.
+- **Audit Log:** Pemantauan seluruh aktivitas sensitif dengan filter tanggal dan indikator log belum dibaca.
 
 ### Semua Peran
 - **Pengaturan Akun & Foto Profil:** Ubah nama, email, dan kata sandi (otomatis mencabut sesi di perangkat lain). Unggah/hapus foto profil dengan **cropper lingkaran interaktif** (*pure HTML `<canvas>` + Pointer Events*, *drag*, *zoom* `1×–3×`, *reset*, dan kompresi otomatis `512×512` WebP).
-- **Notifikasi In-App:** Pembaruan status berkas, wawancara, upgrading, revisi, dan pengesahan.
+- **Popup Peringatan Berlapis (`AlertPopupModal`) & Notifikasi In-App:** Error validasi/bentrok di dalam modal tampil sebagai dialog lapis kedua agar langsung terlihat tanpa perlu *scroll*; pembaruan status berkas, wawancara, upgrading, revisi, dan persetujuan dikirim lewat notifikasi in-app.
 
 ---
 
 ## Sorotan Keamanan
 
-- **Zero Direct PostgREST Exposure:** Seluruh 18 tabel `public` mengaktifkan **Row-Level Security (RLS)** *default-deny* dan mencabut (`REVOKE ALL`) hak akses `PUBLIC`, `anon`, serta `authenticated`.
+- **Zero Direct PostgREST Exposure:** Seluruh tabel `public` mengaktifkan **Row-Level Security (RLS)** *default-deny* dan mencabut (`REVOKE ALL`) hak akses `PUBLIC`, `anon`, serta `authenticated`.
 - **Autentikasi Sesi Revocable:** Token opaque acak **256-bit CSPRNG** disimpan sebagai digest **SHA-256** di `public.user_sessions` (TTL 24 jam) dan dicabut seketika saat logout, ganti/reset password, ubah role, nonaktifkan, atau hapus akun.
 - **Password Hashing:** `PBKDF2-HMAC-SHA256` (`100.000` iterasi, salt acak 16 byte per akun, perbandingan *constant-time*) + dummy hash untuk mencegah enumerasi akun.
-- **Distributed Rate Limiting:** Persisten di tabel `public.rate_limits` (login, registrasi publik, unggah avatar, ubah jadwal, ganti password, & pratinjau PDF).
+- **Distributed Rate Limiting:** Persisten di tabel `public.rate_limits` (login, registrasi publik, Scan KRS OCR, unggah avatar, unggah dokumen praktikum, ubah jadwal, ganti password, & pratinjau PDF).
 - **Validasi Berkas Ketat (Magic Bytes):**
   - PDF (`berkas-pdf`): batas `5 MB`, cek header `%PDF-1.x / 2.x` + `%%EOF`, blokir ekstensi ganda berbahaya, stream ulang dengan guard IDOR & header `Content-Security-Policy: default-src 'none'; sandbox`.
+  - Dokumen Praktikum (`praktikum-docs`): batas `20 MB` (`PDF / DOCX / ZIP`), validasi magic bytes (`%PDF-` / `PK..` ZIP/DOCX), akses & pratinjau melalui Edge Function berautentikasi (anti-IDOR).
   - Avatar (`avatars`): batas `2 MB`, cek magic bytes JPEG/PNG/WebP, menolak SVG/HTML, disimpan di bucket **privat** dengan key `<user_id>/<uuid>.<ext>`, disajikan melalui **1 batch Signed URL (TTL 1 jam)** per respons.
-- **Transaksi Atomik & Kunci Arsip:** Menggunakan `pg_advisory_xact_lock`, `FOR SHARE`, serta trigger PostgreSQL untuk mencegah *race condition* dan melindungi arsip periode *Selesai* / semester *Disahkan*.
+- **Transaksi Atomik & Kunci Arsip:** Menggunakan `pg_advisory_xact_lock`, `FOR SHARE`, guard WIB di SQL/Edge Function (`is_class_ended_wib`), serta trigger PostgreSQL untuk mencegah *race condition* dan melindungi arsip periode *Selesai* / mata kuliah & semester *Disahkan*.
 - **Proteksi Frontend:** Header **Content-Security-Policy (CSP)** ketat ([frontend/vercel.json](frontend/vercel.json) & [frontend/vite.config.js](frontend/vite.config.js)), *allowlist* URL avatar (`isSafeAvatarUrl`), dan netralisasi **CSV Formula Injection**.
 
 ---
@@ -104,19 +107,19 @@ graph LR
 ```text
 .
 ├── README.md
-├── API_CONTRACT.md                          # Spesifikasi lengkap 57 endpoint REST API
+├── API_CONTRACT.md                          # Spesifikasi kontrak REST API
 ├── backend/
 │   ├── README.md                            # Dokumentasi arsitektur & konfigurasi backend Supabase
 │   ├── migrations/
 │   │   ├── 001_init_rekrutaslab_schema.sql
 │   │   ├── ...
-│   │   └── 017_user_avatar.sql              # 17 migrasi PostgreSQL (3NF, RPC, trigger, storage)
+│   │   └── 018_asistensi_revisions.sql      # 18 migrasi PostgreSQL (3NF, RPC, trigger, storage)
 │   └── functions/
 │       └── api/
 │           ├── deno.json                    # Import map (@supabase/supabase-js@2.95.0)
-│           ├── security.ts                  # Crypto, validasi magic bytes PDF/avatar, CORS
+│           ├── security.ts                  # Crypto, validasi magic bytes PDF/dokumen/avatar, CORS
 │           ├── db.ts                        # Admin client, signed URL batching, DTO mapper
-│           └── index.ts                     # Router utama Edge Function (v14)
+│           └── index.ts                     # Router utama Edge Function (`api`)
 └── frontend/
     ├── index.html
     ├── package.json
@@ -137,14 +140,14 @@ graph LR
         ├── utils/
         │   ├── security.js                  # Validasi UNAND, magic bytes, CSP URL, CSV escape
         │   └── saw.js                       # Mesin perhitungan SPK SAW dinamis
-        ├── components/                      # Layout, UI, AvatarCropModal, ProfileModal, dll.
+        ├── components/                      # Layout, UI, AlertPopupModal, CourseDocsModal, AvatarCropModal, ProfileModal, dll.
         └── pages/
             ├── LandingPage.jsx
             ├── PublicPendaftaranPage.jsx
             ├── LoginPage.jsx
             ├── mahasiswa/                   # StatusSeleksiPage, PemilihanJadwalPage
             ├── koordinator/                 # DashboardMaster, Verifikasi, Wawancara, Upgrading, Nilai, Praktikum
-            ├── kepala/                      # PengesahanJadwalPage, RekapHonorariumPage
+            ├── kepala/                      # PengesahanJadwalPage
             └── admin/                       # KelolaAkunPage
 ```
 
@@ -192,9 +195,9 @@ Perintah lainnya di dalam `frontend/`:
 
 1. **Database & Storage (Supabase):**
    - Buat proyek Supabase (PostgreSQL 17).
-   - Jalankan file SQL di `backend/migrations/` secara berurutan dari `001` hingga `017`.
+   - Jalankan file SQL di `backend/migrations/` secara berurutan dari `001` hingga `018`.
    - Deploy Edge Function `backend/functions/api` dengan nama `api` (`entrypoint: index.ts`, `import_map: deno.json`, `verify_jwt: false` karena autentikasi sesi dikelola sendiri di Edge Function).
-   - *(Opsional)* Tambahkan secret `ALLOWED_ORIGINS` jika memakai custom domain, dan `DISABLE_LOCAL_ORIGINS=true` untuk memblokir origin `localhost` di produksi.
+   - Tambahkan secret `GEMINI_API_KEY` di Supabase Edge Function Secrets untuk mengaktifkan fitur **Scan KRS (OCR)**. *(Opsional)* Tambahkan `ALLOWED_ORIGINS` jika memakai custom domain, dan `DISABLE_LOCAL_ORIGINS=true` untuk memblokir origin `localhost` di produksi.
    - Akun **Admin awal** dibuat melalui migrasi `004_seed_initial_data.sql` (ter-hash `PBKDF2-SHA256`). Segera ganti kata sandi awal setelah login pertama.
 2. **Frontend (Vercel):**
    - Import repositori GitHub dan atur **Root Directory** ke `frontend`.
@@ -205,7 +208,7 @@ Perintah lainnya di dalam `frontend/`:
 
 ## Dokumentasi Terkait
 
-- [API_CONTRACT.md](API_CONTRACT.md) — Daftar lengkap 57 endpoint REST API, parameter, format respons, & aturan validasi.
+- [API_CONTRACT.md](API_CONTRACT.md) — Daftar lengkap endpoint REST API, parameter, format respons, & aturan validasi.
 - [backend/README.md](backend/README.md) — Detail migrasi database, arsitektur keamanan backend, & konfigurasi CORS Supabase.
 
 ---

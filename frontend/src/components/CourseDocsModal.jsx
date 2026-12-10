@@ -1,6 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  FileText,
   Upload,
   Trash2,
   Download,

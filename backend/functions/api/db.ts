@@ -31,13 +31,6 @@ export const DEFAULT_APPROVAL = {
   disahkanOleh: null as string | null,
 };
 
-export const DEFAULT_HONOR = {
-  tarifPerSks: 50000,
-  tarifPerPertemuan: 50000,
-  tarifPerJam: 50000,
-  pertemuanPerSemester: 1,
-};
-
 export interface AuthUser {
   id: string;
   nimNip: string;
@@ -287,10 +280,6 @@ export function mapClass(row: any, avatarMap?: Map<string, string>): Record<stri
     .map((ca: any) => {
       const u = Array.isArray(ca.users) ? ca.users[0] : ca.users;
       if (!u) return null;
-      const hasOverride = ca.sks_aktual !== null && ca.sks_aktual !== undefined;
-      const sksAktual = hasOverride
-        ? Math.max(1, Math.min(sks, Number(ca.sks_aktual) || sks))
-        : sks;
       return {
         id: u.id,
         nim: u.nim_nip,
@@ -302,8 +291,6 @@ export function mapClass(row: any, avatarMap?: Map<string, string>): Record<stri
             ? avatarMap.get(u.avatar_path) || null
             : null,
         conflictReason: ca.conflict_reason || '',
-        sksAktual,
-        isCustomSks: hasOverride && sksAktual !== sks,
       };
     })
     .filter(Boolean);
@@ -472,20 +459,6 @@ export function mapApproval(row: any): Record<string, unknown> {
 }
 
 // deno-lint-ignore no-explicit-any
-export function mapHonor(row: any): Record<string, unknown> {
-  if (!row) return { ...DEFAULT_HONOR };
-  const tarif =
-    Number(row.tarif_per_sks ?? row.tarif_per_pertemuan ?? row.tarif_per_jam) ||
-    DEFAULT_HONOR.tarifPerSks;
-  return {
-    tarifPerSks: tarif,
-    tarifPerPertemuan: tarif,
-    tarifPerJam: tarif,
-    pertemuanPerSemester: Number(row.pertemuan_per_semester) || 1,
-  };
-}
-
-// deno-lint-ignore no-explicit-any
 export function mapAuditLog(row: any): Record<string, unknown> {
   return {
     id: row.id,
@@ -505,7 +478,6 @@ export const CLASS_SELECT = `
   class_assistants (
     assigned_at,
     conflict_reason,
-    sks_aktual,
     users ( id, nim_nip, nama, role, status, avatar_path )
   )
 `;

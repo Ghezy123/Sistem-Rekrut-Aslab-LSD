@@ -11,7 +11,7 @@ import {
   Search,
   UserMinus,
 } from 'lucide-react';
-import { Avatar, ConfirmModal, Modal, QuotaProgressBar, StatusBadge } from './UI';
+import { AlertPopupModal, Avatar, ConfirmModal, Modal, QuotaProgressBar, StatusBadge } from './UI';
 import { formatHours, formatTimeDisplay, useApp } from '../context/AppContext';
 import { formatIsoDateId } from '../utils/security';
 
@@ -21,7 +21,6 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
     getClassCandidates,
     assignClassAssistant,
     removeClassAssistant,
-    updateClassAssistantSks,
     setClassCompleted,
   } = useApp();
 
@@ -203,25 +202,6 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
     executeAssign(candidate, false);
   };
 
-  const handleChangeSks = async (assistant, nextSks) => {
-    if (!classId || !assistant?.id || busyRef.current || effectiveLocked || togglingComplete) return;
-    const currentEff = assistant.sksAktual ?? clsSks;
-    if (nextSks === currentEff) return;
-    busyRef.current = true;
-    setBusyUserId(assistant.id);
-    setActionErr('');
-    try {
-      const res = await updateClassAssistantSks(classId, assistant.id, nextSks);
-      if (!res?.ok && res?.error) {
-        setActionErr(res.error);
-      }
-      await loadCandidates(classId, { silent: true });
-    } finally {
-      busyRef.current = false;
-      setBusyUserId('');
-    }
-  };
-
   const handleToggleComplete = async (completed) => {
     if (!classId || busyRef.current || isApprovedLocked || togglingComplete) return;
     busyRef.current = true;
@@ -325,15 +305,7 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
               </div>
             )}
 
-            {actionErr && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--status-danger-fg)]"
-              >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span className="min-w-0 break-words">{actionErr}</span>
-              </div>
-            )}
+            {actionErr ? null : null}
 
             {loadingList && !data ? (
               <div className="flex min-h-[180px] items-center justify-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
@@ -362,7 +334,7 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                     </h4>
                     {!effectiveLocked && (
                       <span className="text-[11px] text-[var(--ink-muted)]">
-                        Atur backup hari H atau SKS aktual sebelum menandai selesai.
+                        Atur asisten pengganti/backup hari H sebelum menandai selesai.
                       </span>
                     )}
                   </div>
@@ -417,38 +389,9 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
                               </div>
                             </div>
                             <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
-                              {!effectiveLocked && clsSks > 1 ? (
-                                <select
-                                  aria-label={`SKS aktual ${a.nama}`}
-                                  title="Sesuaikan SKS aktual jika hadir sebagian (mis. datang terlambat)"
-                                  disabled={anyBusy}
-                                  value={a.sksAktual ?? clsSks}
-                                  onChange={(e) => handleChangeSks(a, Number(e.target.value))}
-                                  className={`input-field tabular h-9 w-auto min-w-[92px] py-0 pl-2.5 pr-7 text-xs font-semibold ${
-                                    a.isCustomSks
-                                      ? 'border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]'
-                                      : ''
-                                  }`}
-                                >
-                                  {Array.from({ length: clsSks }, (_, i) => i + 1).map((n) => (
-                                    <option key={n} value={n}>
-                                      {n} SKS
-                                    </option>
-                                  ))}
-                                </select>
-                              ) : (
-                                <span
-                                  className={`tabular inline-flex h-7 items-center rounded-full px-2.5 text-[11px] font-semibold ${
-                                    a.isCustomSks
-                                      ? 'bg-[var(--status-warn-bg)] text-[var(--status-warn-fg)]'
-                                      : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
-                                  }`}
-                                >
-                                  {a.isCustomSks
-                                    ? `${a.sksAktual ?? clsSks}/${clsSks} SKS`
-                                    : `${a.sksAktual ?? clsSks} SKS`}
-                                </span>
-                              )}
+                              <span className="tabular inline-flex h-7 items-center rounded-full bg-[var(--bg-subtle)] px-2.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                                {clsSks} SKS
+                              </span>
                               {!effectiveLocked && (
                                 <button
                                   type="button"
@@ -706,6 +649,14 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
             : ''
         }
         confirmLabel={confirmRemove?.user?.id === currentUser?.id ? 'Batalkan' : 'Keluarkan'}
+        tone="danger"
+      />
+
+      <AlertPopupModal
+        open={Boolean(actionErr)}
+        onClose={() => setActionErr('')}
+        title="Perhatian"
+        message={actionErr}
         tone="danger"
       />
     </>

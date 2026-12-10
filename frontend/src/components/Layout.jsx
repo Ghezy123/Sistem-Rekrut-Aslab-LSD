@@ -12,7 +12,6 @@ import {
   LayoutDashboard,
   FileCheck2,
   Award,
-  Wallet,
   Users,
   Bell,
   RefreshCw,

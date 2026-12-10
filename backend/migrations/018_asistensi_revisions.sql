@@ -5,7 +5,7 @@
 -- - Private bucket 'praktikum-docs' (PDF, DOC, DOCX, ZIP up to 20 MB)
 -- - WIB end-time guard on set_class_completed (cannot mark Selesai early)
 -- - WIB past-date guard on save_class_atomic
--- - Cleanup Nonaktif users from unfinalized interview panelists
+-- (Note: Nonaktif/deleted interviewer cleanup is enforced in Edge Function 'api')
 -- ============================================================================
 
 -- 1. Internal feedback columns on public.applications

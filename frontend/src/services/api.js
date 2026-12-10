@@ -48,13 +48,6 @@ const DEFAULT_APPROVAL = {
   disahkanOleh: null,
 };
 
-const DEFAULT_HONOR = {
-  tarifPerSks: 50000,
-  tarifPerPertemuan: 50000,
-  tarifPerJam: 50000,
-  pertemuanPerSemester: 1,
-};
-
 const ALLOWED_BERKAS_STATUS_INPUT = ['Terverifikasi', 'Tidak Lolos'];
 const ALLOWED_KELULUSAN = ['', 'Lulus', 'Tidak Lulus'];
 const ALLOWED_PERIOD_STATUS = ['Dibuka', 'Ditutup'];
@@ -106,26 +99,6 @@ function enc(segment) {
   return encodeURIComponent(String(segment ?? ''));
 }
 
-function sanitizeHonor(raw) {
-  if (!raw || typeof raw !== 'object') return { ...DEFAULT_HONOR };
-  const tarif = Math.max(
-    1,
-    Math.min(
-      10_000_000,
-      Math.round(
-        Number(raw.tarifPerSks ?? raw.tarifPerPertemuan ?? raw.tarifPerJam) ||
-          DEFAULT_HONOR.tarifPerSks
-      )
-    )
-  );
-  return {
-    tarifPerSks: tarif,
-    tarifPerPertemuan: tarif,
-    tarifPerJam: tarif,
-    pertemuanPerSemester: 1,
-  };
-}
-
 function getDefaultPeriodId(periods = []) {
   const open = periods.find((p) => p.status === 'Dibuka' && !p.isFinalized);
   const running = periods.find((p) => !p.isFinalized);
@@ -160,11 +133,6 @@ function getPeriodApproval(db, periodeId) {
   return entry && typeof entry === 'object'
     ? { ...DEFAULT_APPROVAL, ...entry }
     : { ...DEFAULT_APPROVAL };
-}
-
-function getPeriodHonor(db, periodeId) {
-  if (!periodeId) return { ...DEFAULT_HONOR };
-  return sanitizeHonor(db.honorariumByPeriod?.[periodeId]);
 }
 
 function isPeriodApproved(db, periodeId) {
@@ -250,19 +218,6 @@ function normalizeDb(raw) {
     pengesahanByPeriod[defaultPeriodId] = { ...DEFAULT_APPROVAL, ...raw.pengesahan };
   }
 
-  // Backfill per-period honorarium config map from legacy global raw.honorariumConfig (guard prototype keys)
-  const honorariumByPeriod = {};
-  if (raw.honorariumByPeriod && typeof raw.honorariumByPeriod === 'object') {
-    Object.entries(raw.honorariumByPeriod).forEach(([pid, val]) => {
-      if (!UNSAFE_KEYS.has(pid)) {
-        honorariumByPeriod[pid] = sanitizeHonor(val);
-      }
-    });
-  }
-  if (defaultPeriodId && !UNSAFE_KEYS.has(defaultPeriodId) && !honorariumByPeriod[defaultPeriodId] && raw.honorariumConfig) {
-    honorariumByPeriod[defaultPeriodId] = sanitizeHonor(raw.honorariumConfig);
-  }
-
   const applications = Array.isArray(raw.applications)
     ? raw.applications.map((a) => ({
         ...a,
@@ -278,7 +233,6 @@ function normalizeDb(raw) {
     classes,
     applications,
     pengesahanByPeriod,
-    honorariumByPeriod,
     notifications: Array.isArray(raw.notifications) ? raw.notifications : [],
     auditLogs: Array.isArray(raw.auditLogs) ? raw.auditLogs : [],
   };
@@ -329,9 +283,6 @@ async function createInitialLocalDb() {
     applications: [],
     pengesahanByPeriod: {
       [initialPeriodId]: { ...DEFAULT_APPROVAL },
-    },
-    honorariumByPeriod: {
-      [initialPeriodId]: { ...DEFAULT_HONOR },
     },
     notifications: [],
     auditLogs: [],
@@ -509,8 +460,6 @@ function pushNotification(db, targetUserId, targetRole, title, message) {
 }
 
 export const api = {
-  isRemote: IS_REMOTE_API,
-
   /* ---------------- PUBLIC (UNAUTHENTICATED INFO OR & REGISTER) ---------------- */
   async getPublicOpenPeriod() {
     if (IS_REMOTE_API) {
@@ -955,19 +904,6 @@ export const api = {
   },
 
   /* ---------------- PERSONAL ACTIVE CLASS SCHEDULES ---------------- */
-  async getMySchedules() {
-    if (IS_REMOTE_API) {
-      const res = await http.get('/auth/schedules');
-      const d = res?.data ?? res;
-      return {
-        schedules: Array.isArray(d?.schedules) ? d.schedules : [],
-        updatedAt: d?.updatedAt || null,
-        changeReason: d?.changeReason || '',
-      };
-    }
-    return { schedules: [], updatedAt: null, changeReason: '' };
-  },
-
   async saveMySchedules({ schedules, alasan = '' }) {
     if (!Array.isArray(schedules)) throw new Error('Format jadwal kuliah tidak valid.');
     if (schedules.length > 30) throw new Error('Maksimal 30 baris jadwal kuliah.');
@@ -1021,7 +957,6 @@ export const api = {
         classesRes,
         appsRes,
         approvalRes,
-        honorRes,
         notifRes,
         usersRes,
         auditRes,
@@ -1044,9 +979,6 @@ export const api = {
           ? http.get(`/applications${pQs}`)
           : Promise.resolve([]),
         isAdmin ? Promise.resolve({ ...DEFAULT_APPROVAL }) : http.get(`/approvals/current${sQs}`),
-        actor.role === 'kepala'
-          ? http.get(`/honorarium/config${sQs}`)
-          : Promise.resolve({ ...DEFAULT_HONOR }),
         http.get('/notifications').catch(() => []),
         isAdmin ? http.get('/users') : Promise.resolve([]),
         ['admin', 'kepala'].includes(actor.role)
@@ -1138,7 +1070,6 @@ export const api = {
           rawApproval && typeof rawApproval === 'object'
             ? { ...DEFAULT_APPROVAL, ...rawApproval }
             : { ...DEFAULT_APPROVAL },
-        honorariumConfig: sanitizeHonor(unwrap(honorRes)),
         hasilDiumumkan: scopedApps.some((a) => a.diumumkan),
         notifications: Array.isArray(rawNotifs) ? rawNotifs : [],
         auditLogs: Array.isArray(rawAudit) ? rawAudit : [],
@@ -1236,8 +1167,6 @@ export const api = {
       interviewers: [],
       criteria: scopedCriteria,
       pengesahan: getPeriodApproval(db, targetSemesterId),
-      honorariumConfig:
-        realActor.role === 'kepala' ? getPeriodHonor(db, targetSemesterId) : { ...DEFAULT_HONOR },
       hasilDiumumkan: scopedApps.some((a) => a.diumumkan),
       notifications: db.notifications.filter(
         (n) =>
@@ -1630,7 +1559,6 @@ export const api = {
     const created = { id: generateId('per'), ...clean };
     db.periods.unshift(created);
     db.pengesahanByPeriod[created.id] = { ...DEFAULT_APPROVAL };
-    db.honorariumByPeriod[created.id] = { ...DEFAULT_HONOR };
     pushAudit(db, realActor, 'Tambah Periode', '—', `${clean.nama} (${clean.status})`);
     writeLocalDb(db);
     return created;
@@ -1667,7 +1595,6 @@ export const api = {
     }
     db.periods = db.periods.filter((p) => p.id !== id);
     delete db.pengesahanByPeriod[id];
-    delete db.honorariumByPeriod[id];
     pushAudit(db, realActor, 'Hapus Periode', target.nama, 'Dihapus');
     writeLocalDb(db);
   },
@@ -1809,7 +1736,6 @@ export const api = {
     const created = { id: generateId('sem'), ...clean };
     db.semesters.unshift(created);
     db.pengesahanByPeriod[created.id] = { ...DEFAULT_APPROVAL };
-    db.honorariumByPeriod[created.id] = { ...DEFAULT_HONOR };
     pushAudit(db, realActor, 'Tambah Semester', '—', clean.nama);
     writeLocalDb(db);
     return { ...created, approvalStatus: 'Menunggu Pengesahan', isApproved: false };
@@ -1833,7 +1759,6 @@ export const api = {
     }
     db.semesters = (db.semesters || []).filter((s) => s.id !== id);
     delete db.pengesahanByPeriod[id];
-    delete db.honorariumByPeriod[id];
     pushAudit(db, realActor, 'Hapus Semester', target.nama, 'Dihapus');
     writeLocalDb(db);
   },
@@ -2029,16 +1954,10 @@ export const api = {
         }
       }
 
-      const nextAsisten = (existing.asisten || []).map((a) => {
-        if (a.sksAktual != null && a.sksAktual >= clean.sks) {
-          return { ...a, sksAktual: null, isCustomSks: false };
-        }
-        return a;
-      });
       db.classes[idx] = {
         ...existing,
         ...clean,
-        asisten: nextAsisten,
+        asisten: existing.asisten || [],
         semesterId: targetPeriodId,
         periodeId: targetPeriodId,
       };
@@ -2122,6 +2041,12 @@ export const api = {
     }
     const assignedCount = (target.asisten || []).length;
     if (flag) {
+      if (
+        target.tanggal &&
+        !getSessionTimeState(target.tanggal, target.jamMulai, target.jamSelesai, false).hasEnded
+      ) {
+        throw new Error('Pertemuan belum terlaksana (jam selesai belum terlewati).');
+      }
       if (assignedCount < (target.minAsisten || 1)) {
         throw new Error(
           `Minimal ${target.minAsisten || 1} asisten harus tercatat sebelum menandai selesai (saat ini ${assignedCount}).`
@@ -2141,56 +2066,6 @@ export const api = {
       flag ? 'Konfirmasi Selesai' : 'Buka Status Selesai',
       `${target.mataKuliah} ${target.kelas}`,
       flag ? 'Selesai' : 'Dibuka kembali'
-    );
-    writeLocalDb(db);
-    return target;
-  },
-
-  async updateClassAssistantSks(classId, userId, sksAktual, actor) {
-    const isClear = sksAktual === null || sksAktual === undefined || String(sksAktual).trim() === '';
-    let cleanSks = null;
-    if (!isClear) {
-      const num = Number(sksAktual);
-      if (!Number.isFinite(num) || !Number.isInteger(num) || num < 1 || num > 6) {
-        throw new Error('SKS aktual harus bilangan bulat antara 1 hingga 6.');
-      }
-      cleanSks = num;
-    }
-    if (IS_REMOTE_API) {
-      const res = await http.patch(
-        `/classes/${enc(classId)}/assistants/${enc(userId)}/sks`,
-        { sksAktual: cleanSks }
-      );
-      return res?.data ?? res;
-    }
-    const db = await getDb();
-    const realActor = resolveActor(db, actor);
-    assertPerm(realActor, 'master:manage');
-    const target = db.classes.find((c) => c.id === classId);
-    if (!target) throw new Error('Jadwal praktikum tidak ditemukan.');
-    if (isPeriodApproved(db, target.semesterId || target.periodeId)) {
-      throw new Error('Jadwal semester ini sudah disahkan Kepala Lab dan terkunci.');
-    }
-    if (target.isCompleted) {
-      throw new Error('Pertemuan sudah dikonfirmasi selesai. Buka kembali status selesai sebelum mengubah SKS.');
-    }
-    const clsSks = target.sks || 2;
-    if (cleanSks !== null && cleanSks > clsSks) {
-      throw new Error(`SKS aktual tidak boleh melebihi bobot pertemuan (${clsSks} SKS).`);
-    }
-    const existing = (target.asisten || []).find((a) => a.id === userId);
-    if (!existing) throw new Error('Asisten tidak terdaftar di pertemuan tersebut.');
-    const stored = cleanSks === null || cleanSks === clsSks ? null : cleanSks;
-    const prevEff = existing.sksAktual ?? clsSks;
-    const nextEff = stored ?? clsSks;
-    existing.sksAktual = nextEff;
-    existing.isCustomSks = stored !== null;
-    pushAudit(
-      db,
-      realActor,
-      'Ubah SKS Asisten',
-      `${existing.nama} · ${prevEff} SKS`,
-      `${target.mataKuliah} ${target.kelas} · ${nextEff} SKS`
     );
     writeLocalDb(db);
     return target;
@@ -3087,7 +2962,7 @@ export const api = {
         };
         entry.classCount += 1;
         entry.totalMinutes += dur;
-        entry.totalSks += a.sksAktual != null ? Number(a.sksAktual) : pcSks;
+        entry.totalSks += pcSks;
         if (pc.id !== target.id) entry.otherClasses.push(pc);
         loadMap.set(a.id, entry);
       });
@@ -3120,7 +2995,6 @@ export const api = {
       const krs = getKrs(a.id);
       const role = u?.role || a.role || 'mahasiswa';
       const nimVal = a.nim || u?.nimNip || '';
-      const effSks = a.sksAktual != null ? Number(a.sksAktual) : clsSks;
       return {
         id: a.id,
         nim: nimVal,
@@ -3130,8 +3004,6 @@ export const api = {
         status: u?.status || a.status || 'Aktif',
         angkatan: getCohortYearFromNim(nimVal),
         studentSemester: computeStudentSemester(nimVal, semesterNama),
-        sksAktual: effSks,
-        isCustomSks: effSks !== clsSks,
         classCount: load.classCount,
         totalMinutes: load.totalMinutes,
         totalSks: load.totalSks,
@@ -3374,198 +3246,6 @@ export const api = {
     }
     writeLocalDb(db);
     return target;
-  },
-
-  /* ---------------- KEPALA LAB: APPROVAL & HONORARIUM (FR-10, FR-11, PER SEMESTER) ---------------- */
-  async approveSchedules(actor, semesterId = '') {
-    if (IS_REMOTE_API) {
-      const res = await http.post('/approvals/approve', semesterId ? { semesterId } : undefined);
-      return res?.data ?? res;
-    }
-    const db = await getDb();
-    const realActor = resolveActor(db, actor);
-    assertPerm(realActor, 'pengesahan:manage');
-
-    const targetPeriodId = resolveSemesterId(db, semesterId);
-    if (!targetPeriodId) throw new Error('Belum ada semester praktikum.');
-    const currentApproval = getPeriodApproval(db, targetPeriodId);
-    if (currentApproval.status === 'Disahkan') {
-      throw new Error('Daftar asisten semester ini sudah disahkan sebelumnya.');
-    }
-
-    const periodClasses = db.classes.filter((c) => (c.semesterId || c.periodeId) === targetPeriodId);
-    if (periodClasses.length === 0) throw new Error('Belum ada jadwal praktikum pada semester ini.');
-    const underMin = periodClasses.filter((c) => c.asisten.length < c.minAsisten);
-    if (underMin.length > 0) {
-      throw new Error(`${underMin.length} pertemuan belum memenuhi kuota minimal asisten.`);
-    }
-    const uncompleted = periodClasses.filter((c) => !c.isCompleted);
-    if (uncompleted.length > 0) {
-      throw new Error(`${uncompleted.length} pertemuan belum dikonfirmasi selesai oleh Koordinator Lab.`);
-    }
-
-    const periodName = (db.semesters || []).find((s) => s.id === targetPeriodId)?.nama || targetPeriodId;
-    const nextApproval = {
-      status: 'Disahkan',
-      tanggal: new Date().toLocaleDateString('id-ID', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      }),
-      catatanRevisi: '',
-      disahkanOleh: realActor.nama,
-    };
-    db.pengesahanByPeriod[targetPeriodId] = nextApproval;
-    pushAudit(db, realActor, 'Pengesahan Daftar', `${periodName}: ${currentApproval.status}`, 'Disahkan');
-    pushNotification(
-      db,
-      null,
-      'mahasiswa',
-      'Jadwal Disahkan',
-      `Daftar penempatan asisten ${periodName} resmi disahkan Kepala Lab.`
-    );
-    pushNotification(
-      db,
-      null,
-      'koordinator',
-      'Jadwal Disahkan',
-      `Kepala Lab mengesahkan jadwal praktikum ${periodName}.`
-    );
-    writeLocalDb(db);
-    return nextApproval;
-  },
-
-  async reviseSchedules(catatan, actor, semesterId = '') {
-    const clean = sanitizeText(catatan, 240);
-    if (!clean) throw new Error('Catatan revisi wajib diisi.');
-
-    if (IS_REMOTE_API) {
-      const res = await http.post('/approvals/revise', {
-        catatan: clean,
-        semesterId: semesterId || undefined,
-      });
-      return res?.data ?? res;
-    }
-    const db = await getDb();
-    const realActor = resolveActor(db, actor);
-    assertPerm(realActor, 'pengesahan:manage');
-
-    const targetPeriodId = resolveSemesterId(db, semesterId);
-    if (!targetPeriodId) throw new Error('Belum ada semester praktikum.');
-    const currentApproval = getPeriodApproval(db, targetPeriodId);
-    if (currentApproval.status === 'Disahkan') {
-      throw new Error('Jadwal yang sudah disahkan tidak dapat dikembalikan untuk revisi.');
-    }
-    const periodClasses = db.classes.filter((c) => (c.semesterId || c.periodeId) === targetPeriodId);
-    if (periodClasses.length === 0) {
-      throw new Error('Belum ada jadwal praktikum pada semester ini untuk direvisi.');
-    }
-
-    const periodName = (db.semesters || []).find((s) => s.id === targetPeriodId)?.nama || targetPeriodId;
-    const nextApproval = {
-      status: 'Perlu Revisi',
-      tanggal: null,
-      catatanRevisi: clean,
-      disahkanOleh: null,
-    };
-    db.pengesahanByPeriod[targetPeriodId] = nextApproval;
-    pushAudit(db, realActor, 'Revisi Daftar', `${periodName}: ${currentApproval.status}`, clean);
-    pushNotification(db, null, 'koordinator', `Revisi Jadwal (${periodName})`, clean);
-    writeLocalDb(db);
-    return nextApproval;
-  },
-
-  async clearRevision(actor, semesterId = '') {
-    if (IS_REMOTE_API) {
-      const res = await http.post(
-        '/approvals/clear-revision',
-        semesterId ? { semesterId } : undefined
-      );
-      return res?.data ?? res;
-    }
-    const db = await getDb();
-    const realActor = resolveActor(db, actor);
-    assertPerm(realActor, 'pengesahan:manage');
-
-    const targetPeriodId = resolveSemesterId(db, semesterId);
-    if (!targetPeriodId) throw new Error('Belum ada semester praktikum.');
-    const currentApproval = getPeriodApproval(db, targetPeriodId);
-    if (currentApproval.status === 'Disahkan') {
-      throw new Error('Jadwal semester ini sudah disahkan dan terkunci.');
-    }
-
-    const periodName = (db.semesters || []).find((s) => s.id === targetPeriodId)?.nama || targetPeriodId;
-    const nextApproval = {
-      status: 'Menunggu Pengesahan',
-      tanggal: null,
-      catatanRevisi: '',
-      disahkanOleh: null,
-    };
-    if (currentApproval.status === 'Perlu Revisi' || currentApproval.catatanRevisi) {
-      db.pengesahanByPeriod[targetPeriodId] = nextApproval;
-      pushAudit(
-        db,
-        realActor,
-        'Batalkan Revisi',
-        `${periodName}: ${currentApproval.catatanRevisi || currentApproval.status}`,
-        'Menunggu Pengesahan'
-      );
-      pushNotification(
-        db,
-        null,
-        'koordinator',
-        `Revisi Dibatalkan (${periodName})`,
-        'Catatan revisi jadwal telah dibatalkan oleh Kepala Lab.'
-      );
-      writeLocalDb(db);
-    }
-    return nextApproval;
-  },
-
-  async updateHonorariumConfig(payload, actor, semesterId = '') {
-    const numTarif = Number(
-      payload?.tarifPerSks ?? payload?.tarifPerPertemuan ?? payload?.tarifPerJam
-    );
-    if (!Number.isFinite(numTarif) || numTarif < 1 || numTarif > 10_000_000) {
-      throw new Error('Tarif per SKS harus antara Rp 1 hingga Rp 10.000.000.');
-    }
-    const cleanTarif = Math.round(numTarif);
-
-    if (IS_REMOTE_API) {
-      const res = await http.put('/honorarium/tariff', {
-        tarifPerSks: cleanTarif,
-        semesterId: semesterId || undefined,
-      });
-      return res?.data ?? res;
-    }
-
-    const db = await getDb();
-    const realActor = resolveActor(db, actor);
-    assertPerm(realActor, 'honorarium:manage');
-
-    const targetPeriodId = resolveSemesterId(db, semesterId);
-    if (!targetPeriodId) throw new Error('Belum ada semester praktikum.');
-    if (!isPeriodApproved(db, targetPeriodId)) {
-      throw new Error('Sahkan daftar asisten semester ini terlebih dahulu sebelum mengatur honorarium.');
-    }
-
-    const prev = getPeriodHonor(db, targetPeriodId);
-    const next = {
-      tarifPerSks: cleanTarif,
-      tarifPerPertemuan: cleanTarif,
-      tarifPerJam: cleanTarif,
-      pertemuanPerSemester: 1,
-    };
-    db.honorariumByPeriod[targetPeriodId] = next;
-    pushAudit(
-      db,
-      realActor,
-      'Ubah Tarif Honor',
-      `Rp ${prev.tarifPerSks ?? prev.tarifPerPertemuan}/SKS`,
-      `Rp ${cleanTarif}/SKS`
-    );
-    writeLocalDb(db);
-    return next;
   },
 
   /* ---------------- NOTIFICATIONS (FR-17) ---------------- */
