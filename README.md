@@ -38,7 +38,7 @@ graph LR
 |---|---|
 | **Frontend** | React 18, React Router v6, Vite 5, Tailwind CSS 3, Lucide React |
 | **Backend API** | Supabase Edge Function (`api`, Deno TypeScript, REST API) |
-| **Database** | PostgreSQL 17 — 18 migrasi SQL (3NF), RPC atomik, trigger pengunci arsip |
+| **Database** | PostgreSQL 17 — 19 migrasi SQL (19 tabel aktif 3NF), RPC atomik, trigger pengunci arsip |
 | **Storage** | Supabase Storage privat (`berkas-pdf` 5 MB, `avatars` 2 MB, & `praktikum-docs` 20 MB) |
 | **OCR KRS** | Google Gemini API (`gemini-2.5-flash`) di Edge Function untuk ekstraksi jadwal PDF/Gambar/DOCX |
 | **Deployment** | Frontend di **Vercel** (`Root Directory: frontend`), Backend di **Supabase** (`ap-southeast-1`) |
@@ -113,7 +113,7 @@ graph LR
 │   ├── migrations/
 │   │   ├── 001_init_rekrutaslab_schema.sql
 │   │   ├── ...
-│   │   └── 018_asistensi_revisions.sql      # 18 migrasi PostgreSQL (3NF, RPC, trigger, storage)
+│   │   └── 019_cleanup_honorarium_and_sks_override.sql  # 19 migrasi PostgreSQL (19 tabel aktif)
 │   └── functions/
 │       └── api/
 │           ├── deno.json                    # Import map (@supabase/supabase-js@2.95.0)
@@ -195,7 +195,7 @@ Perintah lainnya di dalam `frontend/`:
 
 1. **Database & Storage (Supabase):**
    - Buat proyek Supabase (PostgreSQL 17).
-   - Jalankan file SQL di `backend/migrations/` secara berurutan dari `001` hingga `018`.
+   - Jalankan file SQL di `backend/migrations/` secara berurutan dari `001` hingga `019`.
    - Deploy Edge Function `backend/functions/api` dengan nama `api` (`entrypoint: index.ts`, `import_map: deno.json`, `verify_jwt: false` karena autentikasi sesi dikelola sendiri di Edge Function).
    - Tambahkan secret `GEMINI_API_KEY` di Supabase Edge Function Secrets untuk mengaktifkan fitur **Scan KRS (OCR)**. *(Opsional)* Tambahkan `ALLOWED_ORIGINS` jika memakai custom domain, dan `DISABLE_LOCAL_ORIGINS=true` untuk memblokir origin `localhost` di produksi.
    - Akun **Admin awal** dibuat melalui migrasi `004_seed_initial_data.sql` (ter-hash `PBKDF2-SHA256`). Segera ganti kata sandi awal setelah login pertama.
