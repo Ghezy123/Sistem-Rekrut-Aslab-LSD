@@ -75,7 +75,7 @@ const EMPTY_SESSION = {
   minAsisten: 1,
   maxAsisten: '',
   sks: 2,
-  semesterMatkul: '',
+  semesterMatkul: '1',
 };
 
 const SESSION_STATUS_HINT = {
@@ -243,7 +243,7 @@ export default function PraktikumPage() {
             minAsisten: cls.minAsisten ?? 1,
             maxAsisten: cls.maxAsisten != null ? String(cls.maxAsisten) : '',
             sks: cls.sks ?? 2,
-            semesterMatkul: cls.semesterMatkul != null ? String(cls.semesterMatkul) : '',
+            semesterMatkul: cls.semesterMatkul != null ? String(cls.semesterMatkul) : '1',
           }
         : { ...EMPTY_SESSION, tanggal: getTodayIsoWib() }
     );
@@ -349,14 +349,11 @@ export default function PraktikumPage() {
       return setClassErr('Bobot SKS harus bilangan bulat antara 1 hingga 6.');
     }
     const rawSmtStr = String(classForm.semesterMatkul ?? '').trim();
-    let smtNum = null;
-    if (rawSmtStr !== '') {
-      const parsedSmt = Number(rawSmtStr);
-      if (!Number.isInteger(parsedSmt) || parsedSmt < 1 || parsedSmt > 8) {
-        return setClassErr('Semester mata kuliah harus antara 1 hingga 8.');
-      }
-      smtNum = parsedSmt;
+    const parsedSmt = Number(rawSmtStr);
+    if (!rawSmtStr || !Number.isInteger(parsedSmt) || parsedSmt < 1 || parsedSmt > 8) {
+      return setClassErr('Semester mata kuliah wajib dipilih (Smt 1 hingga Smt 8).');
     }
+    const smtNum = parsedSmt;
     const derivedHari = cleanTanggal ? getIndonesianDayFromIso(cleanTanggal) : classForm.hari;
     savingRef.current = true;
     setSaving(true);
@@ -1136,7 +1133,6 @@ export default function PraktikumPage() {
                   }}
                   className="input-field tabular"
                 >
-                  <option value="">Semua</option>
                   {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
                     <option key={n} value={String(n)}>
                       Smt {n}
@@ -1146,7 +1142,7 @@ export default function PraktikumPage() {
               </div>
             </div>
             <p className="text-[11px] text-[var(--ink-muted)]">
-              Jika Smt Matkul diisi, asisten wajib di atas semester tersebut (otomatis dari 2 digit awal NIM).
+              Asisten wajib berada di atas semester mata kuliah (otomatis dari 2 digit awal NIM).
             </p>
           </div>
 
