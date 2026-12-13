@@ -67,11 +67,12 @@ function suggestNextSemester(semesters = []) {
   return { jenis: 'Genap', tahunAjaran: `${yr - 1}/${yr}` };
 }
 
+const CLASS_LETTER_OPTIONS = ['A', 'B', 'C', 'D', 'E'];
+
 const EMPTY_COURSE = {
   id: '',
   kodeMk: '',
   mataKuliah: '',
-  sks: 2,
   semesterMatkul: '1',
 };
 
@@ -322,7 +323,6 @@ export default function PraktikumPage() {
             id: course.id || '',
             kodeMk: course.kodeMk || '',
             mataKuliah: course.mataKuliah || '',
-            sks: course.sks ?? 2,
             semesterMatkul: String(course.semesterMatkul ?? 1),
           }
         : { ...EMPTY_COURSE }
@@ -363,14 +363,16 @@ export default function PraktikumPage() {
         semesterMatkul: String(cls.semesterMatkul ?? parentCourse?.semesterMatkul ?? 1),
       });
     } else {
-      const defaultKelas = parentCourse.classNames?.[0] || 'A';
+      const defaultKelas = CLASS_LETTER_OPTIONS.includes(parentCourse.classNames?.[0])
+        ? parentCourse.classNames[0]
+        : 'A';
       const nextNum = computeNextMeetingNumber(parentCourse.classes, defaultKelas);
       setClassForm({
         ...EMPTY_SESSION,
         courseId: parentCourse.id || '',
         kodeMk: parentCourse.kodeMk || '',
         mataKuliah: parentCourse.mataKuliah,
-        sks: parentCourse.sks ?? 2,
+        sks: 2,
         semesterMatkul: String(parentCourse.semesterMatkul ?? 1),
         kelas: defaultKelas,
         pertemuanKe: nextNum,
@@ -386,10 +388,6 @@ export default function PraktikumPage() {
     if (!courseForm.mataKuliah.trim()) {
       return setCourseErr('Nama mata kuliah wajib diisi.');
     }
-    const sksNum = Number(courseForm.sks);
-    if (!Number.isInteger(sksNum) || sksNum < 1 || sksNum > 6) {
-      return setCourseErr('Bobot SKS harus bilangan bulat antara 1 hingga 6.');
-    }
     const smtNum = Number(courseForm.semesterMatkul);
     if (!Number.isInteger(smtNum) || smtNum < 1 || smtNum > 8) {
       return setCourseErr('Semester mata kuliah wajib dipilih (Smt 1 hingga Smt 8).');
@@ -402,7 +400,7 @@ export default function PraktikumPage() {
         id: courseForm.id || undefined,
         kodeMk: courseForm.kodeMk,
         mataKuliah: courseForm.mataKuliah,
-        sks: sksNum,
+        sks: 2,
         semesterMatkul: smtNum,
       });
       if (!res.ok) return setCourseErr(res.error);
@@ -755,7 +753,7 @@ export default function PraktikumPage() {
                   />
                 </div>
                 <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
-                  {activeCourse.sks} SKS · Smt {activeCourse.semesterMatkul} ·{' '}
+                  Smt {activeCourse.semesterMatkul} ·{' '}
                   {activeCourse.classes.length} pertemuan (
                   {activeCourse.classes.filter((c) => c.isCompleted).length} selesai)
                 </p>
@@ -886,7 +884,6 @@ export default function PraktikumPage() {
                       const doneCnt = course.classes.filter((c) => c.isCompleted).length;
                       const cTitle = `${course.kodeMk ? `${course.kodeMk} · ` : ''}${course.mataKuliah}`;
                       const cMeta = [
-                        `${course.sks} SKS`,
                         `Smt ${course.semesterMatkul}`,
                         course.classNames.length > 0 ? `Kelas ${course.classNames.join(', ')}` : 'Belum ada kelas',
                       ].join(' · ');
@@ -1029,7 +1026,7 @@ export default function PraktikumPage() {
                             {cTitle}
                           </p>
                           <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
-                            {course.sks} SKS · Smt {course.semesterMatkul}
+                            Smt {course.semesterMatkul}
                             {course.classNames.length > 0
                               ? ` · Kelas ${course.classNames.join(', ')}`
                               : ''}
@@ -1177,10 +1174,10 @@ export default function PraktikumPage() {
                             Pertemuan {cls.pertemuanKe || 1}
                           </p>
                           <p
-                            title={cls.lokasi || 'Lab System Development'}
-                            className="mt-0.5 truncate text-xs text-[var(--ink-secondary)]"
+                            title={`${cls.sks || 2} SKS · ${cls.lokasi || 'Lab System Development'}`}
+                            className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]"
                           >
-                            {cls.lokasi || 'Lab System Development'}
+                            {cls.sks || 2} SKS · {cls.lokasi || 'Lab System Development'}
                           </p>
                         </div>
                         <div className="flex justify-center">
@@ -1324,8 +1321,8 @@ export default function PraktikumPage() {
                         <p className="tabular truncate text-sm font-bold text-[var(--ink-primary)]">
                           Pertemuan {cls.pertemuanKe || 1} · Kelas {cls.kelas}
                         </p>
-                        <p className="mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
-                          {cls.lokasi || 'Lab System Development'}
+                        <p className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                          {cls.sks || 2} SKS · {cls.lokasi || 'Lab System Development'}
                         </p>
                         <p className="tabular mt-0.5 text-xs text-[var(--ink-muted)]">
                           {dateLabel} · {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
@@ -1494,49 +1491,26 @@ export default function PraktikumPage() {
           </div>
 
           <div className="space-y-1.5">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="m-crs-sks" className="mb-1.5 block text-xs font-semibold">
-                  SKS
-                </label>
-                <select
-                  id="m-crs-sks"
-                  disabled={saving}
-                  value={courseForm.sks}
-                  onChange={(e) => {
-                    setCourseForm({ ...courseForm, sks: Number(e.target.value) });
-                    if (courseErr) setCourseErr('');
-                  }}
-                  className="input-field tabular"
-                >
-                  {[1, 2, 3, 4, 5, 6].map((n) => (
-                    <option key={n} value={n}>
-                      {n} SKS
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="m-crs-smt" className="mb-1.5 block text-xs font-semibold">
-                  Smt Matkul
-                </label>
-                <select
-                  id="m-crs-smt"
-                  disabled={saving}
-                  value={courseForm.semesterMatkul}
-                  onChange={(e) => {
-                    setCourseForm({ ...courseForm, semesterMatkul: e.target.value });
-                    if (courseErr) setCourseErr('');
-                  }}
-                  className="input-field tabular"
-                >
-                  {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                    <option key={n} value={String(n)}>
-                      Smt {n}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div>
+              <label htmlFor="m-crs-smt" className="mb-1.5 block text-xs font-semibold">
+                Smt Matkul
+              </label>
+              <select
+                id="m-crs-smt"
+                disabled={saving}
+                value={courseForm.semesterMatkul}
+                onChange={(e) => {
+                  setCourseForm({ ...courseForm, semesterMatkul: e.target.value });
+                  if (courseErr) setCourseErr('');
+                }}
+                className="input-field tabular"
+              >
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                  <option key={n} value={String(n)}>
+                    Smt {n}
+                  </option>
+                ))}
+              </select>
             </div>
             <p className="text-[11px] text-[var(--ink-muted)]">
               Asisten wajib berada di atas semester mata kuliah (otomatis dari 2 digit awal NIM).
@@ -1572,19 +1546,17 @@ export default function PraktikumPage() {
               {classForm.mataKuliah}
             </p>
             <p className="tabular mt-0.5 text-[11px] text-[var(--ink-secondary)]">
-              {classForm.sks} SKS · Smt {classForm.semesterMatkul}
+              Smt {classForm.semesterMatkul}
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <div>
               <label htmlFor="m-cls-kls" className="mb-1.5 block text-xs font-semibold">
                 Kelas
               </label>
-              <input
+              <select
                 id="m-cls-kls"
-                type="text"
-                maxLength={10}
                 disabled={saving}
                 value={classForm.kelas}
                 onChange={(e) => {
@@ -1602,10 +1574,17 @@ export default function PraktikumPage() {
                   }));
                   if (classErr) setClassErr('');
                 }}
-                placeholder="A"
-                className="input-field tabular uppercase"
-                required
-              />
+                className="input-field tabular"
+              >
+                {classForm.kelas && !CLASS_LETTER_OPTIONS.includes(classForm.kelas) && (
+                  <option value={classForm.kelas}>Kelas {classForm.kelas}</option>
+                )}
+                {CLASS_LETTER_OPTIONS.map((ltr) => (
+                  <option key={ltr} value={ltr}>
+                    Kelas {ltr}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label htmlFor="m-cls-pertemuan" className="mb-1.5 block text-xs font-semibold">
@@ -1626,6 +1605,27 @@ export default function PraktikumPage() {
                 className="input-field tabular"
                 required
               />
+            </div>
+            <div>
+              <label htmlFor="m-cls-sks" className="mb-1.5 block text-xs font-semibold">
+                SKS
+              </label>
+              <select
+                id="m-cls-sks"
+                disabled={saving}
+                value={classForm.sks}
+                onChange={(e) => {
+                  setClassForm({ ...classForm, sks: Number(e.target.value) });
+                  if (classErr) setClassErr('');
+                }}
+                className="input-field tabular"
+              >
+                {[1, 2, 3, 4, 5, 6].map((n) => (
+                  <option key={n} value={n}>
+                    {n} SKS
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
