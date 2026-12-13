@@ -4909,11 +4909,10 @@ async function extractDocxTextFromZipBytes(zipBytes: Uint8Array): Promise<string
       if (compression === 0) {
         xmlText = decoder.decode(payload);
       } else if (compression === 8) {
-        const ds = new DecompressionStream('deflate-raw');
-        const writer = ds.writable.getWriter();
-        await writer.write(new Uint8Array(payload));
-        await writer.close();
-        const outBuf = await new Response(ds.readable).arrayBuffer();
+        const stream = new Blob([new Uint8Array(payload)])
+          .stream()
+          .pipeThrough(new DecompressionStream('deflate-raw'));
+        const outBuf = await new Response(stream).arrayBuffer();
         xmlText = decoder.decode(outBuf);
       }
       return xmlText

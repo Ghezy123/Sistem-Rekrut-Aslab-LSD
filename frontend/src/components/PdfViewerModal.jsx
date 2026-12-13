@@ -62,11 +62,8 @@ async function extractZipEntryText(bytes, entry) {
     return decoder.decode(payload);
   }
   if (entry.compression === 8 && typeof DecompressionStream !== 'undefined') {
-    const ds = new DecompressionStream('deflate-raw');
-    const writer = ds.writable.getWriter();
-    await writer.write(new Uint8Array(payload));
-    await writer.close();
-    const outBuf = await new Response(ds.readable).arrayBuffer();
+    const stream = new Blob([payload]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    const outBuf = await new Response(stream).arrayBuffer();
     return decoder.decode(outBuf);
   }
   throw new Error('Metode kompresi dokumen tidak didukung browser ini.');
