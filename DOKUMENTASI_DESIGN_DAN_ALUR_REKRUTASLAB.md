@@ -1,10 +1,10 @@
 # Dokumentasi Tahap Design & Alur Proses Bisnis — RekrutAslab
 
-Dokumen ini merangkum rancangan basis data (**19 tabel aktif PostgreSQL 17**, ternormalisasi **3NF**) beserta penjelasan **entitas, seluruh atribut, relasi, kardinalitas**, serta **alur proses bisnis end-to-end** sistem **RekrutAslab** (Laboratory of System Development — FTI Universitas Andalas).
+Dokumen ini merangkum rancangan basis data (**20 tabel aktif PostgreSQL 17**, ternormalisasi **3NF**, hasil migrasi `001` s.d. `021`) beserta penjelasan **entitas, seluruh atribut, relasi, kardinalitas**, serta **alur proses bisnis end-to-end** sistem **RekrutAslab** (Laboratory of System Development — FTI Universitas Andalas).
 
 ---
 
-## Bagian 1 — Penjelasan Entitas & Atribut (19 Tabel Aktif)
+## Bagian 1 — Penjelasan Entitas & Atribut (20 Tabel Aktif)
 
 Sistem memisahkan dua siklus operasional utama secara independen (*decoupled*):
 1. **Siklus Open Recruitment (OR)** — terikat pada `periods`.
@@ -131,34 +131,46 @@ Menyimpan sesi **Upgrading & Magang** massal untuk peserta yang lolos berkas pad
 - `created_by` (`uuid`, FK → `users.id`, NULL) — Koordinator pembuat jadwal.
 - `created_at`, `updated_at` (`timestamptz`, NOT NULL) — Timestamp audit baris.
 
-### 1.11 `classes`
-Menyimpan **sesi pertemuan praktikum bertanggal** dalam suatu semester praktikum.
+### 1.11 `courses`
+Menyimpan **master mata kuliah praktikum per semester** agar Koordinator cukup membuat mata kuliah sekali saja lalu menambahkan pertemuan-pertemuannya.
+- `id` (`uuid`, PK) — Identifier unik mata kuliah.
+- `semester_id` (`uuid`, FK → `semesters.id`, NOT NULL) — Semester praktikum terkait.
+- `kode_mk` (`text`, NOT NULL, max 16, uppercase) — Kode mata kuliah (opsional, mis. `SI0006`).
+- `mata_kuliah` (`text`, NOT NULL, 1–80) — Nama mata kuliah praktikum (unik per `(semester_id, kode_mk, mata_kuliah)`).
+- `sks` (`smallint`, NOT NULL, 1–6, default `2`) — Nilai default SKS (bobot SKS aktual per sesi pertemuan diatur independen di `classes.sks`).
+- `semester_matkul` (`smallint`, NOT NULL, 1–8, default `1`) — Semester mata kuliah (wajib `Smt 1`–`Smt 8`; dipakai validasi syarat angkatan NIM asisten).
+- `created_at`, `updated_at` (`timestamptz`, NOT NULL) — Timestamp audit baris.
+
+### 1.12 `classes`
+Menyimpan **sesi pertemuan praktikum bertanggal** dalam suatu semester & mata kuliah praktikum.
 - `id` (`uuid`, PK) — Identifier unik sesi praktikum.
 - `semester_id` (`uuid`, FK → `semesters.id`, NOT NULL) — Semester praktikum terkait.
-- `kode_mk` (`text`, NOT NULL, max 16) — Kode mata kuliah (dipakai bersama `mata_kuliah` untuk mengelompokkan kelas A/B/C per mata kuliah).
-- `mata_kuliah` (`text`, NOT NULL, 1–80) — Nama mata kuliah praktikum.
-- `kelas` (`text`, NOT NULL, 1–10) — Nama kelas (mis. `A`, `B`, `C`).
+- `course_id` (`uuid`, FK → `courses.id`, NULL) — Referensi ke master mata kuliah (`ON DELETE RESTRICT`).
+- `kode_mk` (`text`, NOT NULL, max 16) — Kode mata kuliah (tersinkronisasi otomatis dari `courses`).
+- `mata_kuliah` (`text`, NOT NULL, 1–80) — Nama mata kuliah praktikum (tersinkronisasi otomatis dari `courses`).
+- `kelas` (`text`, NOT NULL, 1–10) — Nama kelas (dropdown **`A`–`E`** pada form Koordinator).
+- `pertemuan_ke` (`smallint`, NOT NULL, 1–32, default `1`) — Nomor urut pertemuan per kelas (otomatis terisi urut per kelas dan tetap dapat disunting; tampil di Jadwal Mengajar, Koordinator, & Kepala Lab).
 - `tanggal` (`date`, NULL) — Tanggal spesifik pertemuan (tidak boleh tanggal lampau saat dibuat/diubah).
 - `hari` (`text`, NOT NULL) — Nama hari (`Minggu`–`Sabtu`, diturunkan otomatis dari `tanggal`).
 - `jam_mulai`, `jam_selesai` (`text`, NOT NULL, `HH:MM`) — Jam mulai & selesai praktikum.
 - `lokasi` (`text`, NOT NULL, default `'Lab System Development'`) — Ruangan lab.
 - `min_asisten` (`smallint`, NOT NULL, 1–50, default `1`) — Kuota minimal asisten.
 - `max_asisten` (`smallint`, NULL, 1–50, `>= min_asisten`) — Kuota maksimal asisten (`NULL` = tanpa batas atas).
-- `sks` (`smallint`, NOT NULL, 1–6, default `2`) — Bobot SKS pertemuan (berlaku penuh untuk semua asisten yang masuk).
-- `semester_matkul` (`smallint`, NULL, 1–8) — Semester mata kuliah (dipakai validasi syarat angkatan NIM asisten).
+- `sks` (`smallint`, NOT NULL, 1–6, default `2`) — Bobot SKS **per pertemuan** (diatur independen per sesi, mis. 2 SKS atau 3 SKS sesuai pembagian dosen & asisten; berlaku penuh untuk seluruh asisten pada pertemuan tersebut).
+- `semester_matkul` (`smallint`, NULL, 1–8) — Semester mata kuliah (tersinkronisasi dari `courses`).
 - `is_completed` (`boolean`, NOT NULL, default `false`) — Penanda pertemuan sudah selesai terlaksana (hanya bisa diaktifkan setelah jam selesai WIB terlewati).
 - `completed_at` (`timestamptz`, NULL) — Waktu konfirmasi selesai.
 - `completed_by_user_id` (`uuid`, FK → `users.id`, NULL) — Koordinator yang mengonfirmasi selesai.
 - `created_at`, `updated_at` (`timestamptz`, NOT NULL) — Timestamp audit baris.
 
-### 1.12 `class_assistants`
+### 1.13 `class_assistants`
 Tabel relasi (*junction*) penugasan/pemilihan asisten pada setiap sesi praktikum (`classes`).
 - `class_id` (`uuid`, PK+FK → `classes.id`, NOT NULL) — Sesi praktikum.
 - `user_id` (`uuid`, PK+FK → `users.id`, NOT NULL) — Asisten Lab / Koordinator yang mengajar.
 - `assigned_at` (`timestamptz`, NOT NULL) — Waktu penugasan/pemilihan jadwal.
 - `conflict_reason` (`text`, NOT NULL, max 200) — Catatan konfirmasi jika asisten memilih/ditugaskan saat ada bentrok jadwal kuliah.
 
-### 1.13 `course_documents`
+### 1.14 `course_documents`
 Menyimpan **3 dokumen praktikum per mata kuliah** yang diunggah oleh Koordinator Lab (maks. 20 MB per file, format PDF/DOCX/ZIP di private bucket `praktikum-docs`).
 - `id` (`uuid`, PK) — Identifier unik dokumen.
 - `semester_id` (`uuid`, FK → `semesters.id`, NOT NULL) — Semester praktikum.
@@ -174,7 +186,7 @@ Menyimpan **3 dokumen praktikum per mata kuliah** yang diunggah oleh Koordinator
 - `uploaded_by_user_id` (`uuid`, FK → `users.id`, NULL) — Koordinator pengunggah.
 - `created_at`, `updated_at` (`timestamptz`, NOT NULL) — Timestamp upload & pembaruan.
 
-### 1.14 `course_approvals`
+### 1.15 `course_approvals`
 Menyimpan status **verifikasi, revisi, dan persetujuan Kepala Lab per mata kuliah** dalam satu semester.
 - `id` (`uuid`, PK) — Identifier unik record verifikasi mata kuliah.
 - `semester_id` (`uuid`, FK → `semesters.id`, NOT NULL) — Semester praktikum.
@@ -188,7 +200,7 @@ Menyimpan status **verifikasi, revisi, dan persetujuan Kepala Lab per mata kulia
 - `approved_at` (`timestamptz`, NULL) — Waktu persetujuan mata kuliah.
 - `created_at`, `updated_at` (`timestamptz`, NOT NULL) — Timestamp audit baris.
 
-### 1.15 `semester_approvals`
+### 1.16 `semester_approvals`
 Menyimpan status **pengesahan agregat tingkat semester** (relasi 1:1 dengan `semesters`; otomatis menjadi `'Disahkan'` apabila seluruh mata kuliah di semester tersebut berstatus `'Disetujui'`).
 - `semester_id` (`uuid`, PK+FK → `semesters.id`, NOT NULL) — Referensi 1:1 ke semester praktikum.
 - `status` (`text`, NOT NULL, default `'Menunggu Pengesahan'`) — Status agregat (`'Menunggu Pengesahan'` | `'Perlu Revisi'` | `'Disahkan'`).
@@ -198,7 +210,7 @@ Menyimpan status **pengesahan agregat tingkat semester** (relasi 1:1 dengan `sem
 - `disahkan_oleh_user_id` (`uuid`, FK → `users.id`, NULL) — Referensi user Kepala Lab.
 - `updated_at` (`timestamptz`, NOT NULL) — Waktu pembaruan terakhir.
 
-### 1.16 `notifications`
+### 1.17 `notifications`
 Menyimpan notifikasi in-app untuk pengguna tertentu atau seluruh pengguna dengan peran tertentu.
 - `id` (`uuid`, PK) — Identifier unik notifikasi.
 - `target_user_id` (`uuid`, FK → `users.id`, NULL) — Penerima spesifik (atau `NULL` jika broadcast per role).
@@ -207,13 +219,13 @@ Menyimpan notifikasi in-app untuk pengguna tertentu atau seluruh pengguna dengan
 - `message` (`text`, NOT NULL, 1–200) — Isi pesan notifikasi.
 - `created_at` (`timestamptz`, NOT NULL) — Waktu pembuatan notifikasi.
 
-### 1.17 `notification_reads`
+### 1.18 `notification_reads`
 Tabel relasi (*junction*) untuk mencatat notifikasi mana yang sudah dibaca oleh masing-masing pengguna.
 - `notification_id` (`uuid`, PK+FK → `notifications.id`, NOT NULL) — Notifikasi yang dibaca.
 - `user_id` (`uuid`, PK+FK → `users.id`, NOT NULL) — Pengguna yang membaca.
 - `read_at` (`timestamptz`, NOT NULL) — Waktu dibaca.
 
-### 1.18 `audit_logs`
+### 1.19 `audit_logs`
 Menyimpan jejak audit (*immutable log*) seluruh aktivitas sensitif dan perubahan data penting.
 - `id` (`uuid`, PK) — Identifier unik log.
 - `actor_user_id` (`uuid`, FK → `users.id`, NULL) — Pelaku aksi (`SET NULL` jika akun dihapus agar riwayat tetap terjaga).
@@ -224,7 +236,7 @@ Menyimpan jejak audit (*immutable log*) seluruh aktivitas sensitif dan perubahan
 - `new_value` (`text`, NOT NULL, max 200) — Nilai/status sesudah perubahan.
 - `created_at` (`timestamptz`, NOT NULL) — Timestamp kejadian (dikelompokkan per tanggal WIB pada UI).
 
-### 1.19 `rate_limits`
+### 1.20 `rate_limits`
 Tabel utilitas keamanan independen untuk pembatasan laju permintaan (*distributed rate limiting*) per IP/pengguna pada endpoint sensitif (login, registrasi publik, OCR KRS, upload avatar, ubah jadwal, ganti password, preview PDF).
 - `rate_key` (`text`, PK) — Kunci bucket rate limit (mis. `login:ip:<ip>`, `ocr:ip:<ip>`, `apply:u:<uuid>`).
 - `hit_count` (`integer`, NOT NULL, default `1`) — Jumlah hit dalam jendela waktu aktif.
@@ -248,19 +260,21 @@ Tabel utilitas keamanan independen untuk pembatasan laju permintaan (*distribute
 | 8 | `applications` | `student_schedules` | **1 : 0..N** | `student_schedules.application_id` | `CASCADE` | Satu lamaran memuat banyak baris jadwal kuliah saat mendaftar. |
 | 9 | `applications` ↔ `period_criteria` | `application_scores` | **M : N** (via junction) | `application_id`, `criterion_id` | `CASCADE` | Setiap lamaran dinilai pada setiap kriteria SPK SAW periode tersebut (`1:N` dari `applications` & `1:N` dari `period_criteria`). |
 | 10 | `users` | `period_upgrading_schedules` | **1 : 0..N** | `period_upgrading_schedules.created_by` | `SET NULL` | Mencatat Koordinator pembuat sesi upgrading. |
-| 11 | `semesters` | `classes` | **1 : 0..N** | `classes.semester_id` | `RESTRICT` | Satu semester praktikum menaungi banyak sesi pertemuan kelas praktikum. |
-| 12 | `users` | `classes` | **1 : 0..N** | `classes.completed_by_user_id` | `SET NULL` | Mencatat Koordinator yang menandai sesi pertemuan selesai. |
-| 13 | `classes` ↔ `users` | `class_assistants` | **M : N** (via junction) | `class_id`, `user_id` | `CASCADE` | Banyak asisten dapat mengajar banyak sesi praktikum; tidak ada duplikasi asisten pada sesi yang sama. |
-| 14 | `semesters` | `course_documents` | **1 : 0..N** | `course_documents.semester_id` | `CASCADE` | Satu semester menyimpan maksimal 3 dokumen (`laporan`, `absensi`, `modul`) untuk setiap mata kuliah. |
-| 15 | `users` | `course_documents` | **1 : 0..N** | `course_documents.uploaded_by_user_id` | `SET NULL` | Mencatat Koordinator pengunggah dokumen praktikum. |
-| 16 | `semesters` | `course_approvals` | **1 : 0..N** | `course_approvals.semester_id` | `CASCADE` | Satu semester memiliki satu status verifikasi Kepala Lab untuk tiap mata kuliah (`course_key`). |
-| 17 | `users` | `course_approvals` | **1 : 0..N** | `course_approvals.approved_by_user_id` | `SET NULL` | Mencatat Kepala Lab yang menyetujui/merevisi mata kuliah. |
-| 18 | `semesters` | `semester_approvals` | **1 : 1** | `semester_approvals.semester_id` (PK+FK) | `CASCADE` | Setiap semester memiliki tepat satu status pengesahan agregat (otomatis `Disahkan` bila semua mata kuliah disetujui). |
-| 19 | `users` | `semester_approvals` | **1 : 0..N** | `semester_approvals.disahkan_oleh_user_id` | `SET NULL` | Mencatat Kepala Lab pengesah semester. |
-| 20 | `users` | `notifications` | **1 : 0..N** | `notifications.target_user_id` | `CASCADE` | Notifikasi personal yang ditujukan ke satu pengguna tertentu (opsional jika broadcast per role). |
-| 21 | `notifications` ↔ `users` | `notification_reads` | **M : N** (via junction) | `notification_id`, `user_id` | `CASCADE` | Mencatat status baca notifikasi secara independen per pengguna. |
-| 22 | `users` | `audit_logs` | **1 : 0..N** | `audit_logs.actor_user_id` | `SET NULL` | Riwayat aktivitas pengguna; tetap tersimpan meski akun dihapus. |
-| 23 | *(Independen)* | `rate_limits` | **—** | *(Tanpa FK)* | — | Tabel utilitas keamanan independen berbasis `rate_key`. |
+| 11 | `semesters` | `courses` | **1 : 0..N** | `courses.semester_id` | `CASCADE` | Satu semester praktikum memiliki banyak master mata kuliah praktikum. |
+| 12 | `courses` | `classes` | **1 : 0..N** | `classes.course_id` | `RESTRICT` | Satu mata kuliah menaungi banyak sesi pertemuan (`Pertemuan 1..N` per kelas A–E); mata kuliah hanya bisa dihapus bila pertemuannya sudah kosong. |
+| 13 | `semesters` | `classes` | **1 : 0..N** | `classes.semester_id` | `RESTRICT` | Satu semester praktikum menaungi banyak sesi pertemuan kelas praktikum. |
+| 14 | `users` | `classes` | **1 : 0..N** | `classes.completed_by_user_id` | `SET NULL` | Mencatat Koordinator yang menandai sesi pertemuan selesai. |
+| 15 | `classes` ↔ `users` | `class_assistants` | **M : N** (via junction) | `class_id`, `user_id` | `CASCADE` | Banyak asisten dapat mengajar banyak sesi praktikum; tidak ada duplikasi asisten pada sesi yang sama. |
+| 16 | `semesters` | `course_documents` | **1 : 0..N** | `course_documents.semester_id` | `CASCADE` | Satu semester menyimpan maksimal 3 dokumen (`laporan`, `absensi`, `modul`) untuk setiap mata kuliah. |
+| 17 | `users` | `course_documents` | **1 : 0..N** | `course_documents.uploaded_by_user_id` | `SET NULL` | Mencatat Koordinator pengunggah dokumen praktikum. |
+| 18 | `semesters` | `course_approvals` | **1 : 0..N** | `course_approvals.semester_id` | `CASCADE` | Satu semester memiliki satu status verifikasi Kepala Lab untuk tiap mata kuliah (`course_key`). |
+| 19 | `users` | `course_approvals` | **1 : 0..N** | `course_approvals.approved_by_user_id` | `SET NULL` | Mencatat Kepala Lab yang menyetujui/merevisi mata kuliah. |
+| 20 | `semesters` | `semester_approvals` | **1 : 1** | `semester_approvals.semester_id` (PK+FK) | `CASCADE` | Setiap semester memiliki tepat satu status pengesahan agregat (otomatis `Disahkan` bila semua mata kuliah disetujui). |
+| 21 | `users` | `semester_approvals` | **1 : 0..N** | `semester_approvals.disahkan_oleh_user_id` | `SET NULL` | Mencatat Kepala Lab pengesah semester. |
+| 22 | `users` | `notifications` | **1 : 0..N** | `notifications.target_user_id` | `CASCADE` | Notifikasi personal yang ditujukan ke satu pengguna tertentu (opsional jika broadcast per role). |
+| 23 | `notifications` ↔ `users` | `notification_reads` | **M : N** (via junction) | `notification_id`, `user_id` | `CASCADE` | Mencatat status baca notifikasi secara independen per pengguna. |
+| 24 | `users` | `audit_logs` | **1 : 0..N** | `audit_logs.actor_user_id` | `SET NULL` | Riwayat aktivitas pengguna; tetap tersimpan meski akun dihapus. |
+| 25 | *(Independen)* | `rate_limits` | **—** | *(Tanpa FK)* | — | Tabel utilitas keamanan independen berbasis `rate_key`. |
 
 ---
 
@@ -299,10 +313,11 @@ Tabel utilitas keamanan independen untuk pembatasan laju permintaan (*distribute
    - Pada periode OR berikutnya, mahasiswa yang belum lulus dapat melakukan **Daftar Ulang** langsung dari `/mahasiswa/status`.
 
 ### Fase C — Penjadwalan Praktikum & Penugasan Asisten
-8. **Pembuatan Semester & Sesi Praktikum (`/koordinator/praktikum`):**
-   - Koordinator membuat **Semester Praktikum** (`semesters`) dan menambahkan sesi praktikum bertanggal (`classes`) berisi kode & nama mata kuliah, kelas (`A`/`B`/`C`), tanggal (tanggal lampau dinonaktifkan), jam mulai–selesai, ruang, kuota minimal–maksimal asisten (`1–50`), bobot SKS (`1–6`), dan semester mata kuliah (`1–8`).
+8. **Pembuatan Semester, Master Mata Kuliah, & Sesi Pertemuan (`/koordinator/praktikum` — Alur 2 Level):**
+   - **Level 1 (Master Mata Kuliah):** Koordinator membuat **Semester Praktikum** (`semesters`), lalu menambahkan **Mata Kuliah** (`courses`) sekali saja berisi `Kode MK`, `Nama Mata Kuliah`, dan `Smt Matkul` (`Smt 1`–`Smt 8`).
+   - **Level 2 (Daftar Pertemuan per Mata Kuliah):** Koordinator masuk ke mata kuliah tersebut untuk menambahkan sesi pertemuan bertanggal (`classes`) berisi **Kelas** (dropdown `A`–`E`), **Pertemuan Ke-** (otomatis terisi urut per kelas & dapat diedit `1–32`), **Bobot SKS per pertemuan (`1–6 SKS`)**, tanggal (tanggal lampau dinonaktifkan), jam mulai–selesai, ruang, dan kuota minimal–maksimal asisten (`1–50`).
 9. **Pemilihan Jadwal Mengajar oleh Asisten (`/mahasiswa/jadwal` & `/koordinator/jadwal`):**
-   - Asisten aktif (lulus OR atau ditambah langsung oleh Admin via `is_direct_aslab`) memilih sesi praktikum yang tersedia.
+   - Asisten aktif (lulus OR atau ditambah langsung oleh Admin via `is_direct_aslab`) melihat daftar sesi lengkap dengan label **`Pertemuan N`** & bobot SKS pertemuan, lalu memilih sesi praktikum yang tersedia.
    - Sistem memvalidasi:
      1. **Aturan angkatan NIM:** Semester berjalan asisten harus lebih tinggi dari `semester_matkul`.
      2. **Kuota kelas:** Belum mencapai `max_asisten`.
@@ -322,7 +337,7 @@ Tabel utilitas keamanan independen untuk pembatasan laju permintaan (*distribute
       3. *Kumpulan Modul Praktikum* (`modul`)
 12. **Verifikasi, Revisi, & Persetujuan per Mata Kuliah (Kepala Lab — `/kepala/pengesahan`):**
     - Kepala Lab melihat daftar mata kuliah dalam semester aktif beserta ringkasan kelas dan jumlah pertemuan.
-    - Kepala Lab dapat membuka daftar asisten per pertemuan (tampil dalam modal grid kartu 2 kolom lengkap dengan foto profil), serta mempratinjau/mengunduh **3 dokumen praktikum** dari Koordinator Lab.
+    - Kepala Lab dapat membuka daftar pertemuan (lengkap dengan nomor `Pertemuan N`) beserta kartu asisten (grid 2 kolom + foto profil), serta **mempratinjau langsung di dalam modal** (mendukung PDF, Word `.docx`, dan daftar isi ZIP) atau mengunduh **3 dokumen praktikum** dari Koordinator Lab.
     - Kepala Lab memiliki dua aksi per mata kuliah (`course_approvals`):
       - **Kirim Revisi (`Perlu Revisi`):** Menuliskan catatan revisi agar Koordinator memperbaiki jadwal/dokumen pada mata kuliah tersebut (catatan dapat diubah atau dibatalkan sebelum disetujui).
       - **Setujui (`Disetujui`):** Mengunci jadwal dan dokumen khusus untuk mata kuliah tersebut agar tidak dapat diubah lagi.

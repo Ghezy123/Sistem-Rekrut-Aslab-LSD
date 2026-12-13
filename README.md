@@ -38,7 +38,7 @@ graph LR
 |---|---|
 | **Frontend** | React 18, React Router v6, Vite 5, Tailwind CSS 3, Lucide React |
 | **Backend API** | Supabase Edge Function (`api`, Deno TypeScript, REST API) |
-| **Database** | PostgreSQL 17 — 19 migrasi SQL (19 tabel aktif 3NF), RPC atomik, trigger pengunci arsip |
+| **Database** | PostgreSQL 17 — 21 migrasi SQL (20 tabel aktif 3NF), RPC atomik, trigger pengunci arsip |
 | **Storage** | Supabase Storage privat (`berkas-pdf` 5 MB, `avatars` 2 MB, & `praktikum-docs` 20 MB) |
 | **OCR KRS** | Google Gemini API (`gemini-3.5-flash-lite`) di Edge Function untuk ekstraksi jadwal PDF/Gambar/DOCX |
 | **Deployment** | Frontend di **Vercel** (`Root Directory: frontend`), Backend di **Supabase** (`ap-southeast-1`) |
@@ -68,11 +68,11 @@ graph LR
   - Tabel dengan kolom `Mahasiswa` *sticky* untuk banyak kriteria.
   - Modal detail **Perhitungan SAW** (*Peringkat*, *Matriks Nilai X*, *Normalisasi R*, pembagi `max/min`, skor akhir `V`).
   - Penetapan status kelulusan, pengumuman hasil ke peserta, dan ekspor CSV.
-- **Jadwal Praktikum (`/koordinator/praktikum`):** Kelola semester & sesi praktikum bertanggal (menonaktifkan pemilihan tanggal lampau, kuota `min–max` 1–50, bobot 1–6 SKS tetap sesuai mata kuliah, semester mata kuliah), atur/ganti asisten (*backup* hari H), konfirmasi pertemuan selesai (hanya setelah jam selesai WIB terlewati), dan unggah **3 dokumen wajib per mata kuliah** (*Laporan Data Praktikum*, *Rekap Absensi Praktikan*, *Kumpulan Modul Praktikum* — maks. 20 MB berformat PDF/DOCX/ZIP).
+- **Jadwal Praktikum (`/koordinator/praktikum`):** Alur 2 level (**Master Mata Kuliah** → **Daftar Pertemuan**). Buat mata kuliah sekali (`Kode MK`, `Nama`, `Smt 1–8`), lalu tambah pertemuan per kelas (`Kelas A–E`, nomor **`Pertemuan Ke-`** otomatis urut per kelas, bobot **1–6 SKS per pertemuan**, tanggal non-lampau, kuota `min–max` 1–50), atur/ganti asisten (*backup* hari H), konfirmasi pertemuan selesai (setelah jam selesai WIB terlewati), dan unggah/pratinjau **3 dokumen wajib per mata kuliah** (*Laporan Data Praktikum*, *Rekap Absensi Praktikan*, *Kumpulan Modul Praktikum* — maks. 20 MB format PDF/DOCX/ZIP).
 - **Jadwal Mengajar (`/koordinator/jadwal`):** Koordinator dapat memilih jadwal mengajar praktikum dan mengelola jadwal kuliah pribadinya.
 
 ### Kepala Laboratorium
-- **Verifikasi Jadwal & Dokumen (`/kepala/pengesahan`):** Tinjau jadwal semester yang dikelompokkan **per mata kuliah** (gabungan kelas A/B/C dalam satu grup), cek daftar pertemuan & modal kartu asisten (dengan foto profil), pratinjau/unduh 3 dokumen praktikum dari Koordinator Lab, kirim/ubah/batalkan catatan revisi per mata kuliah, serta setujui mata kuliah (semester otomatis disahkan & terkunci setelah seluruh mata kuliah disetujui).
+- **Verifikasi Jadwal & Dokumen (`/kepala/pengesahan`):** Tinjau jadwal semester yang dikelompokkan **per mata kuliah** (gabungan kelas A–E dalam satu grup), cek daftar pertemuan (`Pertemuan Ke-N`) & modal kartu asisten (dengan foto profil), pratinjau langsung (PDF/DOCX/ZIP) maupun unduh 3 dokumen praktikum dari Koordinator Lab, kirim/ubah/batalkan catatan revisi per mata kuliah, serta setujui mata kuliah (semester otomatis disahkan & terkunci setelah seluruh mata kuliah disetujui).
 - **Audit Log:** Riwayat perubahan data penting sistem (*read-only*) dengan filter rentang tanggal, pemisahan per hari, dan indikator log baru.
 
 ### Admin
@@ -113,7 +113,7 @@ graph LR
 │   ├── migrations/
 │   │   ├── 001_init_rekrutaslab_schema.sql
 │   │   ├── ...
-│   │   └── 019_cleanup_honorarium_and_sks_override.sql  # 19 migrasi PostgreSQL (19 tabel aktif)
+│   │   └── 021_per_meeting_sks.sql          # 21 migrasi PostgreSQL (20 tabel aktif 3NF)
 │   └── functions/
 │       └── api/
 │           ├── deno.json                    # Import map (@supabase/supabase-js@2.95.0)
@@ -195,7 +195,7 @@ Perintah lainnya di dalam `frontend/`:
 
 1. **Database & Storage (Supabase):**
    - Buat proyek Supabase (PostgreSQL 17).
-   - Jalankan file SQL di `backend/migrations/` secara berurutan dari `001` hingga `019`.
+   - Jalankan file SQL di `backend/migrations/` secara berurutan dari `001` hingga `021`.
    - Deploy Edge Function `backend/functions/api` dengan nama `api` (`entrypoint: index.ts`, `import_map: deno.json`, `verify_jwt: false` karena autentikasi sesi dikelola sendiri di Edge Function).
    - Tambahkan secret `GEMINI_API_KEY` di Supabase Edge Function Secrets untuk mengaktifkan fitur **Scan KRS (OCR)**. *(Opsional)* Tambahkan `ALLOWED_ORIGINS` jika memakai custom domain, dan `DISABLE_LOCAL_ORIGINS=true` untuk memblokir origin `localhost` di produksi.
    - Akun **Admin awal** dibuat melalui migrasi `004_seed_initial_data.sql` (ter-hash `PBKDF2-SHA256`). Segera ganti kata sandi awal setelah login pertama.
