@@ -30,6 +30,7 @@ import {
   mapApproval,
   mapAuditLog,
   mapClass,
+  mapCourse,
   mapCourseApproval,
   mapCourseDocument,
   mapCriterion,
@@ -1708,8 +1709,178 @@ async function handleRequest(req: Request): Promise<Response> {
     return noContentResponse(origin);
   }
 
+  if (method === 'GET' && path === '/courses') {
+    const { user: actor } = await requireAuth(req, ['mahasiswa', 'koordinator', 'kepala']);
+    const requestedSid = url.searchParams.get('semesterId') ?? url.searchParams.get('periodeId');
+    const targetSid = await resolveSemesterId(db, requestedSid, actor.role === 'mahasiswa');
+    if (!targetSid) return jsonResponse(origin, []);
+
+    const { data, error } = await db
+      .from('courses')
+      .select('id, semester_id, kode_mk, mata_kuliah, sks, semester_matkul, created_at')
+      .eq('semester_id', targetSid)
+      .order('kode_mk', { ascending: true })
+      .order('mata_kuliah', { ascending: true })
+      .limit(200);
+    if (error) throwPgError(error);
+    return jsonResponse(origin, (data || []).map(mapCourse));
+  }
+
+  if (method === 'POST' && path === '/courses') {
+    const { user: actor } = await requireAuth(req, ['koordinator']);
+    const body = await readJsonBody(req);
+    const kodeMk = sanitizeText(body.kodeMk || '', 16).toUpperCase();
+    const mataKuliah = sanitizeText(body.mataKuliah, 80);
+    if (!mataKuliah) throw new HttpError('Nama mata kuliah wajib diisi.', 400);
+    const sks = parseStrictInt(body.sks ?? 2, 1, 6, 'Bobot SKS harus bilangan bulat antara 1 hingga 6.');
+    const semesterMatkul = parseStrictInt(
+      body.semesterMatkul ?? 1,
+      1,
+      8,
+      'Semester mata kuliah harus bilangan bulat antara 1 hingga 8.'
+    );
+    const rawSid = body.semesterId ?? body.periodeId;
+    const targetSid = await resolveSemesterId(
+      db,
+      rawSid === undefined || rawSid === null ? null : String(rawSid)
+    );
+    if (!targetSid) {
+      throw new HttpError('Buat semester praktikum terlebih dahulu sebelum menambah mata kuliah.', 422);
+    }
+
+    const { data: createdId, error } = await db.rpc('save_course_atomic', {
+      p_id: null,
+      p_semester_id: targetSid,
+      p_kode_mk: kodeMk,
+      p_mata_kuliah: mataKuliah,
+      p_sks: sks,
+      p_semester_matkul: semesterMatkul,
+      p_actor_id: actor.id,
+      p_actor_name: actor.nama,
+      p_actor_role: actor.role,
+    });
+    if (error) throwPgError(error);
+    const { data: row, error: fetchErr } = await db
+      .from('courses')
+      .select('id, semester_id, kode_mk, mata_kuliah, sks, semester_matkul, created_at')
+      .eq('id', createdId)
+      .single();
+    if (fetchErr || !row) throwPgError(fetchErr);
+    return jsonResponse(origin, mapCourse(row), 201);
+  }
+
+  const courseIdMatch = path.match(/^\/courses\/([^/]+)$/);
+  if (courseIdMatch && method === 'PATCH') {
+    const { user: actor } = await requireAuth(req, ['koordinator']);
+    const courseId = assertUuidParam(courseIdMatch[1], 'ID mata kuliah');
+    const body = await readJsonBody(req);
+    const kodeMk = sanitizeText(body.kodeMk || '', 16).toUpperCase();
+    const mataKuliah = sanitizeText(body.mataKuliah, 80);
+    if (!mataKuliah) throw new HttpError('Nama mata kuliah wajib diisi.', 400);
+    const sks = parseStrictInt(body.sks ?? 2, 1, 6, 'Bobot SKS harus bilangan bulat antara 1 hingga 6.');
+    const semesterMatkul = parseStrictInt(
+      body.semesterMatkul ?? 1,
+      1,
+      8,
+      'Semester mata kuliah harus bilangan bulat antara 1 hingga 8.'
+    );
+
+    const { data: updatedId, error } = await db.rpc('save_course_atomic', {
+      p_id: courseId,
+      p_semester_id: null,
+      p_kode_mk: kodeMk,
+      p_mata_kuliah: mataKuliah,
+      p_sks: sks,
+      p_semester_matkul: semesterMatkul,
+      p_actor_id: actor.id,
+      p_actor_name: actor.nama,
+      p_actor_role: actor.role,
+    });
+    if (error) throwPgError(error);
+    const { data: row, error: fetchErr } = await db
+      .from('courses')
+      .select('id, semester_id, kode_mk, mata_kuliah, sks, semester_matkul, created_at')
+      .eq('id', updatedId)
+      .single();
+    if (fetchErr || !row) throwPgError(fetchErr);
+    return jsonResponse(origin, mapCourse(row));
+  }
+
+  if (courseIdMatch && method === 'DELETE') {
+    const { user: actor } = await requireAuth(req, ['koordinator']);
+    const courseId = assertUuidParam(courseIdMatch[1], 'ID mata kuliah');
+
+    const { data: target, error: tErr } = await db
+      .from('courses')
+      .select('id, semester_id, kode_mk, mata_kuliah')
+      .eq('id', courseId)
+      .maybeSingle();
+    if (tErr) throwPgError(tErr);
+    if (!target) throw new HttpError('Mata kuliah tidak ditemukan.', 404);
+    if (await isSemesterApproved(db, target.semester_id)) {
+      throw new HttpError('Mata kuliah tidak dapat dihapus setelah semester ini disahkan.', 422);
+    }
+
+    const cKey = normalizeCourseKey(target.kode_mk || '', target.mata_kuliah || '');
+    const { data: appr } = await db
+      .from('course_approvals')
+      .select('status')
+      .eq('semester_id', target.semester_id)
+      .eq('course_key', cKey)
+      .maybeSingle();
+    if (appr?.status === 'Disetujui') {
+      throw new HttpError('Mata kuliah ini sudah disetujui Kepala Lab dan terkunci.', 422);
+    }
+
+    const { count: classCount, error: cntErr } = await db
+      .from('classes')
+      .select('id', { count: 'exact', head: true })
+      .eq('course_id', courseId);
+    if (cntErr) throwPgError(cntErr);
+    if ((classCount || 0) > 0) {
+      throw new HttpError(
+        'Hapus seluruh pertemuan pada mata kuliah ini terlebih dahulu sebelum menghapus mata kuliah.',
+        422
+      );
+    }
+
+    const { data: docs } = await db
+      .from('course_documents')
+      .select('id, storage_path')
+      .eq('semester_id', target.semester_id)
+      .eq('course_key', cKey);
+    const docPaths = (docs || [])
+      .map((d: { storage_path?: string }) => d.storage_path)
+      .filter((p): p is string => Boolean(p));
+    if (docPaths.length > 0) {
+      await db.storage.from(PRAKTIKUM_DOCS_BUCKET).remove(docPaths).catch(() => {});
+      await db
+        .from('course_documents')
+        .delete()
+        .eq('semester_id', target.semester_id)
+        .eq('course_key', cKey);
+    }
+    await db
+      .from('course_approvals')
+      .delete()
+      .eq('semester_id', target.semester_id)
+      .eq('course_key', cKey);
+
+    const { error: delErr } = await db.from('courses').delete().eq('id', courseId);
+    if (delErr) throwPgError(delErr);
+
+    await pushAudit(
+      db,
+      actor,
+      'Hapus Mata Kuliah',
+      `${target.kode_mk ? `${target.kode_mk} · ` : ''}${target.mata_kuliah}`,
+      'Dihapus'
+    );
+    return noContentResponse(origin);
+  }
+
   if (method === 'GET' && path === '/classes') {
-    const { user: actor } = await requireAuth(req);
+    const { user: actor } = await requireAuth(req, ['mahasiswa', 'koordinator', 'kepala']);
     const requestedSid = url.searchParams.get('semesterId') ?? url.searchParams.get('periodeId');
     const targetSid = await resolveSemesterId(db, requestedSid, actor.role === 'mahasiswa');
     if (!targetSid) return jsonResponse(origin, []);
@@ -1740,16 +1911,18 @@ async function handleRequest(req: Request): Promise<Response> {
       db,
       rawSid === undefined || rawSid === null ? null : String(rawSid)
     );
-    if (!targetSid) {
+    if (!targetSid && !clean.courseId) {
       throw new HttpError('Buat semester praktikum terlebih dahulu sebelum menambah jadwal.', 422);
     }
 
     const { data: createdId, error } = await db.rpc('save_class_atomic', {
       p_id: null,
       p_semester_id: targetSid,
+      p_course_id: clean.courseId,
       p_kode_mk: clean.kodeMk,
       p_mata_kuliah: clean.mataKuliah,
       p_kelas: clean.kelas,
+      p_pertemuan_ke: clean.pertemuanKe,
       p_tanggal: clean.tanggal,
       p_hari: clean.hari,
       p_jam_mulai: clean.jamMulai,
@@ -1789,9 +1962,11 @@ async function handleRequest(req: Request): Promise<Response> {
     const { data: updatedId, error } = await db.rpc('save_class_atomic', {
       p_id: classId,
       p_semester_id: null,
+      p_course_id: clean.courseId,
       p_kode_mk: clean.kodeMk,
       p_mata_kuliah: clean.mataKuliah,
       p_kelas: clean.kelas,
+      p_pertemuan_ke: clean.pertemuanKe,
       p_tanggal: clean.tanggal,
       p_hari: clean.hari,
       p_jam_mulai: clean.jamMulai,
@@ -4188,6 +4363,19 @@ function validateClassBody(
           8,
           'Semester mata kuliah harus bilangan bulat antara 1 hingga 8.'
         );
+  const rawCourseId =
+    body.courseId === undefined || body.courseId === null || body.courseId === ''
+      ? null
+      : assertUuidParam(String(body.courseId).trim(), 'ID mata kuliah');
+  const pertemuanKe =
+    body.pertemuanKe === undefined || body.pertemuanKe === null || body.pertemuanKe === ''
+      ? 1
+      : parseStrictInt(
+          body.pertemuanKe,
+          1,
+          32,
+          'Nomor pertemuan harus bilangan bulat antara 1 hingga 32.'
+        );
   const kodeMk = sanitizeText(body.kodeMk || '', 16).toUpperCase();
   const mataKuliah = sanitizeText(body.mataKuliah, 80);
   const kelas = sanitizeText(body.kelas, 10).toUpperCase();
@@ -4199,7 +4387,7 @@ function validateClassBody(
   const jamSelesai = body.jamSelesai;
   const lokasi = sanitizeText(body.lokasi || 'Lab System Development', 50) || 'Lab System Development';
 
-  if (!mataKuliah || !kelas) {
+  if ((!rawCourseId && !mataKuliah) || !kelas) {
     throw new HttpError('Mata kuliah dan kelas wajib diisi.', 400);
   }
 
@@ -4230,9 +4418,11 @@ function validateClassBody(
   }
 
   return {
+    courseId: rawCourseId,
     kodeMk,
     mataKuliah,
     kelas,
+    pertemuanKe,
     tanggal,
     hari,
     jamMulai,

@@ -298,9 +298,11 @@ export function mapClass(row: any, avatarMap?: Map<string, string>): Record<stri
   return {
     id: row.id,
     semesterId: row.semester_id,
+    courseId: row.course_id || null,
     kodeMk: row.kode_mk || '',
     mataKuliah: row.mata_kuliah,
     kelas: row.kelas,
+    pertemuanKe: Math.max(1, Math.min(32, Number(row.pertemuan_ke) || 1)),
     tanggal,
     hari: row.hari,
     jamMulai: row.jam_mulai,
@@ -473,7 +475,7 @@ export function mapAuditLog(row: any): Record<string, unknown> {
 }
 
 export const CLASS_SELECT = `
-  id, semester_id, kode_mk, mata_kuliah, kelas, tanggal, hari, jam_mulai, jam_selesai, lokasi,
+  id, semester_id, course_id, kode_mk, mata_kuliah, kelas, pertemuan_ke, tanggal, hari, jam_mulai, jam_selesai, lokasi,
   min_asisten, max_asisten, sks, semester_matkul, is_completed, completed_at, created_at,
   class_assistants (
     assigned_at,
@@ -481,6 +483,19 @@ export const CLASS_SELECT = `
     users ( id, nim_nip, nama, role, status, avatar_path )
   )
 `;
+
+// deno-lint-ignore no-explicit-any
+export function mapCourse(row: any): Record<string, unknown> {
+  return {
+    id: row.id,
+    semesterId: row.semester_id,
+    kodeMk: row.kode_mk || '',
+    mataKuliah: row.mata_kuliah,
+    sks: Math.max(1, Math.min(6, Number(row.sks) || 2)),
+    semesterMatkul: Math.max(1, Math.min(8, Number(row.semester_matkul) || 1)),
+    createdAt: row.created_at || null,
+  };
+}
 
 export const APPLICATION_SELECT = `
   id, user_id, periode_id, status_berkas, catatan_berkas, feedback_berkas, feedback_wawancara, initial_schedules,
