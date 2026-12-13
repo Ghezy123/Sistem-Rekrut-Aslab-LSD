@@ -553,7 +553,7 @@ export default function PublicPendaftaranPage() {
                           setNim(e.target.value);
                           if (formError) setFormError('');
                         }}
-                        placeholder="2311521042"
+                        placeholder="2411522036"
                         disabled={formLocked}
                         className={`input-field tabular ${nimErr ? 'border-[var(--status-danger-border)]' : ''}`}
                         required
@@ -606,7 +606,7 @@ export default function PublicPendaftaranPage() {
                         setEmail(e.target.value);
                         if (formError) setFormError('');
                       }}
-                      placeholder="nim@student.unand.ac.id"
+                      placeholder="nim_nama@student.unand.ac.id"
                       disabled={formLocked}
                       className={`input-field ${emailErr ? 'border-[var(--status-danger-border)]' : ''}`}
                       required

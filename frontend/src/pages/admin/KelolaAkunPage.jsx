@@ -840,7 +840,7 @@ export default function KelolaAkunPage() {
                   setForm({ ...form, nimNip: e.target.value });
                   if (addError) setAddError('');
                 }}
-                placeholder={addIsMhs ? '2311521042' : 'NIM atau NIP'}
+                placeholder={addIsMhs ? '2411522036' : 'NIM atau NIP'}
                 className={`input-field tabular ${addNimErr ? 'border-[var(--status-danger-border)]' : ''}`}
               />
               {addNimErr && (
@@ -917,7 +917,7 @@ export default function KelolaAkunPage() {
                 setForm({ ...form, email: e.target.value });
                 if (addError) setAddError('');
               }}
-              placeholder={addIsMhs ? 'nim@student.unand.ac.id' : 'nama@fti.unand.ac.id'}
+              placeholder={addIsMhs ? 'nim_nama@student.unand.ac.id' : 'nama@fti.unand.ac.id'}
               className={`input-field ${addEmailErr ? 'border-[var(--status-danger-border)]' : ''}`}
             />
             {addEmailErr && (
