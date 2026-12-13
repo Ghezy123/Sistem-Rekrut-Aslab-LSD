@@ -516,7 +516,6 @@ export default function PengesahanJadwalPage() {
           <div className="space-y-3 text-xs">
             <div className="space-y-2">
               {activeDocsList.map(({ key, label, doc }) => {
-                const isPdf = doc?.mimeType === 'application/pdf';
                 return (
                   <div
                     key={key}
@@ -544,32 +543,33 @@ export default function PengesahanJadwalPage() {
 
                     {doc && (
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {isPdf && (
-                          <button
-                            type="button"
-                            disabled={Boolean(busyKey)}
-                            onClick={() =>
-                              setPreviewDoc({
-                                label,
-                                owner: docsCourse.mataKuliah,
-                                fileMeta: { name: doc.fileName, size: doc.sizeLabel },
-                                loadBlob: () => loadCourseDocumentBlob(doc.id),
-                              })
-                            }
-                            className="btn-ghost-blue"
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                            Lihat
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          disabled={Boolean(busyKey)}
+                          onClick={() =>
+                            setPreviewDoc({
+                              label,
+                              owner: docsCourse.mataKuliah,
+                              mimeType: doc.mimeType,
+                              fileMeta: { name: doc.fileName, size: doc.sizeLabel },
+                              loadBlob: () => loadCourseDocumentBlob(doc.id),
+                            })
+                          }
+                          className="btn-ghost-blue w-8 px-0"
+                          title="Lihat pratinjau dokumen"
+                          aria-label={`Lihat ${label}`}
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                        </button>
                         <button
                           type="button"
                           disabled={Boolean(busyKey)}
                           onClick={() => handleDownloadDoc(doc)}
-                          className="btn-outline"
+                          className="btn-outline w-8 px-0"
+                          title="Unduh dokumen"
+                          aria-label={`Unduh ${label}`}
                         >
                           <Download className="h-3.5 w-3.5" />
-                          Unduh
                         </button>
                       </div>
                     )}

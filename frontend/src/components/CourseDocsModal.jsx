@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   Lock,
   Eye,
+  Loader2,
 } from 'lucide-react';
 import { Modal, StatusBadge, AlertPopupModal } from './UI';
 import PdfViewerModal from './PdfViewerModal';
@@ -237,37 +238,36 @@ export default function CourseDocsModal({ open, onClose }) {
                               )}
                             </div>
 
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex shrink-0 items-center gap-1.5">
                               {doc && (
                                 <>
-                                  {doc.mimeType === 'application/pdf' && (
-                                    <button
-                                      type="button"
-                                      disabled={Boolean(busyKey)}
-                                      onClick={() =>
-                                        setPreviewDoc({
-                                          label: slot.label,
-                                          owner: course.mataKuliah,
-                                          fileMeta: { name: doc.fileName, size: doc.sizeLabel },
-                                          loadBlob: () => loadCourseDocumentBlob(doc.id),
-                                        })
-                                      }
-                                      className="btn-ghost-blue px-2.5"
-                                      title="Pratinjau PDF"
-                                    >
-                                      <Eye className="h-3.5 w-3.5" />
-                                      Lihat
-                                    </button>
-                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(busyKey)}
+                                    onClick={() =>
+                                      setPreviewDoc({
+                                        label: slot.label,
+                                        owner: course.mataKuliah,
+                                        mimeType: doc.mimeType,
+                                        fileMeta: { name: doc.fileName, size: doc.sizeLabel },
+                                        loadBlob: () => loadCourseDocumentBlob(doc.id),
+                                      })
+                                    }
+                                    className="btn-ghost-blue w-8 px-0"
+                                    title="Lihat pratinjau dokumen"
+                                    aria-label={`Lihat ${slot.label}`}
+                                  >
+                                    <Eye className="h-3.5 w-3.5" />
+                                  </button>
                                   <button
                                     type="button"
                                     disabled={Boolean(busyKey)}
                                     onClick={() => handleDownload(doc)}
-                                    className="btn-outline px-2.5"
+                                    className="btn-outline w-8 px-0"
                                     title="Unduh dokumen"
+                                    aria-label={`Unduh ${slot.label}`}
                                   >
                                     <Download className="h-3.5 w-3.5" />
-                                    Unduh
                                   </button>
                                   {!isApproved && (
                                     <button
@@ -287,10 +287,20 @@ export default function CourseDocsModal({ open, onClose }) {
                               {!isApproved ? (
                                 <label
                                   htmlFor={inputId}
-                                  className="btn-outline cursor-pointer px-2.5"
+                                  className={
+                                    doc
+                                      ? 'btn-outline w-8 cursor-pointer px-0'
+                                      : 'btn-outline cursor-pointer px-2.5'
+                                  }
+                                  title={slotBusy ? 'Mengunggah…' : doc ? 'Ganti dokumen' : 'Unggah dokumen'}
+                                  aria-label={doc ? `Ganti ${slot.label}` : `Unggah ${slot.label}`}
                                 >
-                                  <Upload className="h-3.5 w-3.5" />
-                                  {slotBusy ? 'Mengunggah…' : doc ? 'Ganti' : 'Unggah'}
+                                  {slotBusy ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <Upload className="h-3.5 w-3.5" />
+                                  )}
+                                  {!doc && (slotBusy ? 'Mengunggah…' : 'Unggah')}
                                   <input
                                     id={inputId}
                                     type="file"

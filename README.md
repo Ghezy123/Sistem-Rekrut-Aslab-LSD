@@ -40,7 +40,7 @@ graph LR
 | **Backend API** | Supabase Edge Function (`api`, Deno TypeScript, REST API) |
 | **Database** | PostgreSQL 17 — 19 migrasi SQL (19 tabel aktif 3NF), RPC atomik, trigger pengunci arsip |
 | **Storage** | Supabase Storage privat (`berkas-pdf` 5 MB, `avatars` 2 MB, & `praktikum-docs` 20 MB) |
-| **OCR KRS** | Google Gemini API (`gemini-2.5-flash`) di Edge Function untuk ekstraksi jadwal PDF/Gambar/DOCX |
+| **OCR KRS** | Google Gemini API (`gemini-3.5-flash-lite`) di Edge Function untuk ekstraksi jadwal PDF/Gambar/DOCX |
 | **Deployment** | Frontend di **Vercel** (`Root Directory: frontend`), Backend di **Supabase** (`ap-southeast-1`) |
 | **Fallback Dev** | *Dual-mode adapter* (`localStorage` + `IndexedDB`) jika `VITE_API_BASE_URL` dikosongkan |
 
