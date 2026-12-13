@@ -25,15 +25,33 @@ export function normalizeCourseKeyClient(kodeMk = '', mataKuliah = '') {
   return `${kode}::${mk}`;
 }
 
-export function groupClassesByCourse(classes = []) {
+export function groupClassesByCourse(classes = [], masterCourses = []) {
   const map = new Map();
+  for (const mc of masterCourses || []) {
+    const key = normalizeCourseKeyClient(mc.kodeMk, mc.mataKuliah);
+    if (!map.has(key)) {
+      map.set(key, {
+        id: mc.id,
+        courseKey: key,
+        kodeMk: mc.kodeMk || '',
+        mataKuliah: mc.mataKuliah,
+        sks: mc.sks || 2,
+        semesterMatkul: mc.semesterMatkul || 1,
+        classes: [],
+        classNames: new Set(),
+      });
+    }
+  }
   for (const cls of classes) {
     const key = normalizeCourseKeyClient(cls.kodeMk, cls.mataKuliah);
     if (!map.has(key)) {
       map.set(key, {
+        id: cls.courseId || null,
         courseKey: key,
         kodeMk: cls.kodeMk || '',
         mataKuliah: cls.mataKuliah,
+        sks: cls.sks || 2,
+        semesterMatkul: cls.semesterMatkul || 1,
         classes: [],
         classNames: new Set(),
       });
@@ -48,9 +66,10 @@ export function groupClassesByCourse(classes = []) {
   }));
 }
 
-export default function CourseDocsModal({ open, onClose }) {
+export default function CourseDocsModal({ open, onClose, filterCourseKey = '' }) {
   const {
     selectedSemester,
+    courses: masterCourses,
     classes,
     courseDocuments,
     courseApprovals,
@@ -64,7 +83,10 @@ export default function CourseDocsModal({ open, onClose }) {
   const [previewDoc, setPreviewDoc] = useState(null);
   const busyRef = useRef(false);
 
-  const courses = useMemo(() => groupClassesByCourse(classes), [classes]);
+  const courses = useMemo(() => {
+    const all = groupClassesByCourse(classes, masterCourses);
+    return filterCourseKey ? all.filter((c) => c.courseKey === filterCourseKey) : all;
+  }, [classes, masterCourses, filterCourseKey]);
 
   const docsByCourseSlot = useMemo(() => {
     const map = new Map();

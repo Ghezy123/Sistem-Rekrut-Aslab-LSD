@@ -260,7 +260,7 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
             <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] p-3.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
                 <p className="truncate text-[13px] font-bold text-[var(--ink-primary)]">
-                  {classLabel}
+                  {classLabel} · Pertemuan {cls.pertemuanKe || 1}
                 </p>
                 <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
                   {cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari},{' '}
@@ -287,7 +287,7 @@ export default function ClassAssistantsModal({ open, onClose, cls, isLocked = fa
             {!isApprovedLocked && isSessionCompleted && (
               <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-xs text-[var(--ink-secondary)]">
-                  Pertemuan sudah ditandai selesai. Buka kembali jika perlu koreksi backup atau SKS.
+                  Pertemuan sudah ditandai selesai. Buka kembali jika perlu koreksi daftar asisten.
                 </p>
                 <button
                   type="button"

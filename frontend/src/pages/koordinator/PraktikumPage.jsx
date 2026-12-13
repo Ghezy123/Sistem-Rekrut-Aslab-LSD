@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Plus,
   Search,
   Pencil,
@@ -15,7 +16,11 @@ import {
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/Layout';
 import ClassAssistantsModal from '../../components/ClassAssistantsModal';
-import CourseDocsModal, { normalizeCourseKeyClient } from '../../components/CourseDocsModal';
+import CourseDocsModal, {
+  COURSE_DOC_SLOTS,
+  groupClassesByCourse,
+  normalizeCourseKeyClient,
+} from '../../components/CourseDocsModal';
 import {
   StatusBadge,
   Modal,
@@ -62,11 +67,21 @@ function suggestNextSemester(semesters = []) {
   return { jenis: 'Genap', tahunAjaran: `${yr - 1}/${yr}` };
 }
 
-const EMPTY_SESSION = {
+const EMPTY_COURSE = {
   id: '',
   kodeMk: '',
   mataKuliah: '',
-  kelas: '',
+  sks: 2,
+  semesterMatkul: '1',
+};
+
+const EMPTY_SESSION = {
+  id: '',
+  courseId: '',
+  kodeMk: '',
+  mataKuliah: '',
+  kelas: 'A',
+  pertemuanKe: '1',
   tanggal: '',
   hari: 'Senin',
   jamMulai: '08:00',
@@ -77,6 +92,19 @@ const EMPTY_SESSION = {
   sks: 2,
   semesterMatkul: '1',
 };
+
+function computeNextMeetingNumber(courseClasses = [], kelasInput = '') {
+  const normKelas = String(kelasInput || '').trim().toLowerCase();
+  if (!normKelas) return '1';
+  let maxNum = 0;
+  for (const c of courseClasses) {
+    if (String(c.kelas || '').trim().toLowerCase() === normKelas) {
+      const n = Number(c.pertemuanKe) || 1;
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return String(Math.min(32, maxNum + 1));
+}
 
 const SESSION_STATUS_HINT = {
   Terjadwal: 'Belum mulai (WIB) — asisten masih dapat memilih atau membatalkan jadwal.',
@@ -118,28 +146,38 @@ export default function PraktikumPage() {
     selectedSemesterId,
     loading,
     selectSemester,
+    courses: masterCourses,
     classes,
+    courseDocuments,
     courseApprovals,
     pengesahan,
     saveSemester,
     deleteSemester,
+    saveCourse,
+    deleteCourse,
     saveClass,
     deleteClass,
     setClassCompleted,
   } = useApp();
 
   const [query, setQuery] = useState('');
+  const [activeCourseKey, setActiveCourseKey] = useState('');
   const [semesterModal, setSemesterModal] = useState(false);
   const [semesterForm, setSemesterForm] = useState(EMPTY_SEMESTER);
   const [semesterErr, setSemesterErr] = useState('');
+
+  const [courseModal, setCourseModal] = useState(false);
+  const [courseForm, setCourseForm] = useState(EMPTY_COURSE);
+  const [courseErr, setCourseErr] = useState('');
 
   const [classModal, setClassModal] = useState(false);
   const [classForm, setClassForm] = useState(EMPTY_SESSION);
   const [classErr, setClassErr] = useState('');
 
-  const [confirmDelete, setConfirmDelete] = useState(null); // { type: 'class'|'semester', id, label }
+  const [confirmDelete, setConfirmDelete] = useState(null); // { type: 'course'|'class'|'semester', id, label }
   const [manageClassId, setManageClassId] = useState('');
   const [docsModalOpen, setDocsModalOpen] = useState(false);
+  const [docsFilterKey, setDocsFilterKey] = useState('');
   const [saving, setSaving] = useState(false);
   const [togglingId, setTogglingId] = useState('');
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -153,15 +191,34 @@ export default function PraktikumPage() {
 
   useEffect(() => {
     setQuery('');
+    setActiveCourseKey('');
+    setCourseModal(false);
+    setCourseErr('');
     setClassModal(false);
     setClassErr('');
     setConfirmDelete(null);
     setManageClassId('');
+    setDocsModalOpen(false);
+    setDocsFilterKey('');
   }, [selectedSemesterId]);
 
   const managedClass = manageClassId ? classes.find((c) => c.id === manageClassId) || null : null;
 
   const isLocked = pengesahan.status === 'Disahkan';
+  const approvalByCourse = useMemo(() => {
+    const map = new Map();
+    for (const a of courseApprovals || []) map.set(a.courseKey, a);
+    return map;
+  }, [courseApprovals]);
+  const docsCountByCourse = useMemo(() => {
+    const map = new Map();
+    for (const d of courseDocuments || []) {
+      const set = map.get(d.courseKey) || new Set();
+      set.add(d.docType);
+      map.set(d.courseKey, set);
+    }
+    return map;
+  }, [courseDocuments]);
   const approvedCourseKeys = new Set(
     (courseApprovals || [])
       .filter((a) => a.status === 'Disetujui')
@@ -172,19 +229,49 @@ export default function PraktikumPage() {
   const completedCount = classes.filter((c) => Boolean(c.isCompleted)).length;
   const pendingCompleteCount = classes.length - completedCount;
 
+  const groupedCourses = useMemo(
+    () => groupClassesByCourse(classes, masterCourses),
+    [classes, masterCourses]
+  );
+
+  const activeCourse = useMemo(
+    () => (activeCourseKey ? groupedCourses.find((c) => c.courseKey === activeCourseKey) || null : null),
+    [groupedCourses, activeCourseKey]
+  );
+
   const q = query.trim().toLowerCase();
-  const filteredClasses = classes.filter((c) => {
-    if (!q) return true;
-    const dateText = c.tanggal ? formatIsoDateId(c.tanggal).toLowerCase() : '';
-    return (
-      c.mataKuliah.toLowerCase().includes(q) ||
-      (c.kodeMk || '').toLowerCase().includes(q) ||
-      c.kelas.toLowerCase().includes(q) ||
-      c.hari.toLowerCase().includes(q) ||
-      (c.tanggal || '').includes(q) ||
-      dateText.includes(q)
+  const filteredCourses = useMemo(() => {
+    if (!q) return groupedCourses;
+    return groupedCourses.filter(
+      (c) =>
+        c.mataKuliah.toLowerCase().includes(q) ||
+        (c.kodeMk || '').toLowerCase().includes(q) ||
+        c.classNames.some((k) => k.toLowerCase().includes(q))
     );
-  });
+  }, [groupedCourses, q]);
+
+  const activeCourseClasses = useMemo(() => {
+    if (!activeCourse) return [];
+    const list = [...activeCourse.classes].sort((a, b) => {
+      const kc = String(a.kelas || '').localeCompare(String(b.kelas || ''));
+      if (kc !== 0) return kc;
+      const pc = (Number(a.pertemuanKe) || 1) - (Number(b.pertemuanKe) || 1);
+      if (pc !== 0) return pc;
+      return String(a.tanggal || '').localeCompare(String(b.tanggal || ''));
+    });
+    if (!q) return list;
+    return list.filter((c) => {
+      const dateText = c.tanggal ? formatIsoDateId(c.tanggal).toLowerCase() : '';
+      return (
+        c.kelas.toLowerCase().includes(q) ||
+        `pertemuan ${c.pertemuanKe || 1}`.includes(q) ||
+        c.hari.toLowerCase().includes(q) ||
+        (c.tanggal || '').includes(q) ||
+        dateText.includes(q) ||
+        (c.lokasi || '').toLowerCase().includes(q)
+      );
+    });
+  }, [activeCourse, q]);
 
   const openSemesterModal = (semester = null) => {
     if (semester?.isApproved || (!semester && unfinishedSemester) || loading) return;
@@ -225,29 +312,108 @@ export default function PraktikumPage() {
     setSemesterModal(true);
   };
 
-  const openClassModal = (cls = null) => {
-    if (isLocked || loading || cls?.isCompleted) return;
-    setClassErr('');
-    setClassForm(
-      cls
+  const openCourseModal = (course = null) => {
+    if (isLocked || loading) return;
+    if (course && approvedCourseKeys.has(course.courseKey)) return;
+    setCourseErr('');
+    setCourseForm(
+      course
         ? {
-            id: cls.id,
-            kodeMk: cls.kodeMk || '',
-            mataKuliah: cls.mataKuliah,
-            kelas: cls.kelas,
-            tanggal: cls.tanggal || '',
-            hari: cls.hari,
-            jamMulai: cls.jamMulai,
-            jamSelesai: cls.jamSelesai,
-            lokasi: cls.lokasi || 'Lab System Development',
-            minAsisten: cls.minAsisten ?? 1,
-            maxAsisten: cls.maxAsisten != null ? String(cls.maxAsisten) : '',
-            sks: cls.sks ?? 2,
-            semesterMatkul: cls.semesterMatkul != null ? String(cls.semesterMatkul) : '1',
+            id: course.id || '',
+            kodeMk: course.kodeMk || '',
+            mataKuliah: course.mataKuliah || '',
+            sks: course.sks ?? 2,
+            semesterMatkul: String(course.semesterMatkul ?? 1),
           }
-        : { ...EMPTY_SESSION, tanggal: getTodayIsoWib() }
+        : { ...EMPTY_COURSE }
     );
+    setCourseModal(true);
+  };
+
+  const openClassModal = (cls = null, targetCourse = null) => {
+    if (isLocked || loading || cls?.isCompleted) return;
+    const parentCourse =
+      targetCourse ||
+      activeCourse ||
+      (cls
+        ? groupedCourses.find(
+            (c) => c.courseKey === normalizeCourseKeyClient(cls.kodeMk, cls.mataKuliah)
+          )
+        : null);
+    if (!cls && !parentCourse) return;
+    if (parentCourse && approvedCourseKeys.has(parentCourse.courseKey)) return;
+
+    setClassErr('');
+    if (cls) {
+      setClassForm({
+        id: cls.id,
+        courseId: cls.courseId || parentCourse?.id || '',
+        kodeMk: cls.kodeMk || parentCourse?.kodeMk || '',
+        mataKuliah: cls.mataKuliah || parentCourse?.mataKuliah || '',
+        kelas: cls.kelas,
+        pertemuanKe: String(cls.pertemuanKe ?? 1),
+        tanggal: cls.tanggal || '',
+        hari: cls.hari,
+        jamMulai: cls.jamMulai,
+        jamSelesai: cls.jamSelesai,
+        lokasi: cls.lokasi || 'Lab System Development',
+        minAsisten: cls.minAsisten ?? 1,
+        maxAsisten: cls.maxAsisten != null ? String(cls.maxAsisten) : '',
+        sks: cls.sks ?? parentCourse?.sks ?? 2,
+        semesterMatkul: String(cls.semesterMatkul ?? parentCourse?.semesterMatkul ?? 1),
+      });
+    } else {
+      const defaultKelas = parentCourse.classNames?.[0] || 'A';
+      const nextNum = computeNextMeetingNumber(parentCourse.classes, defaultKelas);
+      setClassForm({
+        ...EMPTY_SESSION,
+        courseId: parentCourse.id || '',
+        kodeMk: parentCourse.kodeMk || '',
+        mataKuliah: parentCourse.mataKuliah,
+        sks: parentCourse.sks ?? 2,
+        semesterMatkul: String(parentCourse.semesterMatkul ?? 1),
+        kelas: defaultKelas,
+        pertemuanKe: nextNum,
+        tanggal: getTodayIsoWib(),
+      });
+    }
     setClassModal(true);
+  };
+
+  const handleSaveCourse = async (e) => {
+    e.preventDefault();
+    if (savingRef.current || saving) return;
+    if (!courseForm.mataKuliah.trim()) {
+      return setCourseErr('Nama mata kuliah wajib diisi.');
+    }
+    const sksNum = Number(courseForm.sks);
+    if (!Number.isInteger(sksNum) || sksNum < 1 || sksNum > 6) {
+      return setCourseErr('Bobot SKS harus bilangan bulat antara 1 hingga 6.');
+    }
+    const smtNum = Number(courseForm.semesterMatkul);
+    if (!Number.isInteger(smtNum) || smtNum < 1 || smtNum > 8) {
+      return setCourseErr('Semester mata kuliah wajib dipilih (Smt 1 hingga Smt 8).');
+    }
+    savingRef.current = true;
+    setSaving(true);
+    setCourseErr('');
+    try {
+      const res = await saveCourse({
+        id: courseForm.id || undefined,
+        kodeMk: courseForm.kodeMk,
+        mataKuliah: courseForm.mataKuliah,
+        sks: sksNum,
+        semesterMatkul: smtNum,
+      });
+      if (!res.ok) return setCourseErr(res.error);
+      if (activeCourseKey && courseForm.id) {
+        setActiveCourseKey(normalizeCourseKeyClient(courseForm.kodeMk, courseForm.mataKuliah));
+      }
+      setCourseModal(false);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   const handleToggleCompleted = async (cls) => {
@@ -344,16 +510,13 @@ export default function PraktikumPage() {
       }
       maxNum = parsedMax;
     }
-    const sksNum = Number(classForm.sks);
-    if (!Number.isInteger(sksNum) || sksNum < 1 || sksNum > 6) {
-      return setClassErr('Bobot SKS harus bilangan bulat antara 1 hingga 6.');
+    const rawPertemuanStr = String(classForm.pertemuanKe ?? '').trim();
+    const pertemuanNum = Number(rawPertemuanStr);
+    if (!/^\d+$/.test(rawPertemuanStr) || !Number.isInteger(pertemuanNum) || pertemuanNum < 1 || pertemuanNum > 32) {
+      return setClassErr('Nomor pertemuan harus bilangan bulat antara 1 hingga 32.');
     }
-    const rawSmtStr = String(classForm.semesterMatkul ?? '').trim();
-    const parsedSmt = Number(rawSmtStr);
-    if (!rawSmtStr || !Number.isInteger(parsedSmt) || parsedSmt < 1 || parsedSmt > 8) {
-      return setClassErr('Semester mata kuliah wajib dipilih (Smt 1 hingga Smt 8).');
-    }
-    const smtNum = parsedSmt;
+    const sksNum = Number(classForm.sks) || 2;
+    const smtNum = Number(classForm.semesterMatkul) || 1;
     const derivedHari = cleanTanggal ? getIndonesianDayFromIso(cleanTanggal) : classForm.hari;
     savingRef.current = true;
     setSaving(true);
@@ -361,9 +524,11 @@ export default function PraktikumPage() {
     try {
       const res = await saveClass({
         id: classForm.id || undefined,
+        courseId: classForm.courseId || undefined,
         kodeMk: classForm.kodeMk,
         mataKuliah: classForm.mataKuliah,
         kelas: classForm.kelas,
+        pertemuanKe: pertemuanNum,
         tanggal: cleanTanggal || null,
         hari: derivedHari,
         jamMulai: classForm.jamMulai,
@@ -385,7 +550,12 @@ export default function PraktikumPage() {
   const handleConfirmDelete = async () => {
     if (!confirmDelete) return;
     if (confirmDelete.type === 'class') await deleteClass(confirmDelete.id);
-    else await deleteSemester(confirmDelete.id);
+    else if (confirmDelete.type === 'course') {
+      const res = await deleteCourse(confirmDelete.id);
+      if (res?.ok && activeCourseKey === confirmDelete.courseKey) {
+        setActiveCourseKey('');
+      }
+    } else await deleteSemester(confirmDelete.id);
     setConfirmDelete(null);
   };
 
@@ -551,87 +721,435 @@ export default function PraktikumPage() {
           </div>
         </section>
 
-        {/* Search & Add Session Toolbar */}
+        {/* Drill-down Header when viewing meetings of a specific course */}
+        {activeCourse && (
+          <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveCourseKey('');
+                  setQuery('');
+                }}
+                className="btn-outline w-9 shrink-0 px-0"
+                title="Kembali ke Daftar Mata Kuliah"
+                aria-label="Kembali ke Daftar Mata Kuliah"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+              <div className="min-w-0 leading-tight">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
+                    {activeCourse.kodeMk ? `${activeCourse.kodeMk} · ` : ''}
+                    {activeCourse.mataKuliah}
+                  </p>
+                  <StatusBadge
+                    status={
+                      approvedCourseKeys.has(activeCourse.courseKey)
+                        ? 'Disetujui'
+                        : approvalByCourse.get(activeCourse.courseKey)?.status === 'Perlu Revisi'
+                        ? 'Perlu Revisi'
+                        : 'Menunggu'
+                    }
+                    showDot
+                  />
+                </div>
+                <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
+                  {activeCourse.sks} SKS · Smt {activeCourse.semesterMatkul} ·{' '}
+                  {activeCourse.classes.length} pertemuan (
+                  {activeCourse.classes.filter((c) => c.isCompleted).length} selesai)
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={loading || !selectedSemester}
+                onClick={() => {
+                  setDocsFilterKey(activeCourse.courseKey);
+                  setDocsModalOpen(true);
+                }}
+                className="btn-outline"
+              >
+                <FileText className="h-4 w-4" />
+                <span className="tabular">
+                  {docsCountByCourse.get(activeCourse.courseKey)?.size || 0}/{COURSE_DOC_SLOTS.length} Dokumen
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={isLocked || approvedCourseKeys.has(activeCourse.courseKey) || loading}
+                onClick={() => openClassModal(null, activeCourse)}
+                className="btn-primary"
+              >
+                <Plus className="h-4 w-4" />
+                Pertemuan Baru
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Search & Primary Action Toolbar */}
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative w-full sm:max-w-sm">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
             <input
               type="search"
-              aria-label="Cari jadwal praktikum"
+              aria-label={activeCourse ? 'Cari pertemuan praktikum' : 'Cari mata kuliah'}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Cari mata kuliah, kelas, atau tanggal..."
+              placeholder={
+                activeCourse
+                  ? 'Cari kelas, pertemuan, atau tanggal...'
+                  : 'Cari mata kuliah, kode MK, atau kelas...'
+              }
               className="input-field pl-10"
             />
           </div>
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-            {classes.length > 0 && (
+          {!activeCourse && (
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
               <button
                 type="button"
-                disabled={loading || !selectedSemester}
-                onClick={() => setDocsModalOpen(true)}
-                className="btn-outline w-full sm:w-auto"
-                title="Unggah 3 dokumen per mata kuliah untuk verifikasi Kepala Lab"
+                disabled={isLocked || !selectedSemester || loading}
+                onClick={() => openCourseModal(null)}
+                className="btn-primary w-full sm:w-auto"
+                title={
+                  !selectedSemester
+                    ? 'Mulai semester praktikum terlebih dahulu'
+                    : isLocked
+                    ? 'Terkunci karena jadwal semester sudah disahkan'
+                    : 'Tambah mata kuliah praktikum'
+                }
               >
-                <FileText className="h-4 w-4" />
-                Dokumen Matkul
+                <Plus className="h-4 w-4" />
+                Mata Kuliah Baru
               </button>
-            )}
-            <button
-              type="button"
-              disabled={isLocked || !selectedSemester || loading}
-              onClick={() => openClassModal(null)}
-              className="btn-primary w-full sm:w-auto"
-              title={
-                !selectedSemester
-                  ? 'Mulai semester praktikum terlebih dahulu'
-                  : isLocked
-                  ? 'Terkunci karena jadwal semester sudah disahkan'
-                  : 'Tambah pertemuan praktikum'
-              }
-            >
-              <Plus className="h-4 w-4" />
-              Jadwal Baru
-            </button>
-          </div>
+            </div>
+          )}
         </div>
 
-        {/* Practicum Sessions List */}
-        {filteredClasses.length === 0 ? (
+        {/* LEVEL 1: Daftar Mata Kuliah */}
+        {!activeCourse ? (
+          filteredCourses.length === 0 ? (
+            <EmptyState
+              title={
+                groupedCourses.length === 0
+                  ? 'Belum ada mata kuliah praktikum'
+                  : 'Mata kuliah tidak ditemukan'
+              }
+              description={
+                groupedCourses.length === 0
+                  ? selectedSemester
+                    ? 'Buat mata kuliah sekali saja, lalu tambahkan jadwal pertemuan per kelas di dalamnya.'
+                    : 'Mulai semester Ganjil/Genap terlebih dahulu.'
+                  : 'Coba ubah kata kunci pencarian.'
+              }
+              action={
+                groupedCourses.length === 0 && !isLocked && selectedSemester ? (
+                  <button
+                    type="button"
+                    onClick={() => openCourseModal(null)}
+                    className="btn-primary"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Tambah Mata Kuliah
+                  </button>
+                ) : groupedCourses.length === 0 && !selectedSemester && !unfinishedSemester ? (
+                  <button
+                    type="button"
+                    onClick={() => openSemesterModal(null)}
+                    className="btn-primary"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Mulai Semester
+                  </button>
+                ) : null
+              }
+            />
+          ) : (
+            <>
+              {/* Desktop Courses Table */}
+              <section className="card hidden overflow-x-auto lg:block">
+                <div className="min-w-[860px]">
+                  <div className="table-head grid grid-cols-[minmax(220px,1.8fr)_136px_136px_124px_176px] items-center gap-3 px-6 py-3">
+                    <span>Mata Kuliah</span>
+                    <span>Pertemuan</span>
+                    <span>Dokumen</span>
+                    <span>Status</span>
+                    <span className="text-right">Aksi</span>
+                  </div>
+                  <div className="divide-y divide-[var(--border-default)]">
+                    {filteredCourses.map((course) => {
+                      const courseApproved = approvedCourseKeys.has(course.courseKey);
+                      const appr = approvalByCourse.get(course.courseKey);
+                      const docCount = docsCountByCourse.get(course.courseKey)?.size || 0;
+                      const doneCnt = course.classes.filter((c) => c.isCompleted).length;
+                      const cTitle = `${course.kodeMk ? `${course.kodeMk} · ` : ''}${course.mataKuliah}`;
+                      const cMeta = [
+                        `${course.sks} SKS`,
+                        `Smt ${course.semesterMatkul}`,
+                        course.classNames.length > 0 ? `Kelas ${course.classNames.join(', ')}` : 'Belum ada kelas',
+                      ].join(' · ');
+                      const canDeleteCourse =
+                        !isLocked && !courseApproved && course.classes.length === 0 && Boolean(course.id);
+
+                      return (
+                        <div
+                          key={course.courseKey}
+                          className="grid grid-cols-[minmax(220px,1.8fr)_136px_136px_124px_176px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                        >
+                          <div className="min-w-0 leading-tight">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveCourseKey(course.courseKey);
+                                setQuery('');
+                              }}
+                              title={cTitle}
+                              className="block max-w-full truncate text-left text-[13px] font-semibold text-[var(--ink-primary)] hover:text-[var(--accent-primary)]"
+                            >
+                              {cTitle}
+                            </button>
+                            <p
+                              title={cMeta}
+                              className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]"
+                            >
+                              {cMeta}
+                            </p>
+                          </div>
+
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveCourseKey(course.courseKey);
+                                setQuery('');
+                              }}
+                              className="btn-action px-2.5"
+                              title={`Kelola pertemuan (${doneCnt}/${course.classes.length} selesai)`}
+                            >
+                              <Calendar className="h-3.5 w-3.5" />
+                              <span className="tabular">{course.classes.length} Pertemuan</span>
+                            </button>
+                          </div>
+
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDocsFilterKey(course.courseKey);
+                                setDocsModalOpen(true);
+                              }}
+                              className="btn-ghost-blue px-2.5"
+                              title="Kelola 3 dokumen praktikum mata kuliah ini"
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                              <span className="tabular">{docCount}/3 Dokumen</span>
+                            </button>
+                          </div>
+
+                          <div>
+                            <StatusBadge
+                              status={
+                                courseApproved
+                                  ? 'Disetujui'
+                                  : appr?.status === 'Perlu Revisi'
+                                  ? 'Perlu Revisi'
+                                  : 'Menunggu'
+                              }
+                              showDot
+                            />
+                          </div>
+
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isLocked || courseApproved || loading}
+                              onClick={() => openClassModal(null, course)}
+                              className="btn-ghost-blue px-2.5"
+                              title="Tambah pertemuan baru di mata kuliah ini"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              Pertemuan
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isLocked || courseApproved || loading || !course.id}
+                              onClick={() => openCourseModal(course)}
+                              className="btn-outline w-9 px-0"
+                              title="Edit mata kuliah"
+                              aria-label={`Edit ${course.mataKuliah}`}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!canDeleteCourse || loading}
+                              onClick={() =>
+                                setConfirmDelete({
+                                  type: 'course',
+                                  id: course.id,
+                                  courseKey: course.courseKey,
+                                  label: cTitle,
+                                })
+                              }
+                              className="btn-danger-outline w-9 px-0"
+                              title={
+                                course.classes.length > 0
+                                  ? 'Hapus semua pertemuan terlebih dahulu'
+                                  : 'Hapus mata kuliah'
+                              }
+                              aria-label={`Hapus ${course.mataKuliah}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </section>
+
+              {/* Mobile & Tablet Course Cards */}
+              <section className="space-y-3 lg:hidden">
+                {filteredCourses.map((course) => {
+                  const courseApproved = approvedCourseKeys.has(course.courseKey);
+                  const appr = approvalByCourse.get(course.courseKey);
+                  const docCount = docsCountByCourse.get(course.courseKey)?.size || 0;
+                  const cTitle = `${course.kodeMk ? `${course.kodeMk} · ` : ''}${course.mataKuliah}`;
+                  const canDeleteCourse =
+                    !isLocked && !courseApproved && course.classes.length === 0 && Boolean(course.id);
+
+                  return (
+                    <div key={course.courseKey} className="card space-y-3 p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-bold text-[var(--ink-primary)]">
+                            {cTitle}
+                          </p>
+                          <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
+                            {course.sks} SKS · Smt {course.semesterMatkul}
+                            {course.classNames.length > 0
+                              ? ` · Kelas ${course.classNames.join(', ')}`
+                              : ''}
+                          </p>
+                        </div>
+                        <StatusBadge
+                          status={
+                            courseApproved
+                              ? 'Disetujui'
+                              : appr?.status === 'Perlu Revisi'
+                              ? 'Perlu Revisi'
+                              : 'Menunggu'
+                          }
+                          showDot
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveCourseKey(course.courseKey);
+                            setQuery('');
+                          }}
+                          className="btn-action"
+                        >
+                          <Calendar className="h-3.5 w-3.5" />
+                          {course.classes.length} Pertemuan
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDocsFilterKey(course.courseKey);
+                            setDocsModalOpen(true);
+                          }}
+                          className="btn-ghost-blue"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          {docCount}/3 Dokumen
+                        </button>
+                      </div>
+
+                      {!isLocked && !courseApproved && (
+                        <div className="flex items-center gap-2 border-t border-[var(--border-default)] pt-2.5">
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => openClassModal(null, course)}
+                            className="btn-primary flex-1"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Pertemuan
+                          </button>
+                          <button
+                            type="button"
+                            disabled={loading || !course.id}
+                            onClick={() => openCourseModal(course)}
+                            className="btn-outline w-9 px-0"
+                            aria-label={`Edit ${course.mataKuliah}`}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canDeleteCourse || loading}
+                            onClick={() =>
+                              setConfirmDelete({
+                                type: 'course',
+                                id: course.id,
+                                courseKey: course.courseKey,
+                                label: cTitle,
+                              })
+                            }
+                            className="btn-danger-outline w-9 px-0"
+                            aria-label={`Hapus ${course.mataKuliah}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </section>
+            </>
+          )
+        ) : activeCourseClasses.length === 0 ? (
           <EmptyState
-            title={classes.length === 0 ? 'Belum ada jadwal praktikum' : 'Jadwal tidak ditemukan'}
+            title={
+              activeCourse.classes.length === 0
+                ? `Belum ada pertemuan untuk ${activeCourse.mataKuliah}`
+                : 'Pertemuan tidak ditemukan'
+            }
             description={
-              classes.length === 0
-                ? selectedSemester
-                  ? 'Tambahkan pertemuan praktikum setelah menerima info dari dosen.'
-                  : 'Mulai semester Ganjil/Genap terlebih dahulu.'
+              activeCourse.classes.length === 0
+                ? 'Tambahkan pertemuan praktikum untuk kelas A, B, atau C.'
                 : 'Coba ubah kata kunci pencarian.'
             }
             action={
-              classes.length === 0 && !isLocked && selectedSemester ? (
-                <button type="button" onClick={() => openClassModal(null)} className="btn-primary">
-                  <Plus className="h-4 w-4" />
-                  Tambah Jadwal
-                </button>
-              ) : classes.length === 0 && !selectedSemester && !unfinishedSemester ? (
+              activeCourse.classes.length === 0 &&
+              !isLocked &&
+              !approvedCourseKeys.has(activeCourse.courseKey) ? (
                 <button
                   type="button"
-                  onClick={() => openSemesterModal(null)}
+                  onClick={() => openClassModal(null, activeCourse)}
                   className="btn-primary"
                 >
                   <Plus className="h-4 w-4" />
-                  Mulai Semester
+                  Tambah Pertemuan
                 </button>
               ) : null
             }
           />
         ) : (
           <>
-            {/* Desktop Table */}
+            {/* LEVEL 2: Desktop Meetings Table for Active Course */}
             <section className="card hidden overflow-x-auto lg:block">
-              <div className="min-w-[954px]">
-                <div className="table-head grid grid-cols-[minmax(210px,1.8fr)_minmax(52px,0.4fr)_minmax(144px,0.95fr)_minmax(148px,0.95fr)_minmax(128px,0.85fr)_164px] items-center gap-3 px-6 py-3">
-                  <span>Mata Kuliah</span>
+              <div className="min-w-[900px]">
+                <div className="table-head grid grid-cols-[minmax(190px,1.5fr)_minmax(52px,0.4fr)_minmax(144px,0.95fr)_minmax(148px,0.95fr)_minmax(128px,0.85fr)_164px] items-center gap-3 px-6 py-3">
+                  <span>Pertemuan</span>
                   <span className="text-center">Kelas</span>
                   <span>Waktu</span>
                   <span>Status</span>
@@ -639,7 +1157,7 @@ export default function PraktikumPage() {
                   <span className="text-right">Aksi</span>
                 </div>
                 <div className="divide-y divide-[var(--border-default)]">
-                  {filteredClasses.map((cls) => {
+                  {activeCourseClasses.map((cls) => {
                     const courseApproved = approvedCourseKeys.has(
                       normalizeCourseKeyClient(cls.kodeMk, cls.mataKuliah)
                     );
@@ -648,32 +1166,21 @@ export default function PraktikumPage() {
                     const assignedCount = (cls.asisten || []).length;
                     const underMin = assignedCount < (cls.minAsisten || 1);
                     const sessionStatus = resolveSessionStatus(cls, nowTick);
-                    const metaText = [
-                      `${cls.sks || 2} SKS`,
-                      cls.semesterMatkul ? `Smt ${cls.semesterMatkul}` : '',
-                      cls.lokasi || '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ');
-                    const courseTitle = `${cls.kodeMk ? `${cls.kodeMk} · ` : ''}${cls.mataKuliah}`;
                     const rowBusy = togglingId === cls.id;
                     return (
                       <div
                         key={cls.id}
-                        className="grid grid-cols-[minmax(210px,1.8fr)_minmax(52px,0.4fr)_minmax(144px,0.95fr)_minmax(148px,0.95fr)_minmax(128px,0.85fr)_164px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
+                        className="grid grid-cols-[minmax(190px,1.5fr)_minmax(52px,0.4fr)_minmax(144px,0.95fr)_minmax(148px,0.95fr)_minmax(128px,0.85fr)_164px] items-center gap-3 px-6 py-3.5 transition hover:bg-[var(--bg-canvas)]"
                       >
                         <div className="min-w-0 leading-tight">
-                          <p
-                            title={courseTitle}
-                            className="truncate text-[13px] font-semibold text-[var(--ink-primary)]"
-                          >
-                            {courseTitle}
+                          <p className="tabular truncate text-[13px] font-semibold text-[var(--ink-primary)]">
+                            Pertemuan {cls.pertemuanKe || 1}
                           </p>
                           <p
-                            title={metaText}
-                            className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]"
+                            title={cls.lokasi || 'Lab System Development'}
+                            className="mt-0.5 truncate text-xs text-[var(--ink-secondary)]"
                           >
-                            {metaText}
+                            {cls.lokasi || 'Lab System Development'}
                           </p>
                         </div>
                         <div className="flex justify-center">
@@ -804,7 +1311,7 @@ export default function PraktikumPage() {
 
             {/* Mobile & Tablet Cards */}
             <section className="space-y-3 lg:hidden">
-              {filteredClasses.map((cls) => {
+              {activeCourseClasses.map((cls) => {
                 const dateLabel = cls.tanggal ? formatIsoDateId(cls.tanggal) : cls.hari;
                 const assignedCount = (cls.asisten || []).length;
                 const underMin = assignedCount < (cls.minAsisten || 1);
@@ -814,27 +1321,11 @@ export default function PraktikumPage() {
                   <div key={cls.id} className="card space-y-3 p-4">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <p
-                          title={`${cls.kodeMk ? `${cls.kodeMk} · ` : ''}${cls.mataKuliah}`}
-                          className="truncate text-sm font-bold text-[var(--ink-primary)]"
-                        >
-                          {cls.kodeMk ? `${cls.kodeMk} · ` : ''}
-                          {cls.mataKuliah}
+                        <p className="tabular truncate text-sm font-bold text-[var(--ink-primary)]">
+                          Pertemuan {cls.pertemuanKe || 1} · Kelas {cls.kelas}
                         </p>
-                        <p
-                          title={[
-                            `Kelas ${cls.kelas}`,
-                            `${cls.sks || 2} SKS`,
-                            cls.semesterMatkul ? `Smt ${cls.semesterMatkul}` : '',
-                            cls.lokasi || '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                          className="tabular mt-0.5 truncate text-xs text-[var(--ink-secondary)]"
-                        >
-                          Kelas {cls.kelas} · {cls.sks || 2} SKS
-                          {cls.semesterMatkul ? ` · Smt ${cls.semesterMatkul}` : ''}
-                          {cls.lokasi ? ` · ${cls.lokasi}` : ''}
+                        <p className="mt-0.5 truncate text-xs text-[var(--ink-secondary)]">
+                          {cls.lokasi || 'Lab System Development'}
                         </p>
                         <p className="tabular mt-0.5 text-xs text-[var(--ink-muted)]">
                           {dateLabel} · {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
@@ -955,49 +1446,137 @@ export default function PraktikumPage() {
         )}
       </div>
 
-      {/* Modal Tambah / Edit Pertemuan Praktikum */}
+      {/* Modal Tambah / Edit Mata Kuliah */}
       <Modal
-        open={classModal}
-        onClose={saving ? () => {} : () => setClassModal(false)}
-        title={classForm.id ? 'Edit Jadwal Praktikum' : 'Tambah Jadwal Praktikum'}
+        open={courseModal}
+        onClose={saving ? () => {} : () => setCourseModal(false)}
+        title={courseForm.id ? 'Edit Mata Kuliah' : 'Tambah Mata Kuliah'}
       >
-        <form onSubmit={handleSaveClass} className="space-y-4" noValidate>
-          {classErr ? null : null}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[110px_1fr_76px]">
+        <form onSubmit={handleSaveCourse} className="space-y-4" noValidate>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[120px_1fr]">
             <div>
-              <label htmlFor="m-cls-kode" className="mb-1.5 block text-xs font-semibold">
+              <label htmlFor="m-crs-kode" className="mb-1.5 block text-xs font-semibold">
                 Kode MK
               </label>
               <input
-                id="m-cls-kode"
+                id="m-crs-kode"
                 type="text"
                 maxLength={16}
                 disabled={saving}
-                value={classForm.kodeMk}
-                onChange={(e) => setClassForm({ ...classForm, kodeMk: e.target.value })}
-                placeholder="IF201"
+                value={courseForm.kodeMk}
+                onChange={(e) => {
+                  setCourseForm({ ...courseForm, kodeMk: e.target.value });
+                  if (courseErr) setCourseErr('');
+                }}
+                placeholder="SI0006"
                 className="input-field tabular uppercase"
               />
             </div>
             <div>
-              <label htmlFor="m-cls-mk" className="mb-1.5 block text-xs font-semibold">
-                Mata Kuliah
+              <label htmlFor="m-crs-nama" className="mb-1.5 block text-xs font-semibold">
+                Nama Mata Kuliah
               </label>
               <input
-                id="m-cls-mk"
+                id="m-crs-nama"
                 type="text"
                 maxLength={80}
                 disabled={saving}
-                value={classForm.mataKuliah}
+                value={courseForm.mataKuliah}
                 onChange={(e) => {
-                  setClassForm({ ...classForm, mataKuliah: e.target.value });
-                  if (classErr) setClassErr('');
+                  setCourseForm({ ...courseForm, mataKuliah: e.target.value });
+                  if (courseErr) setCourseErr('');
                 }}
                 placeholder="Pemrograman Web"
                 className="input-field"
                 required
               />
             </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="m-crs-sks" className="mb-1.5 block text-xs font-semibold">
+                  SKS
+                </label>
+                <select
+                  id="m-crs-sks"
+                  disabled={saving}
+                  value={courseForm.sks}
+                  onChange={(e) => {
+                    setCourseForm({ ...courseForm, sks: Number(e.target.value) });
+                    if (courseErr) setCourseErr('');
+                  }}
+                  className="input-field tabular"
+                >
+                  {[1, 2, 3, 4, 5, 6].map((n) => (
+                    <option key={n} value={n}>
+                      {n} SKS
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="m-crs-smt" className="mb-1.5 block text-xs font-semibold">
+                  Smt Matkul
+                </label>
+                <select
+                  id="m-crs-smt"
+                  disabled={saving}
+                  value={courseForm.semesterMatkul}
+                  onChange={(e) => {
+                    setCourseForm({ ...courseForm, semesterMatkul: e.target.value });
+                    if (courseErr) setCourseErr('');
+                  }}
+                  className="input-field tabular"
+                >
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                    <option key={n} value={String(n)}>
+                      Smt {n}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <p className="text-[11px] text-[var(--ink-muted)]">
+              Asisten wajib berada di atas semester mata kuliah (otomatis dari 2 digit awal NIM).
+            </p>
+          </div>
+
+          <div className="modal-footer">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => setCourseModal(false)}
+              className="btn-outline w-full sm:w-auto"
+            >
+              Batal
+            </button>
+            <button type="submit" disabled={saving} className="btn-primary w-full sm:w-auto">
+              {saving ? 'Menyimpan…' : 'Simpan'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal Tambah / Edit Pertemuan Praktikum */}
+      <Modal
+        open={classModal}
+        onClose={saving ? () => {} : () => setClassModal(false)}
+        title={classForm.id ? 'Edit Pertemuan Praktikum' : 'Tambah Pertemuan Praktikum'}
+      >
+        <form onSubmit={handleSaveClass} className="space-y-4" noValidate>
+          <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3.5 py-2.5">
+            <p className="truncate text-xs font-bold text-[var(--ink-primary)]">
+              {classForm.kodeMk ? `${classForm.kodeMk} · ` : ''}
+              {classForm.mataKuliah}
+            </p>
+            <p className="tabular mt-0.5 text-[11px] text-[var(--ink-secondary)]">
+              {classForm.sks} SKS · Smt {classForm.semesterMatkul}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="m-cls-kls" className="mb-1.5 block text-xs font-semibold">
                 Kelas
@@ -1009,11 +1588,42 @@ export default function PraktikumPage() {
                 disabled={saving}
                 value={classForm.kelas}
                 onChange={(e) => {
-                  setClassForm({ ...classForm, kelas: e.target.value });
+                  const nextKelas = e.target.value;
+                  const parent = groupedCourses.find(
+                    (c) => c.courseKey === normalizeCourseKeyClient(classForm.kodeMk, classForm.mataKuliah)
+                  );
+                  setClassForm((prev) => ({
+                    ...prev,
+                    kelas: nextKelas,
+                    pertemuanKe:
+                      !prev.id && parent
+                        ? computeNextMeetingNumber(parent.classes, nextKelas)
+                        : prev.pertemuanKe,
+                  }));
                   if (classErr) setClassErr('');
                 }}
                 placeholder="A"
                 className="input-field tabular uppercase"
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="m-cls-pertemuan" className="mb-1.5 block text-xs font-semibold">
+                Pertemuan Ke-
+              </label>
+              <input
+                id="m-cls-pertemuan"
+                type="number"
+                step={1}
+                min={1}
+                max={32}
+                disabled={saving}
+                value={classForm.pertemuanKe}
+                onChange={(e) => {
+                  setClassForm({ ...classForm, pertemuanKe: e.target.value });
+                  if (classErr) setClassErr('');
+                }}
+                className="input-field tabular"
                 required
               />
             </div>
@@ -1094,56 +1704,6 @@ export default function PraktikumPage() {
                 className="input-field tabular"
               />
             </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="m-cls-sks" className="mb-1.5 block text-xs font-semibold">
-                  SKS
-                </label>
-                <select
-                  id="m-cls-sks"
-                  disabled={saving}
-                  value={classForm.sks}
-                  onChange={(e) => {
-                    setClassForm({ ...classForm, sks: Number(e.target.value) });
-                    if (classErr) setClassErr('');
-                  }}
-                  className="input-field tabular"
-                >
-                  {[1, 2, 3, 4, 5, 6].map((n) => (
-                    <option key={n} value={n}>
-                      {n} SKS
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="m-cls-smt" className="mb-1.5 block text-xs font-semibold">
-                  Smt Matkul
-                </label>
-                <select
-                  id="m-cls-smt"
-                  disabled={saving}
-                  value={classForm.semesterMatkul}
-                  onChange={(e) => {
-                    setClassForm({ ...classForm, semesterMatkul: e.target.value });
-                    if (classErr) setClassErr('');
-                  }}
-                  className="input-field tabular"
-                >
-                  {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                    <option key={n} value={String(n)}>
-                      Smt {n}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <p className="text-[11px] text-[var(--ink-muted)]">
-              Asisten wajib berada di atas semester mata kuliah (otomatis dari 2 digit awal NIM).
-            </p>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1339,17 +1899,22 @@ export default function PraktikumPage() {
 
       <CourseDocsModal
         open={docsModalOpen}
-        onClose={() => setDocsModalOpen(false)}
+        onClose={() => {
+          setDocsModalOpen(false);
+          setDocsFilterKey('');
+        }}
+        filterCourseKey={docsFilterKey}
       />
 
       <AlertPopupModal
-        open={Boolean(classErr || semesterErr)}
+        open={Boolean(courseErr || classErr || semesterErr)}
         onClose={() => {
+          setCourseErr('');
           setClassErr('');
           setSemesterErr('');
         }}
         title="Perhatian"
-        message={classErr || semesterErr}
+        message={courseErr || classErr || semesterErr}
         tone="danger"
       />
 

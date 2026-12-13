@@ -372,6 +372,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                           cls.maxAsisten != null && assistantList.length >= cls.maxAsisten;
                         const isSelfLocked = hasStarted;
                         const metaText = [
+                          `Pertemuan ${cls.pertemuanKe || 1}`,
                           `${cls.sks || 2} SKS`,
                           cls.semesterMatkul ? `Smt ${cls.semesterMatkul}` : '',
                           cls.lokasi || '',
@@ -544,7 +545,7 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                               {cls.mataKuliah}
                             </p>
                             <p className="tabular mt-0.5 text-xs text-[var(--ink-secondary)]">
-                              Kelas {cls.kelas} · {cls.sks || 2} SKS
+                              Kelas {cls.kelas} · Pertemuan {cls.pertemuanKe || 1} · {cls.sks || 2} SKS
                               {cls.semesterMatkul ? ` · Smt ${cls.semesterMatkul}` : ''}
                               {cls.lokasi ? ` · ${cls.lokasi}` : ''}
                             </p>
@@ -656,10 +657,10 @@ export default function PemilihanJadwalPage({ role = 'mahasiswa' }) {
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <p
-                                  title={`${cls.mataKuliah} · Kelas ${cls.kelas}`}
+                                  title={`${cls.mataKuliah} · Kelas ${cls.kelas} · Pertemuan ${cls.pertemuanKe || 1}`}
                                   className="truncate text-xs font-bold text-[var(--ink-primary)]"
                                 >
-                                  {cls.mataKuliah} · {cls.kelas}
+                                  {cls.mataKuliah} · {cls.kelas} · P{cls.pertemuanKe || 1}
                                 </p>
                                 <span className="tabular rounded-full bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
                                   {clsSks} SKS

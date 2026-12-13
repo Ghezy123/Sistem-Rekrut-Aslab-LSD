@@ -112,6 +112,7 @@ export function AppProvider({ children }) {
   const [selectedPeriodId, setSelectedPeriodIdState] = useState('');
   const [semesters, setSemesters] = useState([]);
   const [selectedSemesterId, setSelectedSemesterIdState] = useState('');
+  const [courses, setCourses] = useState([]);
   const [classes, setClasses] = useState([]);
   const [applicants, setApplicants] = useState([]);
   const [allApplicants, setAllApplicants] = useState([]);
@@ -167,6 +168,7 @@ export function AppProvider({ children }) {
     setSemesters([]);
     setSelectedSemesterIdState('');
     selectedSemesterIdRef.current = '';
+    setCourses([]);
     setClasses([]);
     setApplicants([]);
     setAllApplicants([]);
@@ -205,6 +207,7 @@ export function AppProvider({ children }) {
       setSemesters(state.semesters || []);
       setSelectedSemesterIdState(state.resolvedSemesterId || '');
       selectedSemesterIdRef.current = state.resolvedSemesterId || '';
+      setCourses(state.courses || []);
       setClasses(state.classes);
       setApplicants(state.applications);
       setAllApplicants(state.allApplications || []);
@@ -637,6 +640,29 @@ export function AppProvider({ children }) {
       const msg = err?.message || 'Gagal menghapus semester.';
       showToast(msg, 'error');
       return { ok: false, error: msg };
+    }
+  };
+
+  const saveCourse = async (data) => {
+    try {
+      const saved = await api.saveCourse(data, currentUser, selectedSemesterIdRef.current);
+      await refreshWorkspace();
+      showToast(data.id ? 'Mata kuliah diperbarui.' : 'Mata kuliah ditambahkan.');
+      return { ok: true, data: saved };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  };
+
+  const deleteCourse = async (id) => {
+    try {
+      await api.deleteCourse(id, currentUser);
+      await refreshWorkspace();
+      showToast('Mata kuliah dihapus.');
+      return { ok: true };
+    } catch (err) {
+      showToast(err.message, 'error');
+      return { ok: false, error: err.message };
     }
   };
 
@@ -1090,6 +1116,7 @@ export function AppProvider({ children }) {
         selectedSemester,
         selectedSemesterId,
         selectSemester,
+        courses,
         classes,
         applicants,
         allApplicants,
@@ -1130,6 +1157,8 @@ export function AppProvider({ children }) {
         finalizePeriod,
         saveSemester,
         deleteSemester,
+        saveCourse,
+        deleteCourse,
         saveClass,
         deleteClass,
         setClassCompleted,

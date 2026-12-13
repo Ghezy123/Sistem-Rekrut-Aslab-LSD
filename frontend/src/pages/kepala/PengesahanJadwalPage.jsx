@@ -619,7 +619,7 @@ export default function PengesahanJadwalPage() {
                       </span>
                       <div className="min-w-0">
                         <p className="tabular font-semibold text-[var(--ink-primary)]">
-                          {dateLabel} · {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
+                          Pertemuan {cls.pertemuanKe || 1} · {dateLabel} · {formatTimeDisplay(cls.jamMulai, cls.jamSelesai)}
                         </p>
                         <p className="text-[11px] text-[var(--ink-secondary)]">
                           {cls.lokasi || 'Lab System Development'}

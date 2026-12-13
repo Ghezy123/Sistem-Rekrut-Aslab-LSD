@@ -954,6 +954,7 @@ export const api = {
       const [
         periodsRes,
         semestersRes,
+        coursesRes,
         classesRes,
         appsRes,
         approvalRes,
@@ -969,6 +970,7 @@ export const api = {
       ] = await Promise.all([
         http.get('/periods'),
         http.get('/semesters'),
+        isAdmin ? Promise.resolve([]) : http.get(`/courses${sQs}`).catch(() => []),
         isAdmin ? Promise.resolve([]) : http.get(`/classes${sQs}`),
         actor.role === 'mahasiswa'
           ? http.get('/applications/me').then((r) => {
@@ -1015,6 +1017,12 @@ export const api = {
           ? requestedSemesterId
           : getDefaultSemesterId(semesters);
 
+      const rawCourses = unwrap(coursesRes);
+      const courses =
+        resolvedSemesterId && Array.isArray(rawCourses)
+          ? rawCourses.filter((c) => !c.semesterId || c.semesterId === resolvedSemesterId)
+          : [];
+
       const rawClasses = unwrap(classesRes);
       const classes =
         resolvedSemesterId && Array.isArray(rawClasses)
@@ -1047,6 +1055,7 @@ export const api = {
         users: Array.isArray(rawUsers) ? rawUsers : [],
         periods,
         semesters,
+        courses,
         classes,
         applications: scopedApps,
         allApplications: actor.role === 'mahasiswa' ? allAppsArr : [],
@@ -1123,6 +1132,9 @@ export const api = {
     const scopedClasses = targetSemesterId
       ? db.classes.filter((c) => (c.semesterId || c.periodeId) === targetSemesterId)
       : [];
+    const scopedCourses = targetSemesterId
+      ? (db.courses || []).filter((c) => c.semesterId === targetSemesterId)
+      : [];
 
     if (!db.criteriaByPeriod || typeof db.criteriaByPeriod !== 'object') {
       db.criteriaByPeriod = {};
@@ -1158,6 +1170,7 @@ export const api = {
       users: realActor.role === 'admin' ? db.users.map(stripCreds) : [],
       periods: db.periods.map((p) => ({ ...p, isFinalized: Boolean(p.isFinalized) })),
       semesters: mappedSemesters,
+      courses: scopedCourses,
       classes: scopedClasses,
       applications: scopedApps,
       allApplications: allStudentApps,
@@ -1829,10 +1842,20 @@ export const api = {
       hari = data.hari;
     }
 
+    const rawPertemuan =
+      data?.pertemuanKe !== undefined && data?.pertemuanKe !== null && String(data.pertemuanKe).trim() !== ''
+        ? Number(data.pertemuanKe)
+        : 1;
+    if (!Number.isFinite(rawPertemuan) || !Number.isInteger(rawPertemuan) || rawPertemuan < 1 || rawPertemuan > 32) {
+      throw new Error('Nomor pertemuan harus bilangan bulat antara 1 hingga 32.');
+    }
+
     const clean = {
+      courseId: data?.courseId || null,
       kodeMk: sanitizeText(data?.kodeMk || '', 16).toUpperCase(),
       mataKuliah: sanitizeText(data?.mataKuliah, 80),
       kelas: sanitizeText(data?.kelas, 10).toUpperCase(),
+      pertemuanKe: rawPertemuan,
       tanggal,
       hari,
       jamMulai: data?.jamMulai,
@@ -1843,7 +1866,7 @@ export const api = {
       sks,
       semesterMatkul,
     };
-    if (!clean.mataKuliah || !clean.kelas) {
+    if ((!clean.courseId && !clean.mataKuliah) || !clean.kelas) {
       throw new Error('Mata kuliah dan kelas wajib diisi.');
     }
     if (!isValidTime24(clean.jamMulai) || !isValidTime24(clean.jamSelesai)) {
@@ -2002,6 +2025,73 @@ export const api = {
     );
     writeLocalDb(db);
     return created;
+  },
+
+  async saveCourse(data, actor, semesterId) {
+    const kodeMk = sanitizeText(data?.kodeMk || '', 16).toUpperCase();
+    const mataKuliah = sanitizeText(data?.mataKuliah, 80);
+    if (!mataKuliah) throw new Error('Nama mata kuliah wajib diisi.');
+    const sks = Number(data?.sks ?? 2);
+    if (!Number.isInteger(sks) || sks < 1 || sks > 6) {
+      throw new Error('Bobot SKS harus bilangan bulat antara 1 hingga 6.');
+    }
+    const semesterMatkul = Number(data?.semesterMatkul ?? 1);
+    if (!Number.isInteger(semesterMatkul) || semesterMatkul < 1 || semesterMatkul > 8) {
+      throw new Error('Semester mata kuliah harus antara 1 hingga 8.');
+    }
+
+    if (IS_REMOTE_API) {
+      const payload = {
+        kodeMk,
+        mataKuliah,
+        sks,
+        semesterMatkul,
+        semesterId: data?.semesterId || semesterId || undefined,
+      };
+      const res = data?.id
+        ? await http.patch(`/courses/${enc(data.id)}`, payload)
+        : await http.post('/courses', payload);
+      return res?.data ?? res;
+    }
+
+    const db = await getDb();
+    const realActor = resolveActor(db, actor);
+    assertPerm(realActor, 'master:manage');
+    if (!Array.isArray(db.courses)) db.courses = [];
+    const targetSid = resolveSemesterId(db, data?.semesterId || semesterId);
+    if (!targetSid) throw new Error('Buat semester praktikum terlebih dahulu.');
+    if (isPeriodApproved(db, targetSid)) {
+      throw new Error('Jadwal semester ini sudah disahkan Kepala Lab dan terkunci.');
+    }
+    if (data?.id) {
+      const idx = db.courses.findIndex((c) => c.id === data.id);
+      if (idx === -1) throw new Error('Mata kuliah tidak ditemukan.');
+      db.courses[idx] = { ...db.courses[idx], kodeMk, mataKuliah, sks, semesterMatkul };
+      db.classes = db.classes.map((cls) =>
+        cls.courseId === data.id ? { ...cls, kodeMk, mataKuliah, sks, semesterMatkul } : cls
+      );
+      writeLocalDb(db);
+      return db.courses[idx];
+    }
+    const created = { id: generateId('crs'), semesterId: targetSid, kodeMk, mataKuliah, sks, semesterMatkul };
+    db.courses.push(created);
+    writeLocalDb(db);
+    return created;
+  },
+
+  async deleteCourse(id, actor) {
+    if (IS_REMOTE_API) {
+      await http.delete(`/courses/${enc(id)}`);
+      return;
+    }
+    const db = await getDb();
+    const realActor = resolveActor(db, actor);
+    assertPerm(realActor, 'master:manage');
+    if ((db.classes || []).some((c) => c.courseId === id)) {
+      throw new Error('Hapus seluruh pertemuan pada mata kuliah ini terlebih dahulu.');
+    }
+    db.courses = (db.courses || []).filter((c) => c.id !== id);
+    writeLocalDb(db);
   },
 
   async deleteClass(id, actor) {
